@@ -2467,6 +2467,7 @@ body.privacy-shield .privacy-curtain {
   align-items: center;
   gap: 8px;
   padding-bottom: 6px;
+  flex-shrink: 0;
 }
 
 .account-header h3 {
@@ -2488,9 +2489,16 @@ body.privacy-shield .privacy-curtain {
 }
 
 .account-body {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  padding-right: 2px;
+  -webkit-overflow-scrolling: touch;
+  padding: 2px 2px calc(12px + env(safe-area-inset-bottom));
   gap: 12px;
+}
+
+.account-body > * {
+  flex-shrink: 0;
 }
 
 .account-profile-card {
@@ -2730,9 +2738,16 @@ body.privacy-shield .privacy-curtain {
 }
 
 .detail-body {
-  padding: 16px 18px 20px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom));
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   gap: 14px;
+}
+
+.detail-body > * {
+  flex-shrink: 0;
 }
 
 .detail-cta-row {
