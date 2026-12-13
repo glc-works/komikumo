@@ -39,7 +39,8 @@ const state = {
   activeView: "library",
   searchQuery: "",
   statusFilter: "all",
-  libraryLayout: "grid",
+  libraryLayout: "compact",
+  sortBy: "title",
   selectedWorkId: null,
   selectedTags: new Set(),
   pendingTachibk: null,
@@ -73,16 +74,24 @@ function showToast(message) {
 function applyTheme(theme) {
   if (theme === "paper") {
     document.documentElement.setAttribute("data-theme", "paper");
-    $("btn-theme-toggle").textContent = "Charcoal";
+    $("btn-theme-toggle").textContent = "Switch to Charcoal Theme";
   } else {
     document.documentElement.removeAttribute("data-theme");
-    $("btn-theme-toggle").textContent = "Paper";
+    $("btn-theme-toggle").textContent = "Switch to Paper Theme";
   }
   saveTheme(theme);
 }
 
+function closeTopbarDropdown() {
+  const dd = $("topbar-dropdown");
+  const btn = $("btn-topbar-more");
+  if (dd) dd.hidden = true;
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
 function switchView(viewId) {
   state.activeView = viewId;
+  closeTopbarDropdown();
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
   document.querySelectorAll("[data-view]").forEach((btn) => {
     if (btn.dataset.view === viewId) {
@@ -92,6 +101,8 @@ function switchView(viewId) {
     }
   });
   $("topbar-title").textContent = VIEW_TITLES[viewId] || "MSync";
+  const tools = $("library-topbar-tools");
+  if (tools) tools.hidden = viewId !== "library";
   renderTopbarSubtitle();
 }
 
@@ -108,14 +119,17 @@ function setLibrary(works) {
 }
 
 function renderTopbarSubtitle() {
+  const el = $("topbar-subtitle");
+  if (!el) return;
+  let text = "";
   if (state.activeView === "library") {
     const count = getLibrary().length;
-    $("topbar-subtitle").textContent = `${count} ${count === 1 ? "title" : "titles"}`;
+    text = count > 0 ? String(count) : "";
   } else if (state.activeView === "reader" && state.reader.urls.length) {
-    $("topbar-subtitle").textContent = `${state.reader.pageIndex + 1} / ${state.reader.urls.length} pages`;
-  } else {
-    $("topbar-subtitle").textContent = "";
+    text = `${state.reader.pageIndex + 1} / ${state.reader.urls.length}`;
   }
+  el.textContent = text;
+  el.hidden = !text;
 }
 
 function renderProfileHeader() {
@@ -386,43 +400,105 @@ function renderLibrary() {
     }
   }
 
-  // Render Tag Chips (hidden cleanly when empty)
+  // Render Tag Chips inside the Filter & Display sheet (never cluttering the main Library canvas)
   const rail = $("library-tag-rail");
+  const sheetTagsSection = $("sheet-tags-section");
   const allChipIds = new Set([...state.selectedTags, ...recommended.map((t) => t.id)]);
-  rail.innerHTML = "";
-  rail.hidden = allChipIds.size === 0;
-  for (const tagId of allChipIds) {
-    const item = catalog[tagId] || { id: tagId, displayName: tagId, workCount: 0 };
-    const chip = document.createElement("button");
-    chip.className = `chip${state.selectedTags.has(tagId) ? " selected" : ""}`;
-    chip.innerHTML = `<span>${escapeHtml(item.displayName)}</span><span class="chip-badge">${item.workCount}</span>`;
-    chip.addEventListener("click", () => {
-      if (state.selectedTags.has(tagId)) state.selectedTags.delete(tagId);
-      else state.selectedTags.add(tagId);
-      renderLibrary();
-    });
-    rail.appendChild(chip);
+  if (rail) {
+    rail.innerHTML = "";
+    for (const tagId of allChipIds) {
+      const item = catalog[tagId] || { id: tagId, displayName: tagId, workCount: 0 };
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `chip${state.selectedTags.has(tagId) ? " selected" : ""}`;
+      chip.innerHTML = `<span>${escapeHtml(item.displayName)}</span><span class="chip-badge">${item.workCount}</span>`;
+      chip.addEventListener("click", () => {
+        if (state.selectedTags.has(tagId)) state.selectedTags.delete(tagId);
+        else state.selectedTags.add(tagId);
+        renderLibrary();
+      });
+      rail.appendChild(chip);
+    }
+    if (state.selectedTags.size > 0) {
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "chip";
+      clearBtn.textContent = "Clear tags";
+      clearBtn.addEventListener("click", () => {
+        state.selectedTags.clear();
+        renderLibrary();
+      });
+      rail.appendChild(clearBtn);
+    }
   }
-  if (state.selectedTags.size > 0) {
-    const clearBtn = document.createElement("button");
-    clearBtn.className = "chip";
-    clearBtn.textContent = "Clear tags";
-    clearBtn.addEventListener("click", () => {
-      state.selectedTags.clear();
-      renderLibrary();
-    });
-    rail.appendChild(clearBtn);
+  if (sheetTagsSection) {
+    sheetTagsSection.hidden = allChipIds.size === 0;
+  }
+
+  // Render subtle active filter bar ONLY when tags or custom sort are active
+  const activeBar = $("library-active-filters");
+  if (activeBar) {
+    activeBar.innerHTML = "";
+    const hasCustomSort = state.sortBy !== "title";
+    const hasActiveChips = state.selectedTags.size > 0 || hasCustomSort;
+    activeBar.hidden = !hasActiveChips;
+    if (hasCustomSort) {
+      const sortLabel = state.sortBy === "unread" ? "Sort: Unread" : "Sort: Recent";
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip selected";
+      chip.textContent = `${sortLabel} ×`;
+      chip.addEventListener("click", () => {
+        state.sortBy = "title";
+        syncFilterSheetControls();
+        renderLibrary();
+      });
+      activeBar.appendChild(chip);
+    }
+    for (const tagId of state.selectedTags) {
+      const item = catalog[tagId] || { displayName: tagId };
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip selected";
+      chip.textContent = `${item.displayName} ×`;
+      chip.addEventListener("click", () => {
+        state.selectedTags.delete(tagId);
+        renderLibrary();
+      });
+      activeBar.appendChild(chip);
+    }
+  }
+
+  const filterDot = $("filter-active-dot");
+  if (filterDot) {
+    filterDot.hidden =
+      state.selectedTags.size === 0 &&
+      state.sortBy === "title" &&
+      state.libraryLayout === "compact";
   }
 
   // Render canonical duplicate merge suggestions (WorkMatcher SUGGEST_MERGE)
   renderMergeSuggestionsBanner(works);
 
-  // Filter works by status, tags, and search query
+  // Compute summaries & category tab counts
   const lowerQ = q.toLowerCase();
   const summaries = new Map();
-  const filtered = works.filter((w) => {
+  const statusCounts = { all: works.length, reading: 0, unread: 0, completed: 0 };
+  for (const w of works) {
     const summary = getWorkProgressSummary(w, progressList);
     summaries.set(w.workId, summary);
+    if (summary.status in statusCounts) statusCounts[summary.status] += 1;
+  }
+
+  document.querySelectorAll("[data-tab-count]").forEach((el) => {
+    const key = el.dataset.tabCount;
+    const n = statusCounts[key] || 0;
+    el.textContent = n > 0 ? String(n) : "";
+  });
+
+  // Filter works by status, tags, and search query
+  const filtered = works.filter((w) => {
+    const summary = summaries.get(w.workId);
     if (state.statusFilter !== "all" && summary.status !== state.statusFilter) {
       return false;
     }
@@ -437,12 +513,29 @@ function renderLibrary() {
     return titleMatch || authorMatch || tagMatch;
   });
 
+  // Sort works
+  if (state.sortBy === "unread") {
+    filtered.sort((a, b) => {
+      const ua = summaries.get(a.workId)?.unreadCount || 0;
+      const ub = summaries.get(b.workId)?.unreadCount || 0;
+      return ub - ua || String(a.canonicalTitle || "").localeCompare(String(b.canonicalTitle || ""));
+    });
+  } else if (state.sortBy === "recent") {
+    filtered.sort((a, b) => {
+      const ta = Number(summaries.get(a.workId)?.chapters?.[0]?.updatedAt || 0);
+      const tb = Number(summaries.get(b.workId)?.chapters?.[0]?.updatedAt || 0);
+      return tb - ta || String(a.canonicalTitle || "").localeCompare(String(b.canonicalTitle || ""));
+    });
+  } else {
+    filtered.sort((a, b) => String(a.canonicalTitle || "").localeCompare(String(b.canonicalTitle || "")));
+  }
+
   const filterCountEl = $("library-filter-count");
   if (filterCountEl) {
     filterCountEl.textContent =
       filtered.length === works.length
         ? `${works.length} ${works.length === 1 ? "title" : "titles"}`
-        : `${filtered.length} / ${works.length} titles`;
+        : `${filtered.length} / ${works.length}`;
   }
 
   if (filtered.length > 0 && !filtered.some((w) => w.workId === state.selectedWorkId)) {
@@ -453,16 +546,20 @@ function renderLibrary() {
 
   const grid = $("library-grid");
   const empty = $("library-empty");
+  grid.classList.toggle("compact-grid", state.libraryLayout === "compact");
   grid.classList.toggle("list-mode", state.libraryLayout === "list");
   grid.innerHTML = "";
   empty.hidden = works.length > 0;
 
+  const isCompactScreen = window.matchMedia("(max-width: 1120px)").matches;
+
   if (works.length > 0 && filtered.length === 0) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No matching titles</h3><p>Try switching status filters, clearing tags, or searching with an EN/ID/romaji synonym.</p></div>`;
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No matching titles</h3><p>Try switching category tabs, clearing filters, or searching with an EN/ID/romaji synonym.</p></div>`;
   } else {
     for (const work of filtered) {
       const summary = summaries.get(work.workId) || getWorkProgressSummary(work, progressList);
       const card = document.createElement("button");
+      card.type = "button";
       card.className = `work-card${work.workId === state.selectedWorkId ? " selected" : ""}`;
       card.setAttribute("aria-selected", String(work.workId === state.selectedWorkId));
       const bindingsCount = (work.sourceBindings || []).length;
@@ -474,8 +571,12 @@ function renderLibrary() {
              <span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span>
              <span class="work-cover-fallback-meta">${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}</span>
            </div>`;
-      const unreadBadge =
-        summary.unreadCount > 0 ? `<span class="work-unread-badge">${summary.unreadCount}</span>` : "";
+      const topBadge =
+        summary.unreadCount > 0
+          ? `<span class="work-unread-badge">${summary.unreadCount}</span>`
+          : summary.status === "completed"
+            ? `<span class="work-done-badge" title="Completed">✓</span>`
+            : "";
       const subLine =
         summary.latestNum > 0
           ? `Ch. ${summary.latestNum} · ${summary.status.charAt(0).toUpperCase() + summary.status.slice(1)}`
@@ -483,19 +584,24 @@ function renderLibrary() {
       card.innerHTML = `
         <div class="work-cover">
           ${coverHtml}
-          ${unreadBadge}
+          ${topBadge}
           ${bindingsCount > 1 ? `<span class="work-badge">${bindingsCount} merged</span>` : ""}
+          ${safeCoverUrl ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
         </div>
-        <div style="min-width:0; flex:1;">
+        <div class="work-meta-below" style="min-width:0; flex:1;">
           <div class="work-title">${escapeHtml(work.canonicalTitle)}</div>
           <div class="work-sub">${escapeHtml(subLine)}</div>
         </div>
       `;
       card.addEventListener("click", () => {
         state.selectedWorkId = work.workId;
-        renderLibrary();
+        if (isCompactScreen) {
+          openWorkDetail(work, { autoLoadChapters: true });
+        } else {
+          renderLibrary();
+        }
       });
-      card.addEventListener("dblclick", () => openWorkDetail(work));
+      card.addEventListener("dblclick", () => openWorkDetail(work, { autoLoadChapters: true }));
       grid.appendChild(card);
     }
   }
@@ -637,7 +743,7 @@ function mergeWorksIntoPrimary(primary, incoming) {
     ...primary,
     author: primary.author || incoming.author || null,
     artist: primary.artist || incoming.artist || null,
-    coverUrl: primary.coverUrl || incoming.coverUrl || null,
+    coverUrl: sanitizeSafeImageUrl(primary.coverUrl) || sanitizeSafeImageUrl(incoming.coverUrl) || null,
     canonicalTags: Array.from(new Set([...(primary.canonicalTags || []), ...(incoming.canonicalTags || [])])),
     externalIds: mergedIds,
     sourceBindings: mergedBindings,
@@ -1210,38 +1316,124 @@ const {
   searchPortablePlugin,
 } = plugins;
 
+function syncFilterSheetControls() {
+  document.querySelectorAll(".sheet-seg-btn[data-layout]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.layout === state.libraryLayout));
+  });
+  document.querySelectorAll(".sheet-seg-btn[data-sort]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.sort === state.sortBy));
+  });
+}
+
 /* ---------- EVENT WIRING ---------- */
 function bindEvents() {
   document.querySelectorAll("[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  $("btn-theme-toggle").addEventListener("click", () => {
+  $("btn-theme-toggle")?.addEventListener("click", () => {
     const isPaper = document.documentElement.getAttribute("data-theme") === "paper";
     applyTheme(isPaper ? "charcoal" : "paper");
   });
 
-  $("library-search").addEventListener("input", (ev) => {
+  // Topbar overflow menu
+  const moreBtn = $("btn-topbar-more");
+  const dropdown = $("topbar-dropdown");
+  moreBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const open = dropdown.hidden;
+    dropdown.hidden = !open;
+    moreBtn.setAttribute("aria-expanded", String(open));
+  });
+  dropdown?.addEventListener("click", () => closeTopbarDropdown());
+  document.addEventListener("click", (ev) => {
+    if (dropdown && !dropdown.hidden && !$("topbar-menu-wrap")?.contains(ev.target)) {
+      closeTopbarDropdown();
+    }
+  });
+
+  // Collapsible Library search drawer
+  const searchBar = $("library-search-bar");
+  const searchInput = $("library-search");
+  const searchToggleBtn = $("btn-toggle-search");
+  const setSearchOpen = (open) => {
+    if (!searchBar || !searchToggleBtn) return;
+    searchBar.hidden = !open;
+    searchToggleBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      searchInput?.focus();
+    } else if (state.searchQuery) {
+      state.searchQuery = "";
+      if (searchInput) searchInput.value = "";
+      renderLibrary();
+    }
+  };
+  searchToggleBtn?.addEventListener("click", () => setSearchOpen(Boolean(searchBar?.hidden)));
+  $("btn-close-search")?.addEventListener("click", () => setSearchOpen(false));
+  searchInput?.addEventListener("input", (ev) => {
     state.searchQuery = ev.target.value;
     renderLibrary();
   });
 
-  document.querySelectorAll(".status-pill").forEach((btn) => {
+  // Keyboard shortcuts for Library (/, Escape)
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      closeTopbarDropdown();
+      $("modal-library-filter")?.classList.remove("open");
+      if (searchBar && !searchBar.hidden) setSearchOpen(false);
+    } else if (
+      ev.key === "/" &&
+      state.activeView === "library" &&
+      !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+    ) {
+      ev.preventDefault();
+      setSearchOpen(true);
+    }
+  });
+
+  // Mihon-style Filter, Sort & Display sheet
+  const filterModal = $("modal-library-filter");
+  $("btn-toggle-filter")?.addEventListener("click", () => {
+    closeTopbarDropdown();
+    syncFilterSheetControls();
+    filterModal?.classList.add("open");
+  });
+  $("btn-close-filter-sheet")?.addEventListener("click", () => filterModal?.classList.remove("open"));
+  filterModal?.addEventListener("click", (ev) => {
+    if (ev.target === filterModal) filterModal.classList.remove("open");
+  });
+  $("btn-reset-library-filters")?.addEventListener("click", () => {
+    state.selectedTags.clear();
+    state.sortBy = "title";
+    state.libraryLayout = "compact";
+    syncFilterSheetControls();
+    renderLibrary();
+  });
+
+  document.querySelectorAll(".lib-tab[data-status]").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.statusFilter = btn.dataset.status || "all";
-      document.querySelectorAll(".status-pill").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
+      document.querySelectorAll(".lib-tab[data-status]").forEach((b) => {
+        b.setAttribute("aria-selected", String(b === btn));
       });
       renderLibrary();
     });
   });
 
-  document.querySelectorAll(".icon-toggle-btn[data-layout]").forEach((btn) => {
+  document.querySelectorAll(".sheet-seg-btn[data-layout]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.libraryLayout = btn.dataset.layout === "list" ? "list" : "grid";
-      document.querySelectorAll(".icon-toggle-btn[data-layout]").forEach((b) => {
-        b.setAttribute("aria-pressed", String(b === btn));
-      });
+      const next = btn.dataset.layout;
+      state.libraryLayout = next === "list" || next === "comfortable" ? next : "compact";
+      syncFilterSheetControls();
+      renderLibrary();
+    });
+  });
+
+  document.querySelectorAll(".sheet-seg-btn[data-sort]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.sort;
+      state.sortBy = next === "unread" || next === "recent" ? next : "title";
+      syncFilterSheetControls();
       renderLibrary();
     });
   });
@@ -1255,9 +1447,9 @@ function bindEvents() {
   $("btn-inspector-mark-next")?.addEventListener("click", markNextChapterReadForSelected);
   $("btn-status-sync")?.addEventListener("click", () => switchView("vault"));
 
-  $("btn-goto-migrate").addEventListener("click", () => switchView("migrate"));
-  $("btn-empty-migrate").addEventListener("click", () => switchView("migrate"));
-  $("btn-empty-reader").addEventListener("click", () => switchView("reader"));
+  $("btn-goto-migrate")?.addEventListener("click", () => switchView("migrate"));
+  $("btn-empty-migrate")?.addEventListener("click", () => switchView("migrate"));
+  $("btn-empty-reader")?.addEventListener("click", () => switchView("reader"));
 
   const exportActiveProfileTachibk = () => {
     if (!state.bridge) {

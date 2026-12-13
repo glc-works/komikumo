@@ -71,53 +71,75 @@
       <header class="topbar">
         <div class="topbar-title-group">
           <h1 class="page-title" id="topbar-title">Library</h1>
-          <span class="page-count" id="topbar-subtitle"></span>
+          <span class="page-count-pill" id="topbar-subtitle" hidden></span>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-sm btn-ghost" id="btn-open-downloads">Get Apps</button>
           <button class="btn btn-sm" id="btn-quick-lock" hidden>Lock Vault</button>
-          <button class="btn btn-sm btn-ghost" id="btn-pin-topbar" title="Switch or Stealth Unlock Profile">PIN</button>
-          <button class="btn btn-sm btn-ghost" id="btn-theme-toggle" title="Toggle Paper / Charcoal theme">Paper</button>
+          <div class="library-topbar-tools" id="library-topbar-tools">
+            <button class="topbar-icon-btn" id="btn-toggle-search" type="button" aria-label="Search library" aria-expanded="false" title="Search library (/)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/></svg>
+            </button>
+            <button class="topbar-icon-btn" id="btn-toggle-filter" type="button" aria-label="Filter, sort, and display" title="Filter, sort &amp; display">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
+              <span class="filter-dot" id="filter-active-dot" hidden></span>
+            </button>
+          </div>
+          <div class="topbar-menu-wrap" id="topbar-menu-wrap">
+            <button class="topbar-icon-btn" id="btn-topbar-more" type="button" aria-label="More options" aria-haspopup="menu" aria-expanded="false" title="More options">
+              <svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5.5" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="12" cy="18.5" r="1.75"/></svg>
+            </button>
+            <div class="topbar-dropdown" id="topbar-dropdown" role="menu" hidden>
+              <button class="dropdown-item" id="btn-add-manual-work" type="button" role="menuitem">
+                <span>Add title manually</span>
+              </button>
+              <button class="dropdown-item" id="btn-export-tachibk" type="button" role="menuitem">
+                <span>Export .tachibk backup</span>
+              </button>
+              <div class="dropdown-sep"></div>
+              <button class="dropdown-item" id="btn-pin-topbar" type="button" role="menuitem">
+                <span>Switch Profile / PIN</span>
+              </button>
+              <button class="dropdown-item" id="btn-theme-toggle" type="button" role="menuitem">Paper</button>
+              <button class="dropdown-item" id="btn-open-downloads" type="button" role="menuitem">
+                <span>Get Desktop &amp; Android Apps</span>
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
       <div class="view-container">
         <!-- VIEW 1: LIBRARY -->
         <section class="view active" id="view-library" aria-label="Library">
-          <div class="search-bar">
+          <div class="lib-search-drawer" id="library-search-bar" hidden>
             <div class="search-input-wrap">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input class="input" id="library-search" type="search" placeholder="Search title, author, or tag (EN / ID / romaji, e.g. komedi, aksi, isekai)…" autocomplete="off" />
+              <input class="input" id="library-search" type="search" placeholder="Search title, author, or tag (EN / ID / romaji)…" autocomplete="off" />
+              <button class="search-close-btn" id="btn-close-search" type="button" aria-label="Close search">×</button>
             </div>
-            <div class="view-toggle" role="group" aria-label="Library layout">
-              <button class="icon-toggle-btn" id="btn-view-grid" data-layout="grid" aria-pressed="true" title="Grid view">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-              </button>
-              <button class="icon-toggle-btn" id="btn-view-list" data-layout="list" aria-pressed="false" title="List view">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-              </button>
-            </div>
-            <button class="btn btn-sm" id="btn-add-manual-work">+ Add</button>
-            <button class="btn btn-sm btn-ghost" id="btn-export-tachibk" title="Export active profile to Mihon .tachibk">Export</button>
-            <button class="btn btn-sm btn-primary" id="btn-goto-migrate">Import .tachibk</button>
           </div>
 
-          <div class="filter-bar" id="library-filter-bar">
-            <div class="status-pills" role="group" aria-label="Reading status filter">
-              <button class="status-pill" data-status="all" aria-pressed="true">All</button>
-              <button class="status-pill" data-status="reading" aria-pressed="false">Reading</button>
-              <button class="status-pill" data-status="unread" aria-pressed="false">Unread</button>
-              <button class="status-pill" data-status="completed" aria-pressed="false">Completed</button>
-            </div>
-            <span class="filter-count mono" id="library-filter-count">0 titles</span>
+          <div class="lib-tabs" id="library-tabs" role="tablist" aria-label="Library categories">
+            <button class="lib-tab" data-status="all" role="tab" aria-selected="true">
+              <span>All</span><span class="lib-tab-count" data-tab-count="all"></span>
+            </button>
+            <button class="lib-tab" data-status="reading" role="tab" aria-selected="false">
+              <span>Reading</span><span class="lib-tab-count" data-tab-count="reading"></span>
+            </button>
+            <button class="lib-tab" data-status="unread" role="tab" aria-selected="false">
+              <span>Unread</span><span class="lib-tab-count" data-tab-count="unread"></span>
+            </button>
+            <button class="lib-tab" data-status="completed" role="tab" aria-selected="false">
+              <span>Completed</span><span class="lib-tab-count" data-tab-count="completed"></span>
+            </button>
           </div>
 
-          <div class="tag-rail" id="library-tag-rail" aria-label="Canonical tag filters" hidden></div>
-          <div class="panel stack" id="library-merge-banner" style="margin-bottom:16px; padding:14px 16px;" hidden></div>
+          <div class="active-filters-bar" id="library-active-filters" hidden></div>
+          <div class="panel stack" id="library-merge-banner" style="margin-bottom:14px; padding:14px 16px;" hidden></div>
 
           <div class="library-workspace" id="library-workspace">
             <div class="library-shelf">
-              <div class="work-grid" id="library-grid"></div>
+              <div class="work-grid compact-grid" id="library-grid"></div>
               <div class="empty-state" id="library-empty" hidden>
                 <h3>Your profile library is empty</h3>
                 <p>Drop a Mihon <code>.tachibk</code> backup to deduplicate and migrate your entire shelf, open a local <code>.cbz</code> archive, or connect Suwayomi / Komga.</p>
@@ -592,6 +614,46 @@
           <button class="btn btn-sm" id="btn-detail-split" hidden>Split Merged Sources</button>
         </div>
         <button class="btn btn-primary btn-sm" id="btn-detail-open-reader">Open CBZ Reader</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Library Filter, Sort & Display Sheet (Mihon-style) -->
+  <div class="backdrop backdrop-sheet" id="modal-library-filter" role="dialog" aria-modal="true" aria-labelledby="filter-sheet-title">
+    <div class="modal sheet-modal stack">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="row-between">
+        <h3 id="filter-sheet-title" style="font-size:19px;">Filter &amp; Display</h3>
+        <div class="row" style="gap:6px;">
+          <button class="btn btn-ghost btn-sm" id="btn-reset-library-filters" type="button">Reset</button>
+          <button class="btn btn-ghost btn-sm" id="btn-close-filter-sheet" type="button">Done</button>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">Display Mode</div>
+        <div class="sheet-seg" role="group" aria-label="Library display mode">
+          <button class="sheet-seg-btn" type="button" data-layout="compact" aria-pressed="true">Compact Grid</button>
+          <button class="sheet-seg-btn" type="button" data-layout="comfortable" aria-pressed="false">Comfortable</button>
+          <button class="sheet-seg-btn" type="button" data-layout="list" aria-pressed="false">List</button>
+        </div>
+      </div>
+
+      <div class="sheet-section">
+        <div class="sheet-label">Sort By</div>
+        <div class="sheet-seg" role="group" aria-label="Sort library">
+          <button class="sheet-seg-btn" type="button" data-sort="title" aria-pressed="true">Title (A–Z)</button>
+          <button class="sheet-seg-btn" type="button" data-sort="unread" aria-pressed="false">Unread</button>
+          <button class="sheet-seg-btn" type="button" data-sort="recent" aria-pressed="false">Recent</button>
+        </div>
+      </div>
+
+      <div class="sheet-section" id="sheet-tags-section" hidden>
+        <div class="row-between">
+          <div class="sheet-label" style="margin:0;">Genres &amp; Tags</div>
+          <span class="mono" id="library-filter-count" style="font-size:11.5px; color:var(--ink-faint);"></span>
+        </div>
+        <div class="tag-rail" id="library-tag-rail" aria-label="Canonical tag filters"></div>
       </div>
     </div>
   </div>
