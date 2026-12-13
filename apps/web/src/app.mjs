@@ -2915,8 +2915,11 @@ async function boot() {
     onActiveProfileChanged();
     renderStatusFooter();
     updateNormalizerLab();
-    await handleGlcOAuthCallbackOnBoot();
+    const handledOAuth = await handleGlcOAuthCallbackOnBoot();
     maybeShowFirstRunOnboarding();
+    if (!handledOAuth && isSyncConfiguredForProfile(getActiveProfile().profileId)) {
+      pullSyncPeers({ silent: true }).catch(() => {});
+    }
   } catch (err) {
     $("wasm-dot").classList.add("error");
     $("wasm-label").textContent = `WASM load error`;

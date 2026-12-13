@@ -414,6 +414,7 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
             username: "dev_reader@glmail.id",
             email: "reader@glmail.id",
             webdav_url: "https://drive.glcode.id/",
+            scoped_path: body.name === "Scoped App" ? "/apps/mihon-sync-efd3f074" : null,
             sub: "sub_123",
           }),
         };
@@ -439,9 +440,18 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
   assert.equal(step2.username, "dev_reader@glmail.id");
   assert.equal(step2.syncBaseUrl, "https://drive.glcode.id/MihonSync");
 
+  const stepScoped = await client.pairDriveDevice({
+    accessToken: "oidc_tok",
+    name: "Scoped App",
+    platform: "ios",
+    mailbox: "reader@glmail.id",
+  });
+  assert.equal(stepScoped.scopedPath, "/apps/mihon-sync-efd3f074");
+  assert.equal(stepScoped.syncBaseUrl, "https://drive.glcode.id/apps/mihon-sync-efd3f074");
+
   const revoked = await client.revokeDriveDevice({ deviceToken: step2.token });
   assert.equal(revoked, true);
-  assert.equal(calls.length, 3);
+  assert.equal(calls.length, 4);
 
   const switchReq = await client.createAuthorizationRequest({
     redirectUri: "https://glc-works.github.io/msync/",

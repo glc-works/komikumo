@@ -181,14 +181,15 @@ export class GlcOAuthPkceClient {
     const payload = await res.json().catch(() => null);
     if (res.status === 201 && payload?.token && payload?.username) {
       const webdavRoot = String(payload.webdav_url || "https://drive.glcode.id/");
+      const scopedPath = payload.scoped_path ? String(payload.scoped_path).trim() : null;
       return {
         status: "connected",
         token: String(payload.token),
         username: String(payload.username),
         email: payload.email ? String(payload.email) : String(payload.username),
         webdavUrl: webdavRoot,
-        syncBaseUrl: joinDriveSyncUrl(webdavRoot, this.config.remotePrefix),
-        scopedPath: payload.scoped_path ? String(payload.scoped_path) : null,
+        syncBaseUrl: joinDriveSyncUrl(webdavRoot, scopedPath || this.config.remotePrefix),
+        scopedPath,
         sub: payload.sub ? String(payload.sub) : "",
       };
     }

@@ -215,11 +215,18 @@ export function createSyncManager(ctx) {
       saveOnboardingSeen(true);
       hydrateSyncForm();
       if (typeof renderStatusFooter === "function") renderStatusFooter();
-      showToast(`Signed in as ${paired.email}`);
-      // Silently pull remote library in the background without popping open raw sync settings.
-      pullSyncPeers({ silent: true }).catch(() => {});
+      showToast(`Signed in as ${paired.email} · Syncing…`);
+      // Pull remote library in the background without popping open raw sync settings.
+      const pulled = await pullSyncPeers({ silent: true });
+      if (!pulled?.ok) {
+        showToast(`Signed in as ${paired.email} · Could not reach GLC Drive yet (tap ↻ to retry)`);
+      } else if (pulled.added === 0 && pulled.progressMerged === 0) {
+        showToast(`Signed in as ${paired.email} · Up to date`);
+      }
+      return true;
     } catch (err) {
       showToast(`GLC OAuth callback failed: ${err.message}`);
+      return true;
     }
   }
 
@@ -710,12 +717,14 @@ export function createSyncManager(ctx) {
       } else if (added > 0 || progressMerged > 0) {
         showToast(`Synced ${added} titles & ${progressMerged} chapters from GLC Drive`);
       }
+      return { ok: true, added, removedCount, progressMerged, peersSynced: merged.peersSynced.length };
     } catch (err) {
       if (!silent) {
         $("sync-output").textContent = `Pull failed: ${err.message}`;
         $("sync-output").hidden = false;
         showToast(`Pull failed: ${err.message}`);
       }
+      return { ok: false, error: err.message };
     }
   }
 
