@@ -28,6 +28,13 @@ export function createSyncManager(ctx) {
     upsertWorkWithCanonicalMatch,
   } = ctx;
 
+  function getCurrentCleanUrl() {
+    const u = new URL(window.location.href);
+    u.search = "";
+    u.hash = "";
+    return u.toString();
+  }
+
   function getGlcOAuthRedirectUri() {
     const u = new URL(window.location.href);
     u.search = "";
@@ -35,7 +42,46 @@ export function createSyncManager(ctx) {
     if (u.pathname.endsWith("/index.html")) {
       u.pathname = u.pathname.slice(0, -"index.html".length);
     }
+    // Canonical GitHub Pages URL is /msync/ (root index.html forwards ?code=&state= to ./apps/web/).
+    if (u.pathname.endsWith("/apps/web/")) {
+      u.pathname = u.pathname.slice(0, -"apps/web/".length);
+    }
     return u.toString();
+  }
+
+  function savePendingPkceSession(payload) {
+    const encoded = JSON.stringify(payload);
+    try {
+      sessionStorage.setItem(GLC_PKCE_SESSION_KEY, encoded);
+    } catch {
+      // ignore
+    }
+    try {
+      localStorage.setItem(GLC_PKCE_SESSION_KEY, encoded);
+    } catch {
+      // ignore
+    }
+  }
+
+  function consumePendingPkceSession() {
+    let raw = null;
+    try {
+      raw = sessionStorage.getItem(GLC_PKCE_SESSION_KEY);
+      sessionStorage.removeItem(GLC_PKCE_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    try {
+      if (!raw) raw = localStorage.getItem(GLC_PKCE_SESSION_KEY);
+      localStorage.removeItem(GLC_PKCE_SESSION_KEY);
+    } catch {
+      // ignore
+    }
+    try {
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
   }
 
   function detectDriveDevicePlatform() {
@@ -69,16 +115,13 @@ export function createSyncManager(ctx) {
       const req = await oauth.createAuthorizationRequest({
         redirectUri: getGlcOAuthRedirectUri(),
       });
-      sessionStorage.setItem(
-        GLC_PKCE_SESSION_KEY,
-        JSON.stringify({
-          profileId: getActiveProfile().profileId,
-          state: req.state,
-          codeVerifier: req.codeVerifier,
-          redirectUri: req.redirectUri,
-          createdAtMs: req.createdAtMs,
-        }),
-      );
+      savePendingPkceSession({
+        profileId: getActiveProfile().profileId,
+        state: req.state,
+        codeVerifier: req.codeVerifier,
+        redirectUri: req.redirectUri,
+        createdAtMs: req.createdAtMs,
+      });
       window.location.assign(req.authorizeUrl);
     } catch (err) {
       showToast(`GLC OAuth sign-in error: ${err.message}`);
@@ -92,22 +135,15 @@ export function createSyncManager(ctx) {
     const errParam = params.get("error");
     if (!code && !errParam) return;
 
-    const cleanUrl = getGlcOAuthRedirectUri();
-    window.history.replaceState({}, document.title, cleanUrl);
+    window.history.replaceState({}, document.title, getCurrentCleanUrl());
 
     if (errParam) {
       showToast(`GLC Drive sign-in declined: ${errParam}`);
-      sessionStorage.removeItem(GLC_PKCE_SESSION_KEY);
+      consumePendingPkceSession();
       return;
     }
 
-    let pending = null;
-    try {
-      pending = JSON.parse(sessionStorage.getItem(GLC_PKCE_SESSION_KEY) || "null");
-    } catch {
-      pending = null;
-    }
-    sessionStorage.removeItem(GLC_PKCE_SESSION_KEY);
+    const pending = consumePendingPkceSession();
     if (!pending) {
       showToast("GLC OAuth session expired — please sign in again.");
       return;

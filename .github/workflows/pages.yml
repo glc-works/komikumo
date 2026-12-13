@@ -38,8 +38,13 @@ jobs:
           <html lang="en">
           <head>
             <meta charset="utf-8" />
-            <meta http-equiv="refresh" content="0; url=./apps/web/" />
             <title>MSync Web Client</title>
+            <script>
+              window.location.replace("./apps/web/" + window.location.search + window.location.hash);
+            </script>
+            <noscript>
+              <meta http-equiv="refresh" content="0; url=./apps/web/" />
+            </noscript>
           </head>
           <body>
             <p>Redirecting to <a href="./apps/web/">MSync Web Client</a>…</p>
