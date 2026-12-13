@@ -8,6 +8,8 @@ import {
   getOrCreateDeviceId,
   loadTheme,
   saveTheme,
+  loadStartTab,
+  saveStartTab,
   loadRegistry,
   saveRegistry,
   loadProfileLibrary,
@@ -18,6 +20,9 @@ import {
   saveProfileWorkEvents,
   loadProfileSyncConfig,
   saveProfileSyncConfig,
+  loadProfileRecentSearches,
+  saveProfileRecentSearches,
+  loadProfileInstalledPlugins,
   loadProviderConfig,
   saveProviderConfig,
 } from "./store.mjs";
@@ -32,11 +37,17 @@ import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
 
+const initialStartTab = loadStartTab();
+
 const state = {
   bridge: null,
   session: null,
   deviceId: getOrCreateDeviceId(),
-  activeView: "library",
+  activeView: initialStartTab,
+  previousView: initialStartTab,
+  homeActivityTab: "updates",
+  browseTab: "online",
+  searchScope: "all",
   searchQuery: "",
   statusFilter: "all",
   libraryLayout: "compact",
@@ -47,6 +58,7 @@ const state = {
   pinBuffer: "",
   detailWorkId: null,
   detailWork: null,
+  anchorCatalog: null,
   reader: {
     title: "",
     mode: "webtoon",
@@ -65,6 +77,7 @@ const $ = (id) => document.getElementById(id);
 
 function showToast(message) {
   const el = $("toast");
+  if (!el) return;
   el.textContent = message;
   el.classList.add("show");
   clearTimeout(showToast._timer);
@@ -72,26 +85,74 @@ function showToast(message) {
 }
 
 function applyTheme(theme) {
-  if (theme === "paper") {
+  const normalized = theme === "paper" ? "paper" : "charcoal";
+  if (normalized === "paper") {
     document.documentElement.setAttribute("data-theme", "paper");
-    $("btn-theme-toggle").textContent = "Switch to Charcoal Theme";
   } else {
     document.documentElement.removeAttribute("data-theme");
-    $("btn-theme-toggle").textContent = "Switch to Paper Theme";
   }
-  saveTheme(theme);
+  document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.themePick === normalized));
+  });
+  saveTheme(normalized);
 }
 
-function closeTopbarDropdown() {
-  const dd = $("topbar-dropdown");
-  const btn = $("btn-topbar-more");
-  if (dd) dd.hidden = true;
-  if (btn) btn.setAttribute("aria-expanded", "false");
+function syncStartTabControls() {
+  const startTab = loadStartTab();
+  document.querySelectorAll("[data-start-tab]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.startTab === startTab));
+  });
 }
 
-function switchView(viewId) {
+function setAccountSubPane(subPane = "main") {
+  const panes = {
+    main: { el: $("account-pane-main"), title: "Account" },
+    sync: { el: $("account-pane-sync"), title: "Cloud Sync" },
+    vault: { el: $("account-pane-vault"), title: "Profiles & Vault" },
+    backup: { el: $("account-pane-backup"), title: "Backup & Restore" },
+  };
+  const target = panes[subPane] ? subPane : "main";
+  for (const [key, cfg] of Object.entries(panes)) {
+    if (cfg.el) cfg.el.hidden = key !== target;
+  }
+  const titleEl = $("account-sheet-title");
+  if (titleEl) titleEl.textContent = panes[target].title;
+  const backBtn = $("btn-account-back");
+  if (backBtn) backBtn.hidden = target === "main";
+}
+
+function openAccountSheet(subPane = "main") {
+  renderStatusFooter();
+  syncStartTabControls();
+  setAccountSubPane(subPane);
+  $("modal-account")?.classList.add("open");
+}
+
+function closeAccountSheet() {
+  $("modal-account")?.classList.remove("open");
+}
+
+function switchView(rawViewId) {
+  // Backward-compatible aliases so existing sync/reader/migrate callers keep working seamlessly.
+  if (rawViewId === "vault") {
+    openAccountSheet("sync");
+    return;
+  }
+  if (rawViewId === "migrate") {
+    openAccountSheet("backup");
+    return;
+  }
+  const viewId = rawViewId === "sources" ? "browse" : rawViewId;
+  if (viewId === "reader") {
+    if (state.activeView !== "reader") {
+      state.previousView = state.activeView;
+    }
+    document.body.classList.add("immersive-reader");
+  } else {
+    document.body.classList.remove("immersive-reader");
+  }
+
   state.activeView = viewId;
-  closeTopbarDropdown();
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
   document.querySelectorAll("[data-view]").forEach((btn) => {
     if (btn.dataset.view === viewId) {
@@ -100,10 +161,16 @@ function switchView(viewId) {
       btn.removeAttribute("aria-current");
     }
   });
-  $("topbar-title").textContent = VIEW_TITLES[viewId] || "MSync";
+
+  const titleEl = $("topbar-title");
+  if (titleEl) titleEl.textContent = VIEW_TITLES[viewId] || "MSync";
   const tools = $("library-topbar-tools");
   if (tools) tools.hidden = viewId !== "library";
+
   renderTopbarSubtitle();
+  if (viewId === "home") renderHome();
+  else if (viewId === "search") renderSearchView();
+  else if (viewId === "browse") renderBrowseSummary();
 }
 
 function getActiveProfile() {
@@ -132,13 +199,28 @@ function renderTopbarSubtitle() {
   el.hidden = !text;
 }
 
+function isSyncConfiguredForProfile(profileId) {
+  const syncCfg = loadProfileSyncConfig(profileId);
+  return Boolean(
+    ((syncCfg?.backend === "glc_drive" || syncCfg?.backend === "glc") &&
+      (syncCfg.glcAccessToken || syncCfg.password || syncCfg.baseUrl)) ||
+      (syncCfg?.backend === "webdav" && syncCfg.baseUrl) ||
+      (syncCfg?.backend === "s3" && (syncCfg.s3Bucket || syncCfg.baseUrl)),
+  );
+}
+
 function renderProfileHeader() {
   const active = getActiveProfile();
   const ns = state.session ? `${state.session.activeSyncDevicesPrefix}/` : "devices/";
-  $("active-profile-name").textContent = active.displayName;
-  $("active-profile-ns").textContent = ns;
-  $("sync-namespace-display").textContent = ns;
-  $("btn-quick-lock").hidden = active.profileId === "default" || active.authPolicy === "NONE";
+  const initial = (active.displayName || "M").trim().charAt(0).toUpperCase() || "M";
+  if ($("active-profile-name")) $("active-profile-name").textContent = active.displayName;
+  if ($("active-profile-ns")) $("active-profile-ns").textContent = ns;
+  if ($("sync-namespace-display")) $("sync-namespace-display").textContent = ns;
+  if ($("btn-quick-lock")) $("btn-quick-lock").hidden = active.profileId === "default" || active.authPolicy === "NONE";
+  if ($("topbar-avatar-initial")) $("topbar-avatar-initial").textContent = initial;
+  if ($("rail-avatar-initial")) $("rail-avatar-initial").textContent = initial;
+  if ($("account-avatar-initial")) $("account-avatar-initial").textContent = initial;
+  if ($("account-profile-name")) $("account-profile-name").textContent = active.displayName;
   renderStatusFooter();
 }
 
@@ -148,22 +230,32 @@ function renderStatusFooter() {
   const syncCfg = loadProfileSyncConfig(active.profileId);
   const backendMap = {
     glc_drive: "GLC Drive",
+    glc: "GLC Drive",
     webdav: "WebDAV",
     s3: "S3 / R2",
     none: "Local mode",
   };
-  const isConfigured = Boolean(
-    (syncCfg?.backend === "glc_drive" && (syncCfg.glcAccessToken || syncCfg.baseUrl)) ||
-      (syncCfg?.backend === "webdav" && syncCfg.baseUrl) ||
-      (syncCfg?.backend === "s3" && syncCfg.s3Bucket),
-  );
+  const isConfigured = isSyncConfiguredForProfile(active.profileId);
   const backendLabel = isConfigured ? backendMap[syncCfg.backend] || "Cloud Sync" : "Local mode";
+
   const syncText = $("status-bar-sync");
   if (syncText) {
     syncText.textContent = isConfigured
       ? `Synced · ${backendLabel} · ${active.displayName} (${ns})`
       : `${backendLabel} · ${active.displayName} (${ns})`;
   }
+  const syncDot = $("topbar-sync-dot");
+  if (syncDot) syncDot.classList.toggle("configured", isConfigured);
+  const accSub = $("account-sync-subtitle");
+  if (accSub) accSub.textContent = `${backendLabel} · ${ns}`;
+  const accSyncBadge = $("account-sync-badge");
+  if (accSyncBadge) accSyncBadge.textContent = isConfigured ? backendLabel : "Local";
+  const accProfilesBadge = $("account-profiles-badge");
+  if (accProfilesBadge && state.session) {
+    const visibleCount = (state.session.visibleProfiles || []).length;
+    accProfilesBadge.textContent = String(visibleCount);
+  }
+
   const dot = $("footer-sync-dot");
   if (dot) {
     dot.classList.toggle("ready", Boolean(state.bridge));
@@ -174,10 +266,15 @@ function renderStatusFooter() {
     titlesEl.textContent = `${count} ${count === 1 ? "title" : "titles"}`;
   }
   const coreEl = $("status-bar-core");
-  if (coreEl && state.bridge?.coreInfo) {
+  const accCoreEl = $("account-core-version");
+  if (state.bridge?.coreInfo) {
     try {
       const info = unwrapEnvelope(state.bridge.coreInfo());
-      if (info?.version) coreEl.textContent = `msync-core v${info.version}`;
+      if (info?.version) {
+        const label = `msync-core v${info.version}`;
+        if (coreEl) coreEl.textContent = label;
+        if (accCoreEl) accCoreEl.textContent = label;
+      }
     } catch {
       // keep default label
     }
@@ -312,31 +409,44 @@ function renderLibraryInspector(work, progressMap) {
   }
 }
 
-function markNextChapterReadForSelected() {
+function markNextChapterReadForWork(workId) {
   const works = getLibrary();
-  const work = works.find((w) => w.workId === state.selectedWorkId);
+  const work = works.find((w) => w.workId === workId);
   if (!work) return;
 
   const profileId = getActiveProfile().profileId;
   const rawProgress = loadProfileProgress(profileId);
   const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
   const summary = getWorkProgressSummary(work, progressMap);
-  const nextCh = summary.readCount + 1;
+  const firstUnread = [...summary.chapters].reverse().find((c) => !c.read);
+  const nextCh = firstUnread
+    ? Number(firstUnread.chapterNumber ?? firstUnread.chapter ?? summary.readCount + 1)
+    : summary.readCount + 1;
   const firstBinding = (work.sourceBindings || [])[0] || {};
-  const key = `${work.canonicalTitle} — Ch. ${nextCh}`;
+  const key = firstUnread?.key || `${work.canonicalTitle} — Ch. ${nextCh}`;
+  const existing = typeof progressMap[key] === "object" && progressMap[key] ? progressMap[key] : {};
   progressMap[key] = {
+    ...existing,
     workId: work.workId,
-    mangaUrl: firstBinding.url || work.workId,
+    mangaUrl: existing.mangaUrl || firstBinding.url || work.workId,
     chapterNumber: nextCh,
-    chapterName: `Ch. ${nextCh}`,
-    page: 0,
-    total: 0,
+    chapterName: existing.chapterName || `Ch. ${nextCh}`,
+    page: existing.page || 0,
+    total: existing.total || 0,
     read: true,
     updatedAt: Date.now(),
   };
   saveProfileProgress(profileId, progressMap);
   renderLibrary();
+  if (state.activeView === "home") renderHome();
+  if ($("modal-work-detail")?.classList.contains("open") && state.detailWorkId === workId) {
+    openWorkDetail(work, { autoLoadChapters: false });
+  }
   showToast(`Marked ${work.canonicalTitle} Ch. ${nextCh} as read`);
+}
+
+function markNextChapterReadForSelected() {
+  if (state.selectedWorkId) markNextChapterReadForWork(state.selectedWorkId);
 }
 
 function buildTagCatalog(works) {
@@ -974,11 +1084,622 @@ function splitMergedWork(workId) {
 }
 
 
+function formatRelativeDay(tsMs) {
+  if (!tsMs) return "Earlier";
+  const d = new Date(tsMs);
+  const now = new Date();
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startToday - startDay) / 86400000);
+  if (diffDays <= 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+async function loadAnchorCatalogOnce() {
+  if (state.anchorCatalog) return state.anchorCatalog;
+  try {
+    const res = await fetch("./catalog/anchor-snapshot.json");
+    if (res.ok) {
+      const json = await res.json();
+      state.anchorCatalog = Array.isArray(json?.entries) ? json.entries : [];
+      if (state.activeView === "home") renderHome();
+    }
+  } catch {
+    state.anchorCatalog = [];
+  }
+  return state.anchorCatalog || [];
+}
+
+function renderHome() {
+  const onboarding = $("home-onboarding");
+  const dashboard = $("home-dashboard");
+  if (!onboarding || !dashboard) return;
+
+  const works = getLibrary();
+  const profileId = getActiveProfile().profileId;
+  const rawProgress = loadProfileProgress(profileId);
+  const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
+
+  if (works.length === 0) {
+    onboarding.hidden = false;
+    dashboard.hidden = true;
+    return;
+  }
+
+  onboarding.hidden = true;
+  dashboard.hidden = false;
+
+  const summaries = new Map();
+  let totalCompleted = 0;
+  let totalUnreadChapters = 0;
+  for (const w of works) {
+    const s = getWorkProgressSummary(w, progressMap);
+    summaries.set(w.workId, s);
+    if (s.status === "completed") totalCompleted += 1;
+    totalUnreadChapters += s.unreadCount;
+  }
+
+  // 1. Continue Reading Hero Card (pick most recently read / active reading work)
+  const continueWork =
+    [...works]
+      .sort((a, b) => {
+        const sa = summaries.get(a.workId);
+        const sb = summaries.get(b.workId);
+        const ta = Math.max(0, ...sa.chapters.map((c) => Number(c.readAtMs || c.updatedAt || 0)));
+        const tb = Math.max(0, ...sb.chapters.map((c) => Number(c.readAtMs || c.updatedAt || 0)));
+        if (tb !== ta) return tb - ta;
+        const ra = sa.status === "reading" ? 1 : 0;
+        const rb = sb.status === "reading" ? 1 : 0;
+        if (rb !== ra) return rb - ra;
+        return sb.unreadCount - sa.unreadCount;
+      })[0] || works[0];
+
+  const continueCard = $("home-continue-card");
+  if (continueCard && continueWork) {
+    const cs = summaries.get(continueWork.workId);
+    const safeCover = sanitizeSafeImageUrl(continueWork.coverUrl);
+    const nextUnread = [...cs.chapters].reverse().find((c) => !c.read);
+    const latestChapter = nextUnread || cs.chapters[0];
+    const chLabel = latestChapter
+      ? `${latestChapter.chapterName || `Ch. ${latestChapter.chapterNumber ?? "?"}`}${
+          Number(latestChapter.page || 0) > 0 ? ` · Page ${latestChapter.page}` : ""
+        }`
+      : `${cs.readCount} / ${cs.totalCount} chapters`;
+    const statusLine =
+      cs.unreadCount > 0 ? `${chLabel} · ${cs.unreadCount} unread` : `${chLabel} · Up to date`;
+    continueCard.innerHTML = `
+      ${safeCover ? `<div class="continue-bg" style="background-image:url('${escapeHtml(safeCover)}')"></div>` : ""}
+      <div class="continue-cover">
+        ${
+          safeCover
+            ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(continueWork.canonicalTitle)}" />`
+            : `<div class="work-cover-fallback"><span class="work-cover-fallback-title" style="font-size:13px;">${escapeHtml(continueWork.canonicalTitle)}</span></div>`
+        }
+      </div>
+      <div class="continue-body">
+        <span class="continue-kicker">${cs.status === "completed" ? "Recently Finished" : "Jump Back In"}</span>
+        <div class="continue-title">${escapeHtml(continueWork.canonicalTitle)}</div>
+        <div class="continue-meta">${escapeHtml(statusLine)}</div>
+        <div class="inspector-progress-bar" style="max-width:280px;">
+          <div class="inspector-progress-fill" style="width:${cs.percent}%"></div>
+        </div>
+        <div class="continue-actions">
+          <button class="btn btn-primary btn-sm" id="btn-continue-resume" type="button">Resume</button>
+          <button class="btn btn-sm" id="btn-continue-mark" type="button">${
+            nextUnread ? `Mark ${escapeHtml(nextUnread.chapterName || "Next")} Read` : "Details"
+          }</button>
+        </div>
+      </div>
+    `;
+    continueCard.querySelector("#btn-continue-resume")?.addEventListener("click", () => {
+      openWorkDetail(continueWork, { autoLoadChapters: true });
+    });
+    continueCard.querySelector("#btn-continue-mark")?.addEventListener("click", () => {
+      if (nextUnread) markNextChapterReadForWork(continueWork.workId);
+      else openWorkDetail(continueWork, { autoLoadChapters: true });
+    });
+  }
+
+  // 2. Updates | History Activity Lists
+  const updatesItems = works
+    .map((w) => {
+      const s = summaries.get(w.workId);
+      const latestTs = Math.max(0, ...s.chapters.map((c) => Number(c.updatedAt || c.readAtMs || 0)));
+      const nextUnread = [...s.chapters].reverse().find((c) => !c.read) || s.chapters[0];
+      return { work: w, summary: s, latestTs, nextUnread };
+    })
+    .filter((x) => x.summary.unreadCount > 0)
+    .sort((a, b) => b.latestTs - a.latestTs || b.summary.unreadCount - a.summary.unreadCount);
+
+  const historyItems = Object.entries(progressMap)
+    .filter(([, val]) => val && typeof val === "object")
+    .map(([key, val]) => {
+      const work =
+        works.find((w) => w.workId === val.workId) ||
+        works.find((w) => (w.sourceBindings || []).some((b) => b.url && b.url === val.mangaUrl)) ||
+        works.find((w) => key.toLowerCase().startsWith(`${String(w.canonicalTitle || "").toLowerCase()} — `));
+      return {
+        key,
+        work,
+        title: work?.canonicalTitle || val.mangaTitle || key.split(" — ")[0] || "Unknown Title",
+        chapter: val.chapterName || (val.chapterNumber ? `Ch. ${val.chapterNumber}` : "Chapter"),
+        page: Number(val.page || val.lastPageRead || 0),
+        read: Boolean(val.read),
+        ts: Number(val.readAtMs || val.updatedAt || 0),
+      };
+    })
+    .sort((a, b) => b.ts - a.ts);
+
+  // Deduplicate history to most recent entry per title so list stays crisp & readable
+  const dedupedHistory = [];
+  const seenHistoryTitles = new Set();
+  for (const item of historyItems) {
+    const idKey = item.work?.workId || item.title.toLowerCase();
+    if (seenHistoryTitles.has(idKey)) continue;
+    seenHistoryTitles.add(idKey);
+    dedupedHistory.push(item);
+  }
+
+  if ($("home-updates-count")) $("home-updates-count").textContent = updatesItems.length ? String(updatesItems.length) : "";
+  if ($("home-history-count")) $("home-history-count").textContent = dedupedHistory.length ? String(dedupedHistory.length) : "";
+
+  const updatesEl = $("home-updates-list");
+  const historyEl = $("home-history-list");
+  const clearHistBtn = $("btn-home-clear-history");
+  if (updatesEl) updatesEl.hidden = state.homeActivityTab !== "updates";
+  if (historyEl) historyEl.hidden = state.homeActivityTab !== "history";
+  if (clearHistBtn) clearHistBtn.hidden = state.homeActivityTab !== "history" || dedupedHistory.length === 0;
+
+  if (updatesEl) {
+    updatesEl.innerHTML = "";
+    if (updatesItems.length === 0) {
+      updatesEl.innerHTML = `<div class="muted" style="font-size:13px; padding:12px 4px;">You're all caught up — zero unread chapters across your shelf.</div>`;
+    } else {
+      let lastBucket = "";
+      for (const item of updatesItems.slice(0, 6)) {
+        const bucket = formatRelativeDay(item.latestTs);
+        if (bucket !== lastBucket) {
+          const lbl = document.createElement("div");
+          lbl.className = "activity-date-label";
+          lbl.textContent = bucket;
+          updatesEl.appendChild(lbl);
+          lastBucket = bucket;
+        }
+        const safeCover = sanitizeSafeImageUrl(item.work.coverUrl);
+        const row = document.createElement("div");
+        row.className = "activity-row";
+        const chName = item.nextUnread?.chapterName || `Ch. ${item.summary.latestNum || 1}`;
+        row.innerHTML = `
+          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" />` : escapeHtml(item.work.canonicalTitle.slice(0, 2))}</div>
+          <div class="activity-info">
+            <div class="activity-title">${escapeHtml(item.work.canonicalTitle)}</div>
+            <div class="activity-sub">${escapeHtml(chName)} · ${item.summary.unreadCount} unread</div>
+          </div>
+          <div class="activity-actions">
+            <span class="tag-badge accent">${item.summary.unreadCount}</span>
+            <button class="btn btn-sm" data-act="mark" type="button" title="Mark next chapter read">✓</button>
+          </div>
+        `;
+        row.querySelector(".activity-info").addEventListener("click", () => openWorkDetail(item.work, { autoLoadChapters: true }));
+        row.querySelector(".activity-thumb").addEventListener("click", () => openWorkDetail(item.work, { autoLoadChapters: true }));
+        row.querySelector('[data-act="mark"]').addEventListener("click", () => markNextChapterReadForWork(item.work.workId));
+        updatesEl.appendChild(row);
+      }
+    }
+  }
+
+  if (historyEl) {
+    historyEl.innerHTML = "";
+    if (dedupedHistory.length === 0) {
+      historyEl.innerHTML = `<div class="muted" style="font-size:13px; padding:12px 4px;">No reading history yet. Open a title or sync from Android Mihon Sync.</div>`;
+    } else {
+      let lastBucket = "";
+      for (const item of dedupedHistory.slice(0, 8)) {
+        const bucket = formatRelativeDay(item.ts);
+        if (bucket !== lastBucket) {
+          const lbl = document.createElement("div");
+          lbl.className = "activity-date-label";
+          lbl.textContent = bucket;
+          historyEl.appendChild(lbl);
+          lastBucket = bucket;
+        }
+        const safeCover = sanitizeSafeImageUrl(item.work?.coverUrl);
+        const subText = item.read
+          ? `${item.chapter} · Read`
+          : item.page > 0
+            ? `${item.chapter} · Page ${item.page}`
+            : item.chapter;
+        const row = document.createElement("div");
+        row.className = "activity-row";
+        row.innerHTML = `
+          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" />` : escapeHtml(item.title.slice(0, 2))}</div>
+          <div class="activity-info">
+            <div class="activity-title">${escapeHtml(item.title)}</div>
+            <div class="activity-sub">${escapeHtml(subText)}</div>
+          </div>
+          <div class="activity-actions">
+            <button class="btn btn-sm" data-act="resume" type="button">Resume</button>
+            <button class="btn btn-sm btn-ghost" data-act="del" type="button" aria-label="Remove history entry">×</button>
+          </div>
+        `;
+        const openTarget = () => {
+          if (item.work) openWorkDetail(item.work, { autoLoadChapters: true });
+          else switchView("reader");
+        };
+        row.querySelector(".activity-info").addEventListener("click", openTarget);
+        row.querySelector('[data-act="resume"]').addEventListener("click", openTarget);
+        row.querySelector('[data-act="del"]').addEventListener("click", () => {
+          const nextMap = { ...progressMap };
+          delete nextMap[item.key];
+          saveProfileProgress(profileId, nextMap);
+          renderHome();
+          renderLibrary();
+        });
+        historyEl.appendChild(row);
+      }
+    }
+  }
+
+  // 3. For You: Apple Books-style Stacked Cover Collections from User's Top Genres
+  const catalog = buildTagCatalog(works);
+  const topGenres = Object.values(catalog)
+    .sort((a, b) => b.workCount - a.workCount)
+    .slice(0, 4);
+
+  const collectionsEl = $("home-collections-grid");
+  if (collectionsEl) {
+    collectionsEl.innerHTML = "";
+    for (const genre of topGenres) {
+      const matchingWorks = works.filter((w) =>
+        (w.canonicalTags || []).map((t) => String(t).toLowerCase()).includes(genre.id),
+      );
+      const covers = matchingWorks
+        .map((w) => sanitizeSafeImageUrl(w.coverUrl))
+        .filter(Boolean)
+        .slice(0, 3);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = "collection-card";
+      card.innerHTML = `
+        <div class="collection-meta">
+          <div class="collection-title">${escapeHtml(genre.displayName)}</div>
+          <div class="collection-count">${genre.workCount} ${genre.workCount === 1 ? "title" : "titles"} in shelf</div>
+        </div>
+        <div class="collection-stack">
+          ${covers.map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" />`).join("")}
+        </div>
+      `;
+      card.addEventListener("click", () => {
+        state.selectedTags.clear();
+        state.selectedTags.add(genre.id);
+        state.statusFilter = "all";
+        document.querySelectorAll(".lib-tab[data-status]").forEach((b) => {
+          b.setAttribute("aria-selected", String(b.dataset.status === "all"));
+        });
+        renderLibrary();
+        switchView("library");
+      });
+      collectionsEl.appendChild(card);
+    }
+  }
+
+  // 4. For You: Picked For You (Shelf near-completion + offline anchor catalog taste matches)
+  const picksWrap = $("home-picks-wrap");
+  const picksRail = $("home-picks-rail");
+  if (picksWrap && picksRail) {
+    const picks = [];
+    const almostDone = works
+      .filter((w) => {
+        const s = summaries.get(w.workId);
+        return s.status === "reading" && s.unreadCount > 0 && w.workId !== continueWork?.workId;
+      })
+      .sort((a, b) => summaries.get(a.workId).unreadCount - summaries.get(b.workId).unreadCount)
+      .slice(0, 2);
+    for (const w of almostDone) {
+      const s = summaries.get(w.workId);
+      picks.push({
+        kicker: `${s.unreadCount} ch left`,
+        title: w.canonicalTitle,
+        sub: w.author || "In your library",
+        onClick: () => openWorkDetail(w, { autoLoadChapters: true }),
+      });
+    }
+
+    const topTagIds = new Set(topGenres.map((g) => g.id));
+    const existingTitles = new Set(works.map((w) => String(w.canonicalTitle || "").toLowerCase()));
+    if (!state.anchorCatalog) {
+      loadAnchorCatalogOnce();
+    } else {
+      const curated = state.anchorCatalog
+        .filter((e) => !existingTitles.has(String(e.titles?.canonical || "").toLowerCase()))
+        .map((e) => {
+          const tags = (e.canonicalTags || []).map((t) => String(t).toLowerCase());
+          const score = tags.filter((t) => topTagIds.has(t)).length;
+          return { entry: e, score };
+        })
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 4);
+      for (const { entry } of curated) {
+        const title = entry.titles?.canonical || "Recommended";
+        const tagsStr = (entry.canonicalTags || []).slice(0, 2).join(" · ");
+        picks.push({
+          kicker: `Because you read ${topGenres[0]?.displayName || "manga"}`,
+          title,
+          sub: `${tagsStr} · Search in sources ›`,
+          onClick: () => {
+            state.searchQuery = title;
+            state.searchScope = "online";
+            if ($("global-search-input")) $("global-search-input").value = title;
+            switchView("search");
+          },
+        });
+      }
+    }
+
+    picksWrap.hidden = picks.length === 0;
+    picksRail.innerHTML = "";
+    for (const p of picks) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "pick-card";
+      btn.innerHTML = `
+        <span class="pick-kicker">${escapeHtml(p.kicker)}</span>
+        <span class="pick-title">${escapeHtml(p.title)}</span>
+        <span class="pick-sub">${escapeHtml(p.sub)}</span>
+      `;
+      btn.addEventListener("click", p.onClick);
+      picksRail.appendChild(btn);
+    }
+  }
+
+  // 5. Reading Pulse Mini-Stats
+  const pulseEl = $("home-pulse-strip");
+  if (pulseEl) {
+    const topGenreName = topGenres[0]?.displayName || "—";
+    pulseEl.innerHTML = `
+      <div class="pulse-stat"><strong>${works.length}</strong><span>Titles</span></div>
+      <div class="pulse-stat"><strong>${totalCompleted}</strong><span>Completed</span></div>
+      <div class="pulse-stat"><strong>${totalUnreadChapters}</strong><span>Unread Ch.</span></div>
+      <div class="pulse-stat"><strong>${escapeHtml(topGenreName)}</strong><span>Top Genre</span></div>
+    `;
+  }
+}
+
+function renderBrowseSummary() {
+  const cfg = loadProviderConfig();
+  const statusEl = $("browse-server-status");
+  if (statusEl) {
+    statusEl.textContent = cfg?.baseUrl
+      ? `${cfg.type === "komga" ? "Komga" : "Suwayomi"} · ${cfg.baseUrl}`
+      : "Not configured — click Configure to connect Suwayomi or Komga";
+  }
+  const paneOnline = $("browse-pane-online");
+  const paneLocal = $("browse-pane-local");
+  if (paneOnline) paneOnline.hidden = state.browseTab !== "online";
+  if (paneLocal) paneLocal.hidden = state.browseTab !== "local";
+}
+
+function renderSearchView() {
+  const input = $("global-search-input");
+  const clearBtn = $("btn-clear-global-search");
+  const exploreEl = $("search-explore");
+  const resultsWrap = $("search-results-wrap");
+  const libSection = $("search-library-section");
+  const onlineSection = $("search-online-section");
+  if (!input || !exploreEl || !resultsWrap) return;
+
+  const q = state.searchQuery.trim();
+  if (input.value !== state.searchQuery) input.value = state.searchQuery;
+  if (clearBtn) clearBtn.hidden = !q;
+
+  document.querySelectorAll("[data-search-scope]").forEach((b) => {
+    b.setAttribute("aria-pressed", String(b.dataset.searchScope === state.searchScope));
+  });
+
+  const works = getLibrary();
+  const profileId = getActiveProfile().profileId;
+  const progressList = loadProfileProgress(profileId);
+  const catalog = buildTagCatalog(works);
+
+  // Recent searches (profile-isolated)
+  const recents = loadProfileRecentSearches(profileId);
+  const recentWrap = $("search-recent-wrap");
+  const recentList = $("search-recent-list");
+  if (recentWrap && recentList) {
+    recentWrap.hidden = recents.length === 0;
+    recentList.innerHTML = "";
+    for (const term of recents) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.textContent = term;
+      chip.addEventListener("click", () => {
+        state.searchQuery = term;
+        renderSearchView();
+      });
+      recentList.appendChild(chip);
+    }
+  }
+
+  // Genre chips in dedicated Search view
+  const tagRail = $("search-tag-rail");
+  if (tagRail) {
+    tagRail.innerHTML = "";
+    const topTags = Object.values(catalog)
+      .sort((a, b) => b.workCount - a.workCount)
+      .slice(0, 16);
+    if (topTags.length === 0) {
+      tagRail.innerHTML = `<span class="muted" style="font-size:13px;">Import titles or add tags to explore your shelf by genre.</span>`;
+    } else {
+      for (const item of topTags) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.innerHTML = `<span>${escapeHtml(item.displayName)}</span><span class="chip-badge">${item.workCount}</span>`;
+        chip.addEventListener("click", () => {
+          state.searchQuery = item.displayName;
+          renderSearchView();
+        });
+        tagRail.appendChild(chip);
+      }
+    }
+  }
+
+  if (!q) {
+    exploreEl.hidden = false;
+    resultsWrap.hidden = true;
+    return;
+  }
+
+  exploreEl.hidden = true;
+  resultsWrap.hidden = false;
+  if (libSection) libSection.hidden = state.searchScope === "online";
+  if (onlineSection) onlineSection.hidden = state.searchScope === "library";
+
+  // Match Library using Rust WASM canonical tag synonym matching
+  let canonicalQueryTag = null;
+  if (state.bridge) {
+    try {
+      const res = unwrapEnvelope(state.bridge.canonicalizeTag(q));
+      if (res?.id) canonicalQueryTag = res.id;
+    } catch {
+      // ignore
+    }
+  }
+  const lowerQ = q.toLowerCase();
+  const matches = works.filter((w) => {
+    const tags = (w.canonicalTags || []).map((t) => String(t).toLowerCase());
+    return (
+      (w.canonicalTitle || "").toLowerCase().includes(lowerQ) ||
+      (w.author || "").toLowerCase().includes(lowerQ) ||
+      tags.some((t) => t.includes(lowerQ) || (canonicalQueryTag && t === canonicalQueryTag))
+    );
+  });
+
+  if ($("search-library-count")) {
+    $("search-library-count").textContent = `${matches.length} ${matches.length === 1 ? "match" : "matches"}`;
+  }
+
+  const grid = $("search-library-results");
+  if (grid) {
+    grid.innerHTML = "";
+    if (matches.length === 0) {
+      grid.innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:13.5px; padding:8px 2px;">No matching titles in your library for "${escapeHtml(q)}".</div>`;
+    } else {
+      for (const work of matches) {
+        const summary = getWorkProgressSummary(work, progressList);
+        const safeCover = sanitizeSafeImageUrl(work.coverUrl);
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "work-card";
+        const topBadge =
+          summary.unreadCount > 0
+            ? `<span class="work-unread-badge">${summary.unreadCount}</span>`
+            : summary.status === "completed"
+              ? `<span class="work-done-badge">✓</span>`
+              : "";
+        card.innerHTML = `
+          <div class="work-cover">
+            ${
+              safeCover
+                ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" />`
+                : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span></div>`
+            }
+            ${topBadge}
+            ${safeCover ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
+          </div>
+        `;
+        card.addEventListener("click", () => openWorkDetail(work, { autoLoadChapters: true }));
+        grid.appendChild(card);
+      }
+    }
+  }
+
+  const installed = loadProfileInstalledPlugins(profileId);
+  const provCfg = loadProviderConfig();
+  const hint = $("search-online-hint");
+  if (hint) {
+    if (installed.length > 0) {
+      hint.textContent = `Ready to search "${q}" using installed portable plugin (${installed[0].name || installed[0].id}).`;
+    } else if (provCfg?.baseUrl) {
+      hint.textContent = `Ready to search "${q}" on ${provCfg.type === "komga" ? "Komga" : "Suwayomi"} (${provCfg.baseUrl}).`;
+    } else {
+      hint.textContent = "No online source connected yet — add a BYOR plugin repo or Suwayomi/Komga server under Browse.";
+    }
+  }
+}
+
+async function triggerQuickSync() {
+  const active = getActiveProfile();
+  if (!isSyncConfiguredForProfile(active.profileId)) {
+    openAccountSheet("sync");
+    showToast("Configure GLC Drive, WebDAV, or S3 to sync across devices");
+    return;
+  }
+  const btn = $("btn-topbar-sync");
+  btn?.classList.add("syncing");
+  try {
+    await pullSyncPeers();
+    await pushSyncSnapshot();
+    renderLibrary();
+    if (state.activeView === "home") renderHome();
+  } finally {
+    btn?.classList.remove("syncing");
+  }
+}
+
 function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   state.detailWorkId = work.workId;
   state.detailWork = work;
+
+  const safeCover = sanitizeSafeImageUrl(work.coverUrl);
+  const heroBg = $("detail-hero-bg");
+  if (heroBg) {
+    heroBg.style.backgroundImage = safeCover ? `url('${safeCover.replace(/'/g, "\\'")}')` : "none";
+  }
+  const coverEl = $("detail-cover");
+  if (coverEl) {
+    coverEl.innerHTML = safeCover
+      ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" />`
+      : escapeHtml(work.canonicalTitle);
+  }
+
   $("detail-title").textContent = work.canonicalTitle;
-  $("detail-work-id").textContent = work.workId;
+  if ($("detail-author")) {
+    $("detail-author").textContent = work.author || work.artist || `${(work.sourceBindings || []).length} source(s)`;
+  }
+  if ($("detail-work-id")) $("detail-work-id").textContent = `Work ID: ${work.workId}`;
+  if ($("detail-tech-wrap")) $("detail-tech-wrap").hidden = true;
+  if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
+
+  const profileId = getActiveProfile().profileId;
+  const rawProgress = loadProfileProgress(profileId);
+  const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
+  const summary = getWorkProgressSummary(work, progressMap);
+
+  if ($("detail-progress-text")) {
+    $("detail-progress-text").textContent =
+      summary.totalCount > 0
+        ? `${summary.percent}% Completed · ${summary.readCount} of ${summary.totalCount} chapters`
+        : "No chapters tracked yet";
+  }
+
+  const nextUnread = [...summary.chapters].reverse().find((c) => !c.read);
+  const readBtn = $("btn-detail-open-reader");
+  if (readBtn) {
+    readBtn.textContent = nextUnread
+      ? `Continue ${nextUnread.chapterName || `Ch. ${nextUnread.chapterNumber}`}`
+      : "Open Reader";
+  }
+  const markBtn = $("btn-detail-mark-next");
+  if (markBtn) {
+    const nextNum = nextUnread
+      ? Number(nextUnread.chapterNumber ?? nextUnread.chapter ?? summary.readCount + 1)
+      : summary.readCount + 1;
+    markBtn.textContent = `Mark Ch. ${nextNum} Read`;
+  }
 
   const ext = $("detail-external-ids");
   ext.innerHTML = "";
@@ -997,7 +1718,7 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   for (const t of work.canonicalTags || []) {
     const b = document.createElement("span");
     b.className = "tag-badge";
-    b.textContent = t;
+    b.textContent = String(t).replace(/_/g, " ");
     tagsEl.appendChild(b);
   }
 
@@ -1013,12 +1734,45 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   $("btn-detail-split").hidden = !canSplit;
 
   const onlineBinding = getOnlineProviderBinding(work);
+  const loadBtn = $("btn-detail-load-chapters");
+  if (loadBtn) loadBtn.hidden = !onlineBinding;
+
   const chaptersWrap = $("detail-chapters-wrap");
   const chaptersList = $("detail-chapters-list");
   const chaptersStatus = $("detail-chapters-status");
   chaptersList.innerHTML = "";
   chaptersStatus.hidden = true;
-  chaptersWrap.hidden = !onlineBinding;
+  chaptersWrap.hidden = !onlineBinding && summary.chapters.length === 0;
+
+  // Always show local/synced chapters cleanly with 1-tap Read/Unread toggle!
+  if (summary.chapters.length > 0) {
+    for (const ch of summary.chapters.slice(0, 20)) {
+      const row = document.createElement("div");
+      row.className = "profile-item";
+      const chNum = ch.chapterNumber ?? ch.chapter ?? "?";
+      const chName = ch.chapterName || ch.key || `Ch. ${chNum}`;
+      const pagePos = Number(ch.lastPageRead ?? ch.page ?? 0);
+      const stateText = ch.read ? "Read" : pagePos > 0 ? `Page ${pagePos}` : "Unread";
+      row.innerHTML = `
+        <div style="min-width:0;">
+          <div style="font-weight:600; font-size:13.5px;">${escapeHtml(chName)}</div>
+          <div class="muted" style="font-size:12px;">Ch. ${escapeHtml(String(chNum))} · ${escapeHtml(stateText)}</div>
+        </div>
+        <button class="btn btn-sm ${ch.read ? "btn-ghost" : ""}" type="button">${ch.read ? "✓ Read" : "Mark Read"}</button>
+      `;
+      row.querySelector("button").addEventListener("click", () => {
+        if (!ch.key) return;
+        const nextMap = { ...progressMap };
+        const prev = typeof nextMap[ch.key] === "object" && nextMap[ch.key] ? nextMap[ch.key] : {};
+        nextMap[ch.key] = { ...prev, read: !ch.read, updatedAt: Date.now() };
+        saveProfileProgress(profileId, nextMap);
+        renderLibrary();
+        if (state.activeView === "home") renderHome();
+        openWorkDetail(work, { autoLoadChapters: false });
+      });
+      chaptersList.appendChild(row);
+    }
+  }
 
   $("modal-work-detail").classList.add("open");
   if (onlineBinding && autoLoadChapters) {
@@ -1191,10 +1945,15 @@ function renderVault() {
 }
 
 function onActiveProfileChanged() {
+  state.searchQuery = "";
+  if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
   renderProfileHeader();
   renderLibrary();
+  renderHome();
+  renderSearchView();
+  renderBrowseSummary();
   renderVault();
   hydrateSyncForm();
   renderOfflineCbzShelf();
@@ -1331,70 +2090,199 @@ function bindEvents() {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
 
-  $("btn-theme-toggle")?.addEventListener("click", () => {
-    const isPaper = document.documentElement.getAttribute("data-theme") === "paper";
-    applyTheme(isPaper ? "charcoal" : "paper");
+  // Topbar Sync Ring & Account Sheet (Apple Books-style)
+  $("btn-topbar-sync")?.addEventListener("click", triggerQuickSync);
+  $("btn-topbar-account")?.addEventListener("click", () => openAccountSheet("main"));
+  $("btn-open-account-rail")?.addEventListener("click", () => openAccountSheet("main"));
+  $("btn-close-account")?.addEventListener("click", closeAccountSheet);
+  $("btn-account-back")?.addEventListener("click", () => setAccountSubPane("main"));
+  $("modal-account")?.addEventListener("click", (ev) => {
+    if (ev.target === $("modal-account")) closeAccountSheet();
+  });
+  document.querySelectorAll("[data-account-sub]").forEach((btn) => {
+    btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
 
-  // Topbar overflow menu
-  const moreBtn = $("btn-topbar-more");
-  const dropdown = $("topbar-dropdown");
-  moreBtn?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    const open = dropdown.hidden;
-    dropdown.hidden = !open;
-    moreBtn.setAttribute("aria-expanded", String(open));
-  });
-  dropdown?.addEventListener("click", () => closeTopbarDropdown());
-  document.addEventListener("click", (ev) => {
-    if (dropdown && !dropdown.hidden && !$("topbar-menu-wrap")?.contains(ev.target)) {
-      closeTopbarDropdown();
-    }
+  // Preferences inside Account Sheet: Start Screen (Home / Library) & Theme (Charcoal / Paper)
+  document.querySelectorAll("[data-start-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.startTab === "library" ? "library" : "home";
+      saveStartTab(next);
+      syncStartTabControls();
+      showToast(`Default start screen set to ${next === "home" ? "Home" : "Library"}`);
+    });
   });
 
-  // Collapsible Library search drawer
-  const searchBar = $("library-search-bar");
-  const searchInput = $("library-search");
-  const searchToggleBtn = $("btn-toggle-search");
-  const setSearchOpen = (open) => {
-    if (!searchBar || !searchToggleBtn) return;
-    searchBar.hidden = !open;
-    searchToggleBtn.setAttribute("aria-expanded", String(open));
-    if (open) {
-      searchInput?.focus();
-    } else if (state.searchQuery) {
-      state.searchQuery = "";
-      if (searchInput) searchInput.value = "";
-      renderLibrary();
-    }
-  };
-  searchToggleBtn?.addEventListener("click", () => setSearchOpen(Boolean(searchBar?.hidden)));
-  $("btn-close-search")?.addEventListener("click", () => setSearchOpen(false));
-  searchInput?.addEventListener("input", (ev) => {
-    state.searchQuery = ev.target.value;
+  document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyTheme(btn.dataset.themePick === "paper" ? "paper" : "charcoal");
+    });
+  });
+
+  // Home Hub controls (Onboarding, Updates | History switcher, Clear history)
+  $("btn-home-setup-sync")?.addEventListener("click", () => openAccountSheet("sync"));
+  $("btn-home-import-tachibk")?.addEventListener("click", () => openAccountSheet("backup"));
+  $("btn-home-open-browse")?.addEventListener("click", () => switchView("browse"));
+  $("btn-home-goto-library")?.addEventListener("click", () => switchView("library"));
+
+  document.querySelectorAll("[data-home-activity]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.homeActivityTab = btn.dataset.homeActivity === "history" ? "history" : "updates";
+      document.querySelectorAll("[data-home-activity]").forEach((b) => {
+        b.setAttribute("aria-selected", String(b === btn));
+      });
+      renderHome();
+    });
+  });
+
+  $("btn-home-clear-history")?.addEventListener("click", () => {
+    const profileId = getActiveProfile().profileId;
+    saveProfileProgress(profileId, {});
+    renderHome();
     renderLibrary();
+    showToast("Cleared reading history for active profile");
   });
 
-  // Keyboard shortcuts for Library (/, Escape)
+  // Browse 2-tab & collapsible source setup drawers
+  document.querySelectorAll("[data-browse-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.browseTab = btn.dataset.browseTab === "local" ? "local" : "online";
+      document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+        b.setAttribute("aria-selected", String(b === btn));
+      });
+      renderBrowseSummary();
+    });
+  });
+  $("btn-toggle-plugin-setup")?.addEventListener("click", () => {
+    const el = $("drawer-plugin-setup");
+    if (el) el.hidden = !el.hidden;
+  });
+  $("btn-close-plugin-setup")?.addEventListener("click", () => {
+    if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
+  });
+  const toggleServerDrawer = () => {
+    const el = $("drawer-server-setup");
+    if (el) el.hidden = !el.hidden;
+  };
+  $("btn-toggle-server-setup")?.addEventListener("click", toggleServerDrawer);
+  $("btn-browse-edit-server")?.addEventListener("click", toggleServerDrawer);
+  $("btn-close-server-setup")?.addEventListener("click", () => {
+    if ($("drawer-server-setup")) $("drawer-server-setup").hidden = true;
+  });
+
+  const browseLocalDrop = $("browse-local-dropzone");
+  browseLocalDrop?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    browseLocalDrop.classList.add("dragover");
+  });
+  browseLocalDrop?.addEventListener("dragleave", () => browseLocalDrop.classList.remove("dragover"));
+  browseLocalDrop?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    browseLocalDrop.classList.remove("dragover");
+    const files = e.dataTransfer?.files;
+    if (!files?.length) return;
+    if (files.length === 1 && /\.(cbz|zip)$/i.test(files[0].name)) openCbzFile(files[0]);
+    else openLooseFolderFiles(files);
+  });
+
+  // Dedicated Universal Search tab
+  const globalSearchInput = $("global-search-input");
+  const recordSearchTerm = (term) => {
+    const clean = term.trim();
+    if (!clean || clean.length < 2) return;
+    const pid = getActiveProfile().profileId;
+    const prev = loadProfileRecentSearches(pid).filter((t) => t.toLowerCase() !== clean.toLowerCase());
+    saveProfileRecentSearches(pid, [clean, ...prev].slice(0, 6));
+  };
+  globalSearchInput?.addEventListener("input", (ev) => {
+    state.searchQuery = ev.target.value;
+    renderSearchView();
+  });
+  globalSearchInput?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      recordSearchTerm(globalSearchInput.value);
+      renderSearchView();
+    }
+  });
+  $("btn-clear-global-search")?.addEventListener("click", () => {
+    state.searchQuery = "";
+    if (globalSearchInput) globalSearchInput.value = "";
+    renderSearchView();
+    globalSearchInput?.focus();
+  });
+  $("btn-clear-recent-searches")?.addEventListener("click", () => {
+    saveProfileRecentSearches(getActiveProfile().profileId, []);
+    renderSearchView();
+  });
+  document.querySelectorAll("[data-search-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.searchScope = btn.dataset.searchScope || "all";
+      renderSearchView();
+    });
+  });
+  $("btn-search-run-online")?.addEventListener("click", () => {
+    const q = state.searchQuery.trim();
+    if (!q) return;
+    recordSearchTerm(q);
+    const pid = getActiveProfile().profileId;
+    const installed = loadProfileInstalledPlugins(pid);
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    switchView("browse");
+    if (installed.length > 0 && $("plugin-search-query")) {
+      $("plugin-search-query").value = q;
+      searchPortablePlugin();
+    } else if (loadProviderConfig()?.baseUrl && $("prov-query")) {
+      $("prov-query").value = q;
+      searchProvider();
+    } else {
+      if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = false;
+      showToast("Add a BYOR plugin repo or connect Suwayomi/Komga first");
+    }
+  });
+
+  // Immersive Reader back & display settings toggle
+  $("btn-reader-back")?.addEventListener("click", () => {
+    switchView(state.previousView && state.previousView !== "reader" ? state.previousView : loadStartTab());
+  });
+  $("btn-toggle-reader-prefs")?.addEventListener("click", () => {
+    const bar = $("reader-prefs-bar");
+    const btn = $("btn-toggle-reader-prefs");
+    if (!bar || !btn) return;
+    bar.hidden = !bar.hidden;
+    btn.setAttribute("aria-expanded", String(!bar.hidden));
+  });
+
+  // Global keyboard shortcuts (1-4 tabs, / -> Search, Escape -> close sheets/reader)
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      closeTopbarDropdown();
       $("modal-library-filter")?.classList.remove("open");
-      if (searchBar && !searchBar.hidden) setSearchOpen(false);
-    } else if (
-      ev.key === "/" &&
-      state.activeView === "library" &&
-      !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
-    ) {
+      $("modal-work-detail")?.classList.remove("open");
+      $("modal-account")?.classList.remove("open");
+      $("modal-downloads")?.classList.remove("open");
+      $("modal-pin")?.classList.remove("open");
+      $("modal-create-profile")?.classList.remove("open");
+      if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
+      return;
+    }
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+    if (ev.key === "/") {
       ev.preventDefault();
-      setSearchOpen(true);
+      switchView("search");
+      $("global-search-input")?.focus();
+    } else if (state.activeView !== "reader" && !document.querySelector(".backdrop.open")) {
+      if (ev.key === "1") switchView("home");
+      else if (ev.key === "2") switchView("library");
+      else if (ev.key === "3") switchView("browse");
+      else if (ev.key === "4") switchView("search");
     }
   });
 
   // Mihon-style Filter, Sort & Display sheet
   const filterModal = $("modal-library-filter");
   $("btn-toggle-filter")?.addEventListener("click", () => {
-    closeTopbarDropdown();
     syncFilterSheetControls();
     filterModal?.classList.add("open");
   });
@@ -1445,11 +2333,17 @@ function bindEvents() {
   $("btn-inspector-full")?.addEventListener("click", openSelectedWorkDetail);
   $("btn-inspector-read")?.addEventListener("click", openSelectedWorkDetail);
   $("btn-inspector-mark-next")?.addEventListener("click", markNextChapterReadForSelected);
-  $("btn-status-sync")?.addEventListener("click", () => switchView("vault"));
+  $("btn-status-sync")?.addEventListener("click", () => openAccountSheet("main"));
 
-  $("btn-goto-migrate")?.addEventListener("click", () => switchView("migrate"));
-  $("btn-empty-migrate")?.addEventListener("click", () => switchView("migrate"));
-  $("btn-empty-reader")?.addEventListener("click", () => switchView("reader"));
+  $("btn-goto-migrate")?.addEventListener("click", () => openAccountSheet("backup"));
+  $("btn-empty-migrate")?.addEventListener("click", () => openAccountSheet("backup"));
+  $("btn-empty-reader")?.addEventListener("click", () => {
+    state.browseTab = "local";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "local"));
+    });
+    switchView("browse");
+  });
 
   const exportActiveProfileTachibk = () => {
     if (!state.bridge) {
@@ -1662,8 +2556,10 @@ function bindEvents() {
 
     state.pendingTachibk = null;
     $("tachibk-result").hidden = true;
+    closeAccountSheet();
     renderLibrary();
-    switchView("library");
+    renderHome();
+    switchView(loadStartTab());
     const progressSuffix =
       chaptersImported > 0 || historyImported > 0
         ? `, ${chaptersImported} chapter progress, ${historyImported} history`
@@ -1675,10 +2571,10 @@ function bindEvents() {
     );
   });
 
-  $("input-norm-tag").addEventListener("input", updateNormalizerLab);
-  $("input-norm-chapter").addEventListener("input", updateNormalizerLab);
+  $("input-norm-tag")?.addEventListener("input", updateNormalizerLab);
+  $("input-norm-chapter")?.addEventListener("input", updateNormalizerLab);
 
-  $("btn-enrich-builtin-catalog").addEventListener("click", async () => {
+  $("btn-enrich-builtin-catalog")?.addEventListener("click", async () => {
     try {
       const res = await fetch("./catalog/anchor-snapshot.json");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1689,7 +2585,7 @@ function bindEvents() {
     }
   });
 
-  $("input-custom-catalog").addEventListener("change", async (ev) => {
+  $("input-custom-catalog")?.addEventListener("change", async (ev) => {
     const file = ev.target.files?.[0];
     ev.target.value = "";
     if (!file) return;
@@ -1702,23 +2598,25 @@ function bindEvents() {
   });
 
   // Provider events
-  $("prov-type").addEventListener("change", () => {
+  $("prov-type")?.addEventListener("change", () => {
     const isSuwayomi = $("prov-type").value === "suwayomi";
     $("prov-source-wrap").hidden = !isSuwayomi;
     $("btn-prov-list-sources").hidden = !isSuwayomi;
     if (!isSuwayomi) $("prov-sources-list").hidden = true;
   });
-  $("btn-prov-save").addEventListener("click", () => {
+  $("btn-prov-save")?.addEventListener("click", () => {
     saveProviderConfig({
       type: $("prov-type").value,
       baseUrl: $("prov-url").value.trim(),
       sourceId: $("prov-source-id").value.trim(),
       authHeader: $("prov-auth").value.trim(),
     });
+    renderBrowseSummary();
+    if ($("drawer-server-setup")) $("drawer-server-setup").hidden = true;
     showToast("Provider configuration saved");
   });
-  $("btn-prov-search").addEventListener("click", searchProvider);
-  $("btn-prov-list-sources").addEventListener("click", listSuwayomiSources);
+  $("btn-prov-search")?.addEventListener("click", searchProvider);
+  $("btn-prov-list-sources")?.addEventListener("click", listSuwayomiSources);
 
   // Portable Non-APK Source Plugins (BYOR) events
   $("btn-plugin-add-repo")?.addEventListener("click", addSignedPluginRepo);
@@ -1737,15 +2635,24 @@ function bindEvents() {
   });
 
   // Profile & Stealth PIN events
-  $("btn-open-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.add("open"));
+  $("btn-open-downloads")?.addEventListener("click", () => {
+    closeAccountSheet();
+    $("modal-downloads")?.classList.add("open");
+  });
   $("btn-close-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.remove("open"));
-  $("btn-open-pin-pad").addEventListener("click", openPinModal);
-  $("btn-pin-topbar").addEventListener("click", openPinModal);
-  $("btn-vault-pin-pad").addEventListener("click", openPinModal);
-  $("btn-close-pin").addEventListener("click", () => $("modal-pin").classList.remove("open"));
-  $("btn-quick-lock").addEventListener("click", lockToSafeProfile);
+  $("btn-open-pin-pad")?.addEventListener("click", openPinModal);
+  $("btn-pin-topbar")?.addEventListener("click", () => {
+    closeAccountSheet();
+    openPinModal();
+  });
+  $("btn-vault-pin-pad")?.addEventListener("click", () => {
+    closeAccountSheet();
+    openPinModal();
+  });
+  $("btn-close-pin")?.addEventListener("click", () => $("modal-pin").classList.remove("open"));
+  $("btn-quick-lock")?.addEventListener("click", lockToSafeProfile);
 
-  $("pin-grid").addEventListener("click", (ev) => {
+  $("pin-grid")?.addEventListener("click", (ev) => {
     const digit = ev.target.closest("[data-digit]")?.dataset.digit;
     if (digit !== undefined && state.pinBuffer.length < 12) {
       state.pinBuffer += digit;
@@ -1753,24 +2660,24 @@ function bindEvents() {
       renderPinDots();
     }
   });
-  $("pin-clear").addEventListener("click", () => {
+  $("pin-clear")?.addEventListener("click", () => {
     state.pinBuffer = "";
     $("pin-error").textContent = "";
     renderPinDots();
   });
-  $("pin-submit").addEventListener("click", submitPinUnlock);
+  $("pin-submit")?.addEventListener("click", submitPinUnlock);
 
-  $("btn-open-create-profile").addEventListener("click", () => {
+  $("btn-open-create-profile")?.addEventListener("click", () => {
     $("create-profile-error").hidden = true;
     $("new-prof-name").value = "";
     $("new-prof-id").value = "";
     $("new-prof-pin").value = "";
     $("modal-create-profile").classList.add("open");
   });
-  $("btn-close-create-profile").addEventListener("click", () =>
+  $("btn-close-create-profile")?.addEventListener("click", () =>
     $("modal-create-profile").classList.remove("open"),
   );
-  $("btn-submit-create-profile").addEventListener("click", () => {
+  $("btn-submit-create-profile")?.addEventListener("click", () => {
     if (!state.session) return;
     const displayName = $("new-prof-name").value.trim();
     const customProfileId = $("new-prof-id").value.trim();
@@ -1804,6 +2711,7 @@ function bindEvents() {
       saveRegistry(state.session.registry);
       $("modal-create-profile").classList.remove("open");
       renderVault();
+      renderStatusFooter();
       showToast(
         isHidden
           ? `Stealth profile created (ID: ${createdId})`
@@ -1815,35 +2723,57 @@ function bindEvents() {
     }
   });
 
-  // Work detail modal
-  $("btn-close-detail").addEventListener("click", () => $("modal-work-detail").classList.remove("open"));
-  $("btn-detail-open-reader").addEventListener("click", () => {
-    $("modal-work-detail").classList.remove("open");
+  // Editorial Manga Detail sheet
+  const detailModal = $("modal-work-detail");
+  $("btn-close-detail")?.addEventListener("click", () => detailModal?.classList.remove("open"));
+  detailModal?.addEventListener("click", (ev) => {
+    if (ev.target === detailModal) detailModal.classList.remove("open");
+  });
+  $("btn-detail-more")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const dd = $("detail-dropdown");
+    if (!dd) return;
+    dd.hidden = !dd.hidden;
+    $("btn-detail-more")?.setAttribute("aria-expanded", String(!dd.hidden));
+  });
+  $("btn-detail-toggle-tech")?.addEventListener("click", () => {
+    const wrap = $("detail-tech-wrap");
+    if (wrap) wrap.hidden = !wrap.hidden;
+    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
+  });
+  $("btn-detail-mark-next")?.addEventListener("click", () => {
+    if (state.detailWorkId) markNextChapterReadForWork(state.detailWorkId);
+  });
+  $("btn-detail-open-reader")?.addEventListener("click", () => {
+    detailModal?.classList.remove("open");
     switchView("reader");
   });
-  $("btn-detail-load-chapters").addEventListener("click", () => {
+  $("btn-detail-load-chapters")?.addEventListener("click", () => {
     const work = getLibrary().find((w) => w.workId === state.detailWorkId) || state.detailWork;
     if (!work) return;
     const binding = getOnlineProviderBinding(work);
     if (binding) loadWorkOnlineChapters(work, binding);
   });
-  $("btn-detail-split").addEventListener("click", () => {
+  $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
+    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
     splitMergedWork(state.detailWorkId);
   });
-  $("btn-detail-delete").addEventListener("click", () => {
+  $("btn-detail-delete")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
     setLibrary(getLibrary().filter((w) => w.workId !== state.detailWorkId));
-    $("modal-work-detail").classList.remove("open");
+    detailModal?.classList.remove("open");
     renderLibrary();
+    renderHome();
     showToast("Removed title from active profile");
   });
 
   // Privacy curtain & auto-lock on tab switch
-  $("btn-toggle-privacy-shield").addEventListener("click", () => {
+  $("btn-toggle-privacy-shield")?.addEventListener("click", () => {
+    closeAccountSheet();
     document.body.classList.add("privacy-shield");
   });
-  $("btn-dismiss-curtain").addEventListener("click", () => {
+  $("btn-dismiss-curtain")?.addEventListener("click", () => {
     document.body.classList.remove("privacy-shield");
   });
   document.addEventListener("visibilitychange", () => {
@@ -1880,24 +2810,27 @@ function bindEvents() {
   });
 
   // Sync & GLC Drive OAuth2 / PKCE events
-  $("sync-backend").addEventListener("change", updateSyncBackendFields);
+  $("sync-backend")?.addEventListener("change", updateSyncBackendFields);
   $("btn-glc-oauth-signin")?.addEventListener("click", startGlcOAuthSignIn);
   $("btn-glc-oauth-signout")?.addEventListener("click", signOutAndRevokeGlcOAuth);
-  $("btn-sync-save").addEventListener("click", () => {
+  $("btn-sync-save")?.addEventListener("click", () => {
     saveProfileSyncConfig(getActiveProfile().profileId, readSyncForm());
     renderStatusFooter();
     showToast("Sync settings saved for active profile");
   });
-  $("btn-sync-dryrun").addEventListener("click", runSyncDryRun);
-  $("btn-sync-pull").addEventListener("click", pullSyncPeers);
-  $("btn-sync-push").addEventListener("click", pushSyncSnapshot);
+  $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
+  $("btn-sync-pull")?.addEventListener("click", pullSyncPeers);
+  $("btn-sync-push")?.addEventListener("click", pushSyncSnapshot);
 }
 
 /* ---------- BOOTSTRAP ---------- */
 async function boot() {
   applyTheme(loadTheme());
+  syncStartTabControls();
   hydrateProviderForm();
   bindEvents();
+  switchView(loadStartTab());
+  loadAnchorCatalogOnce();
 
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -1926,4 +2859,5 @@ async function boot() {
 }
 
 boot();
+
 

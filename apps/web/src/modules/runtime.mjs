@@ -2,11 +2,11 @@
  * Shared runtime constants, pure formatting/sanitization helpers, and Tauri/Browser HTTP adapter.
  */
 export const VIEW_TITLES = {
+  home: "Home",
   library: "Library",
-  reader: "CBZ Reader",
-  migrate: "Migrate",
-  sources: "Sources",
-  vault: "Vault & Sync",
+  browse: "Browse",
+  search: "Search",
+  reader: "Reader",
 };
 
 export const GLC_PKCE_SESSION_KEY = "msync.v1.glcPkcePending";

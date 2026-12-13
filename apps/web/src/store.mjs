@@ -130,3 +130,23 @@ export function loadProfileInstalledPlugins(profileId) {
 export function saveProfileInstalledPlugins(profileId, plugins) {
   writeJson(`msync.v1.profile.${profileId}.installedPlugins`, plugins);
 }
+
+const START_TAB_KEY = "msync.v1.startTab";
+
+export function loadStartTab() {
+  const saved = localStorage.getItem(START_TAB_KEY);
+  return saved === "library" ? "library" : "home";
+}
+
+export function saveStartTab(tab) {
+  localStorage.setItem(START_TAB_KEY, tab === "library" ? "library" : "home");
+}
+
+export function loadProfileRecentSearches(profileId) {
+  const list = readJson(`msync.v1.profile.${profileId}.recentSearches`, []);
+  return Array.isArray(list) ? list.slice(0, 6) : [];
+}
+
+export function saveProfileRecentSearches(profileId, list) {
+  writeJson(`msync.v1.profile.${profileId}.recentSearches`, Array.isArray(list) ? list.slice(0, 6) : []);
+}
