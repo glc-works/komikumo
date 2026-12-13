@@ -11,6 +11,8 @@ import {
   saveProfilePluginRepos,
   loadProfilePluginRepoTombstones,
   saveProfilePluginRepoTombstones,
+  loadProfileInstalledPluginTombstones,
+  saveProfileInstalledPluginTombstones,
   loadProfileSyncedExtensionStores,
   loadProfileInstalledPlugins,
   saveProfileInstalledPlugins,
@@ -541,7 +543,7 @@ export function createPluginsManager(ctx) {
             <button class="btn btn-sm ${upToDate ? "" : "btn-primary"}" data-install-entry="1">${upToDate ? "Installed ✓" : already ? "Update" : "Install"}</button>
           `;
           row.querySelector("[data-install-entry]").addEventListener("click", () => {
-            installPluginFromRepoEntry(entry);
+            installPluginFromRepoEntry(entry, { repoIndexUrl: savedRepo.indexUrl });
           });
           entriesEl.appendChild(row);
         }
@@ -616,6 +618,10 @@ export function createPluginsManager(ctx) {
             (p) => p?.manifest?.pluginId !== m.pluginId,
           );
           saveProfileInstalledPlugins(profile.profileId, next);
+          const tombstones = loadProfileInstalledPluginTombstones(profile.profileId);
+          tombstones[m.pluginId] = Date.now();
+          saveProfileInstalledPluginTombstones(profile.profileId, tombstones);
+          ctx.sync?.scheduleAutoPush?.("plugin_uninstall");
           renderPortablePluginsPanel();
           showToast(`Uninstalled plugin "${m.name}"`);
         });
@@ -732,10 +738,10 @@ export function createPluginsManager(ctx) {
     }
   }
 
-  async function installPluginFromRepoEntry(entry) {
+  async function installPluginFromRepoEntry(entry, { repoIndexUrl = null } = {}) {
     if (!state.bridge) return;
     const errEl = $("plugin-error");
-    errEl.hidden = true;
+    if (errEl) errEl.hidden = true;
     try {
       const client = new SourcePluginClient({
         bridge: state.bridge,
@@ -757,15 +763,166 @@ export function createPluginsManager(ctx) {
         sha256Hex: verified.sha256Hex,
         kind: verified.kind,
         bundle: verified.bundle,
+        repoIndexUrl: repoIndexUrl || null,
+        pluginUrl: entry.pluginUrl || null,
         installedAtMs: Date.now(),
       });
       saveProfileInstalledPlugins(profileId, list);
+      const tombstones = loadProfileInstalledPluginTombstones(profileId);
+      if (tombstones[verified.manifest.pluginId]) {
+        delete tombstones[verified.manifest.pluginId];
+        saveProfileInstalledPluginTombstones(profileId, tombstones);
+      }
+      ctx.sync?.scheduleAutoPush?.("plugin_install");
       renderPortablePluginsPanel();
       showToast(`Installed & SHA-256 verified "${verified.manifest.name}"`);
     } catch (err) {
-      errEl.textContent = `Plugin install blocked: ${err.message}`;
-      errEl.hidden = false;
+      if (errEl) {
+        errEl.textContent = `Plugin install blocked: ${err.message}`;
+        errEl.hidden = false;
+      }
     }
+  }
+
+  /**
+   * Reconciles synced installed portable plugins from peers:
+   * - Refreshes Ed25519-verified repos first so pinned plugin URLs & SHA-256 hashes are fresh
+   * - Enforces active profile NSFW policy both pre-fetch and post-verification
+   * - Strictly verifies SHA-256 digest via Rust WASM before persisting any plugin bundle
+   * - Applies LWW uninstall tombstones without triggering echo pushes
+   */
+  async function reconcileSyncedPortablePlugins(remotePluginsMap, { silent = true } = {}) {
+    if (!state.bridge) return { installed: 0, uninstalled: 0, skipped: 0 };
+    const profileId = getActiveProfile().profileId;
+    const allowNsfw = activeProfileAllowsNsfw();
+
+    // Hydrate any newly synced repos via Ed25519 verification before resolving plugins
+    const initialRepos = loadProfilePluginRepos(profileId);
+    const needsRefresh = initialRepos.some(
+      (r) => r.syncedFromPeer && (!Array.isArray(r.plugins) || r.plugins.length === 0),
+    );
+    if (needsRefresh) {
+      await refreshAllPluginRepos({ silent: true });
+    }
+
+    const entries = Object.values(remotePluginsMap || {});
+    if (entries.length === 0) return { installed: 0, uninstalled: 0, skipped: 0 };
+
+    const verifiedRepos = loadProfilePluginRepos(profileId);
+    const repoUrlSet = new Set(verifiedRepos.map((r) => String(r.indexUrl || "").trim()).filter(Boolean));
+    const verifiedEntryByPluginId = new Map();
+    for (const r of verifiedRepos) {
+      for (const e of r.plugins || []) {
+        const pid = e?.manifest?.pluginId;
+        if (pid && !verifiedEntryByPluginId.has(pid)) {
+          verifiedEntryByPluginId.set(pid, { entry: e, repoIndexUrl: r.indexUrl });
+        }
+      }
+    }
+
+    const localInstalled = loadProfileInstalledPlugins(profileId);
+    const installedById = new Map(
+      localInstalled.filter((p) => p?.manifest?.pluginId).map((p) => [p.manifest.pluginId, p]),
+    );
+    const tombstones = loadProfileInstalledPluginTombstones(profileId);
+    const client = new SourcePluginClient({
+      bridge: state.bridge,
+      httpFetch: getRuntimeHttpFetch(),
+    });
+
+    let installedCount = 0;
+    let uninstalledCount = 0;
+    let skippedCount = 0;
+    let changed = false;
+    const hex64 = /^[0-9a-f]{64}$/i;
+
+    for (const remote of entries) {
+      const pluginId = String(remote?.pluginId || "").trim();
+      if (!pluginId) continue;
+      const remoteTs = Number(remote.updatedAtMs) || 0;
+      const existing = installedById.get(pluginId);
+      const localDeletedAt = Number(tombstones[pluginId]) || 0;
+
+      if (remote.deleted) {
+        if (remoteTs > localDeletedAt) {
+          tombstones[pluginId] = remoteTs;
+          changed = true;
+        }
+        if (existing && remoteTs >= (Number(existing.installedAtMs) || 0)) {
+          installedById.delete(pluginId);
+          uninstalledCount += 1;
+          changed = true;
+        }
+        continue;
+      }
+
+      if (localDeletedAt > remoteTs) {
+        skippedCount += 1;
+        continue;
+      }
+      if (localDeletedAt > 0) {
+        delete tombstones[pluginId];
+        changed = true;
+      }
+      if (remote.isNsfw && !allowNsfw) {
+        skippedCount += 1;
+        continue;
+      }
+
+      // Trust anchor: prefer Ed25519-verified repo manifest entry, otherwise require HTTPS + 64-hex SHA-256 + synced repo
+      const verifiedMatch = verifiedEntryByPluginId.get(pluginId) || null;
+      const candidateUrl = verifiedMatch?.entry?.pluginUrl || remote.pluginUrl || "";
+      const candidateSha = String(verifiedMatch?.entry?.sha256Hex || remote.sha256Hex || "").trim().toLowerCase();
+      const candidateRepoUrl = verifiedMatch?.repoIndexUrl || remote.repoIndexUrl || null;
+
+      if (!verifiedMatch && (!candidateRepoUrl || !repoUrlSet.has(candidateRepoUrl))) {
+        skippedCount += 1;
+        continue;
+      }
+      if (!candidateUrl.toLowerCase().startsWith("https://") || !hex64.test(candidateSha)) {
+        skippedCount += 1;
+        continue;
+      }
+      if (existing && String(existing.sha256Hex || "").toLowerCase() === candidateSha) {
+        continue;
+      }
+
+      try {
+        const verified = await client.fetchAndVerifyPluginBundle({
+          pluginUrl: candidateUrl,
+          expectedSha256Hex: candidateSha,
+        });
+        if (verified.manifest.isNsfw && !allowNsfw) {
+          skippedCount += 1;
+          continue;
+        }
+        installedById.set(verified.manifest.pluginId, {
+          manifest: verified.manifest,
+          sha256Hex: verified.sha256Hex,
+          kind: verified.kind,
+          bundle: verified.bundle,
+          repoIndexUrl: candidateRepoUrl,
+          pluginUrl: candidateUrl,
+          installedAtMs: remoteTs || Date.now(),
+          syncedFromPeer: true,
+        });
+        installedCount += 1;
+        changed = true;
+      } catch {
+        // Reject tampered SHA-256, unreachable URL, or invalid bundle silently
+        skippedCount += 1;
+      }
+    }
+
+    if (changed) {
+      saveProfileInstalledPlugins(profileId, Array.from(installedById.values()));
+      saveProfileInstalledPluginTombstones(profileId, tombstones);
+      renderPortablePluginsPanel();
+    }
+    if (installedCount > 0 && silent) {
+      showToast(`Auto-installed ${installedCount} verified portable plugin(s)`);
+    }
+    return { installed: installedCount, uninstalled: uninstalledCount, skipped: skippedCount };
   }
 
   async function importLocalPluginBundleFile(file) {
@@ -923,6 +1080,7 @@ export function createPluginsManager(ctx) {
     addSignedPluginRepo,
     refreshAllPluginRepos,
     installPluginFromRepoEntry,
+    reconcileSyncedPortablePlugins,
     importLocalPluginBundleFile,
     buildWorkFromPluginItem,
     searchPortablePlugin,

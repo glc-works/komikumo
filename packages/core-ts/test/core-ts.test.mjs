@@ -466,14 +466,31 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
   assert.equal(new URL(switchReq.authorizeUrl).searchParams.get("prompt"), "login");
 });
 
-test("mergePortableReposAndStores resolves LWW upserts and deletes for portable repos and Android extension stores", () => {
-  const { portableRepos, extensionStores } = mergePortableReposAndStores([
+test("mergePortableReposAndStores resolves LWW upserts and deletes for portable repos, installed plugins, and Android extension stores", () => {
+  const { portableRepos, portablePlugins, extensionStores } = mergePortableReposAndStores([
     {
       type: "PORTABLE_REPO_UPSERT",
       timestamp: 1000,
       portableRepoUrl: "https://plugins.example.org/index.json",
       portableRepoName: "Community Plugins",
       portableRepoSigningKey: "aa".repeat(32),
+      portableInstalledPlugins: [
+        {
+          pluginId: "org.example.alpha",
+          name: "Alpha Source",
+          pluginUrl: "https://plugins.example.org/alpha.msync-src.json",
+          sha256Hex: "11".repeat(32),
+          isNsfw: false,
+          updatedAtMs: 1100,
+          deleted: false,
+        },
+        {
+          pluginId: "org.example.removed",
+          name: "Old Source",
+          updatedAtMs: 1500,
+          deleted: true,
+        },
+      ],
     },
     {
       type: "PORTABLE_REPO_DELETE",
@@ -485,6 +502,16 @@ test("mergePortableReposAndStores resolves LWW upserts and deletes for portable 
       timestamp: 1500,
       portableRepoUrl: "https://old.example.org/index.json",
       portableRepoName: "Stale Re-add",
+      portableInstalledPlugins: [
+        {
+          pluginId: "org.example.removed",
+          name: "Stale Re-install",
+          pluginUrl: "https://old.example.org/old.msync-src.json",
+          sha256Hex: "22".repeat(32),
+          updatedAtMs: 1200,
+          deleted: false,
+        },
+      ],
     },
     {
       type: "EXTENSION_STORE_UPSERT",
@@ -498,6 +525,9 @@ test("mergePortableReposAndStores resolves LWW upserts and deletes for portable 
   assert.equal(portableRepos["https://plugins.example.org/index.json"].name, "Community Plugins");
   assert.equal(portableRepos["https://plugins.example.org/index.json"].signingKeyHex, "aa".repeat(32));
   assert.equal(portableRepos["https://old.example.org/index.json"].deleted, true);
+  assert.equal(portablePlugins["org.example.alpha"].deleted, false);
+  assert.equal(portablePlugins["org.example.alpha"].sha256Hex, "11".repeat(32));
+  assert.equal(portablePlugins["org.example.removed"].deleted, true);
   assert.equal(
     extensionStores["https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"].name,
     "Keiyoushi",
@@ -508,7 +538,7 @@ test("mergePortableReposAndStores resolves LWW upserts and deletes for portable 
   );
 });
 
-test("MsyncSyncClient preserves PORTABLE_REPO_*, EXTENSION_STORE_*, categories, and history through real WASM + MSE2 round-trip", async () => {
+test("MsyncSyncClient preserves PORTABLE_REPO_*, portableInstalledPlugins, EXTENSION_STORE_*, categories, and history through real WASM + MSE2 round-trip", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
   const { fileURLToPath } = await import("node:url");
@@ -604,6 +634,17 @@ test("MsyncSyncClient preserves PORTABLE_REPO_*, EXTENSION_STORE_*, categories, 
         portableRepoUrl: "https://repo.example.org/index.json",
         portableRepoName: "Example Portable Repo",
         portableRepoSigningKey: "bb".repeat(32),
+        portableInstalledPlugins: [
+          {
+            pluginId: "org.example.demo",
+            name: "Demo Reader",
+            pluginUrl: "https://repo.example.org/demo.msync-src.json",
+            sha256Hex: "cc".repeat(32),
+            isNsfw: false,
+            updatedAtMs: 1450,
+            deleted: false,
+          },
+        ],
       },
       {
         opId: "ext-1",
@@ -631,6 +672,8 @@ test("MsyncSyncClient preserves PORTABLE_REPO_*, EXTENSION_STORE_*, categories, 
   assert.equal(pulled.state.history["12345|/manga/frieren|/ch/120"].readAtMs, 1300);
   assert.equal(pulled.portableRepos["https://repo.example.org/index.json"].name, "Example Portable Repo");
   assert.equal(pulled.portableRepos["https://repo.example.org/index.json"].signingKeyHex, "bb".repeat(32));
+  assert.equal(pulled.portablePlugins["org.example.demo"].sha256Hex, "cc".repeat(32));
+  assert.equal(pulled.portablePlugins["org.example.demo"].deleted, false);
   assert.equal(pulled.extensionStores["https://keiyoushi.example.org/index.min.json"].name, "Keiyoushi");
 });
 

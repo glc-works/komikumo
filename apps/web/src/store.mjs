@@ -140,6 +140,15 @@ export function saveProfilePluginRepoTombstones(profileId, tombstones) {
   writeJson(`msync.v1.profile.${profileId}.pluginRepoTombstones`, tombstones || {});
 }
 
+export function loadProfileInstalledPluginTombstones(profileId) {
+  const map = readJson(`msync.v1.profile.${profileId}.installedPluginTombstones`, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveProfileInstalledPluginTombstones(profileId, tombstones) {
+  writeJson(`msync.v1.profile.${profileId}.installedPluginTombstones`, tombstones || {});
+}
+
 export function loadProfileSyncedExtensionStores(profileId) {
   const list = readJson(`msync.v1.profile.${profileId}.syncedExtensionStores`, []);
   return Array.isArray(list) ? list : [];

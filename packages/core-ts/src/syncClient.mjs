@@ -260,6 +260,7 @@ export class MsyncSyncClient {
         skippedTombstoned: 0,
         ops: [],
         portableRepos: {},
+        portablePlugins: {},
         extensionStores: {},
       };
     }
@@ -316,7 +317,7 @@ export class MsyncSyncClient {
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
     }
 
-    const { portableRepos, extensionStores } = mergePortableReposAndStores(collectedOps);
+    const { portableRepos, portablePlugins, extensionStores } = mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
@@ -325,6 +326,7 @@ export class MsyncSyncClient {
       skippedTombstoned,
       ops: collectedOps,
       portableRepos,
+      portablePlugins,
       extensionStores,
     };
   }
@@ -468,6 +470,7 @@ export class MsyncSyncClient {
         skippedTombstoned: 0,
         ops: [],
         portableRepos: {},
+        portablePlugins: {},
         extensionStores: {},
       };
     }
@@ -529,7 +532,7 @@ export class MsyncSyncClient {
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
     }
 
-    const { portableRepos, extensionStores } = mergePortableReposAndStores(collectedOps);
+    const { portableRepos, portablePlugins, extensionStores } = mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
@@ -538,6 +541,7 @@ export class MsyncSyncClient {
       skippedTombstoned,
       ops: collectedOps,
       portableRepos,
+      portablePlugins,
       extensionStores,
     };
   }
@@ -545,6 +549,7 @@ export class MsyncSyncClient {
 
 export function mergePortableReposAndStores(ops) {
   const portableRepos = {};
+  const portablePlugins = {};
   const extensionStores = {};
   for (const op of ops || []) {
     if (!op || typeof op !== "object") continue;
@@ -572,6 +577,39 @@ export function mergePortableReposAndStores(ops) {
           };
         }
       }
+      if (op.type === "PORTABLE_REPO_UPSERT" && Array.isArray(op.portableInstalledPlugins)) {
+        for (const p of op.portableInstalledPlugins) {
+          const pluginId = String(p?.pluginId || "").trim();
+          if (!pluginId) continue;
+          const pTs = Number(p.updatedAtMs ?? p.installedAtMs ?? ts) || 0;
+          const prevP = portablePlugins[pluginId];
+          if (!prevP || pTs >= prevP.updatedAtMs) {
+            if (p.deleted) {
+              portablePlugins[pluginId] = {
+                pluginId,
+                name: prevP?.name || String(p.name || "").trim(),
+                repoIndexUrl: prevP?.repoIndexUrl || url,
+                pluginUrl: prevP?.pluginUrl || null,
+                sha256Hex: prevP?.sha256Hex || null,
+                isNsfw: Boolean(prevP?.isNsfw || p.isNsfw),
+                updatedAtMs: pTs,
+                deleted: true,
+              };
+            } else {
+              portablePlugins[pluginId] = {
+                pluginId,
+                name: String(p.name || prevP?.name || pluginId).trim(),
+                repoIndexUrl: String(p.repoIndexUrl || url).trim(),
+                pluginUrl: p.pluginUrl ? String(p.pluginUrl).trim() : prevP?.pluginUrl || null,
+                sha256Hex: p.sha256Hex ? String(p.sha256Hex).trim().toLowerCase() : prevP?.sha256Hex || null,
+                isNsfw: Boolean(p.isNsfw),
+                updatedAtMs: pTs,
+                deleted: false,
+              };
+            }
+          }
+        }
+      }
     } else if (op.type === "EXTENSION_STORE_UPSERT" || op.type === "EXTENSION_STORE_DELETE") {
       const url = String(op.extensionStoreUrl || "").trim();
       if (!url) continue;
@@ -595,7 +633,7 @@ export function mergePortableReposAndStores(ops) {
       }
     }
   }
-  return { portableRepos, extensionStores };
+  return { portableRepos, portablePlugins, extensionStores };
 }
 
 function parseRawSyncOpsJsonl(text) {

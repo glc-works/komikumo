@@ -15,6 +15,8 @@ import {
   saveProfilePluginRepos,
   loadProfilePluginRepoTombstones,
   saveProfilePluginRepoTombstones,
+  loadProfileInstalledPlugins,
+  loadProfileInstalledPluginTombstones,
   saveProfileSyncedExtensionStores,
   loadProfileCategories,
   saveProfileCategories,
@@ -516,10 +518,56 @@ export function createSyncManager(ctx) {
       });
     }
 
-    for (const repo of pluginRepos) {
+    const installedPlugins = loadProfileInstalledPlugins(profileId);
+    const pluginTombstones = loadProfileInstalledPluginTombstones(profileId);
+    const emittedTombstones = new Set();
+
+    for (let rIdx = 0; rIdx < pluginRepos.length; rIdx += 1) {
+      const repo = pluginRepos[rIdx];
       const url = String(repo?.indexUrl || "").trim();
       if (!url) continue;
       const ts = Number(repo.updatedAtMs) || now;
+      const repoPluginIds = new Set(
+        (repo.plugins || []).map((e) => e?.manifest?.pluginId).filter(Boolean),
+      );
+      const repoEntryById = new Map(
+        (repo.plugins || [])
+          .filter((e) => e?.manifest?.pluginId)
+          .map((e) => [e.manifest.pluginId, e]),
+      );
+
+      const portableInstalledPlugins = [];
+      for (const rec of installedPlugins) {
+        const pid = rec?.manifest?.pluginId;
+        if (!pid) continue;
+        const belongsHere = rec.repoIndexUrl === url || (!rec.repoIndexUrl && repoPluginIds.has(pid));
+        if (!belongsHere) continue;
+        const matchedEntry = repoEntryById.get(pid);
+        portableInstalledPlugins.push({
+          pluginId: pid,
+          name: String(rec.manifest.name || pid),
+          repoIndexUrl: url,
+          pluginUrl: rec.pluginUrl || matchedEntry?.pluginUrl || null,
+          sha256Hex: String(rec.sha256Hex || matchedEntry?.sha256Hex || "").toLowerCase() || null,
+          isNsfw: Boolean(rec.manifest.isNsfw),
+          installedAtMs: Number(rec.installedAtMs) || now,
+          updatedAtMs: Number(rec.installedAtMs) || now,
+          deleted: false,
+        });
+      }
+
+      for (const [pid, deletedAt] of Object.entries(pluginTombstones)) {
+        if (emittedTombstones.has(pid)) continue;
+        if (repoPluginIds.has(pid) || rIdx === pluginRepos.length - 1) {
+          emittedTombstones.add(pid);
+          portableInstalledPlugins.push({
+            pluginId: pid,
+            deleted: true,
+            updatedAtMs: Number(deletedAt) || now,
+          });
+        }
+      }
+
       seq += 1;
       ops.push({
         opId: `op_prepo_${ts}_${seq}`,
@@ -530,6 +578,7 @@ export function createSyncManager(ctx) {
         portableRepoUrl: url,
         portableRepoName: String(repo.name || repo.repoId || "").trim(),
         ...(repo.signingKeyHex ? { portableRepoSigningKey: String(repo.signingKeyHex).trim() } : {}),
+        ...(portableInstalledPlugins.length > 0 ? { portableInstalledPlugins } : {}),
       });
     }
 
@@ -1166,7 +1215,10 @@ export function createSyncManager(ctx) {
       const needsRepoHydration = Array.from(repoByUrl.values()).some(
         (r) => r.syncedFromPeer && (!Array.isArray(r.plugins) || r.plugins.length === 0),
       );
-      if (reposAdded > 0 || needsRepoHydration) {
+      const portablePluginsCount = Object.keys(merged.portablePlugins || {}).length;
+      if (portablePluginsCount > 0 && typeof ctx.plugins?.reconcileSyncedPortablePlugins === "function") {
+        ctx.plugins.reconcileSyncedPortablePlugins(merged.portablePlugins, { silent: true }).catch?.(() => {});
+      } else if (reposAdded > 0 || needsRepoHydration) {
         ctx.plugins?.refreshAllPluginRepos?.({ silent: true }).catch?.(() => {});
       }
 
@@ -1186,6 +1238,7 @@ export function createSyncManager(ctx) {
               historyMerged,
               portableReposAdded: reposAdded,
               portableReposRemoved: reposRemoved,
+              portablePluginsSynced: portablePluginsCount,
               androidExtensionStores: activeExtensionStores.length,
             },
             null,
@@ -1213,6 +1266,7 @@ export function createSyncManager(ctx) {
         historyMerged,
         reposAdded,
         reposRemoved,
+        portablePluginsCount,
         extensionStoresCount: activeExtensionStores.length,
         peersSynced: merged.peersSynced.length,
       };
