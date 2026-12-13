@@ -191,6 +191,12 @@ function getLibrary() {
 
 function setLibrary(works) {
   saveProfileLibrary(getActiveProfile().profileId, works);
+  appCtx?.sync?.scheduleAutoPush?.("library");
+}
+
+function setProgress(profileId, progressMap) {
+  saveProfileProgress(profileId, progressMap);
+  appCtx?.sync?.scheduleAutoPush?.("progress");
 }
 
 function renderTopbarSubtitle() {
@@ -245,11 +251,18 @@ function renderStatusFooter() {
   };
   const isConfigured = isSyncConfiguredForProfile(active.profileId);
   const backendLabel = isConfigured ? backendMap[syncCfg.backend] || "Cloud Sync" : "Local mode";
+  const autoState = typeof appCtx !== "undefined" ? appCtx?.sync?.getAutoSyncState?.() : null;
+  const syncPhaseLabel =
+    autoState?.phase === "syncing"
+      ? " · Syncing…"
+      : autoState?.phase === "pending"
+        ? " · Saving…"
+        : "";
 
   const syncText = $("status-bar-sync");
   if (syncText) {
     syncText.textContent = isConfigured
-      ? `${syncCfg.glcAccountEmail ? `${syncCfg.glcAccountEmail} · ` : ""}${backendLabel} · ${active.displayName}`
+      ? `${syncCfg.glcAccountEmail ? `${syncCfg.glcAccountEmail} · ` : ""}${backendLabel} · ${active.displayName}${syncPhaseLabel}`
       : `${backendLabel} · ${active.displayName} (${ns})`;
   }
   const syncDot = $("topbar-sync-dot");
@@ -258,7 +271,7 @@ function renderStatusFooter() {
   if (accSub) {
     accSub.textContent =
       isConfigured && syncCfg.glcAccountEmail
-        ? `${syncCfg.glcAccountEmail} · ${backendLabel}`
+        ? `${syncCfg.glcAccountEmail} · ${backendLabel}${syncPhaseLabel}`
         : `${backendLabel} · ${ns}`;
   }
   const accSyncBadge = $("account-sync-badge");
@@ -450,9 +463,10 @@ function markNextChapterReadForWork(workId) {
     page: existing.page || 0,
     total: existing.total || 0,
     read: true,
+    readAtMs: Date.now(),
     updatedAt: Date.now(),
   };
-  saveProfileProgress(profileId, progressMap);
+  setProgress(profileId, progressMap);
   renderLibrary();
   if (state.activeView === "home") renderHome();
   if ($("modal-work-detail")?.classList.contains("open") && state.detailWorkId === workId) {
@@ -1405,7 +1419,7 @@ function renderHome() {
         row.querySelector('[data-act="del"]').addEventListener("click", () => {
           const nextMap = { ...progressMap };
           delete nextMap[item.key];
-          saveProfileProgress(profileId, nextMap);
+          setProgress(profileId, nextMap);
           renderHome();
           renderLibrary();
         });
@@ -1855,8 +1869,9 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
         if (!ch.key) return;
         const nextMap = { ...progressMap };
         const prev = typeof nextMap[ch.key] === "object" && nextMap[ch.key] ? nextMap[ch.key] : {};
-        nextMap[ch.key] = { ...prev, read: !ch.read, updatedAt: Date.now() };
-        saveProfileProgress(profileId, nextMap);
+        const now = Date.now();
+        nextMap[ch.key] = { ...prev, read: !ch.read, readAtMs: !ch.read ? now : prev.readAtMs, updatedAt: now };
+        setProgress(profileId, nextMap);
         renderLibrary();
         if (state.activeView === "home") renderHome();
         openWorkDetail(work, { autoLoadChapters: false });
@@ -2231,7 +2246,7 @@ function bindEvents() {
 
   $("btn-home-clear-history")?.addEventListener("click", () => {
     const profileId = getActiveProfile().profileId;
-    saveProfileProgress(profileId, {});
+    setProgress(profileId, {});
     renderHome();
     renderLibrary();
     showToast("Cleared reading history for active profile");
@@ -2645,7 +2660,7 @@ function bindEvents() {
       }
     }
     if (chaptersImported > 0 || historyImported > 0) {
-      saveProfileProgress(profileId, progressMap);
+      setProgress(profileId, progressMap);
     }
 
     state.pendingTachibk = null;
@@ -2932,7 +2947,19 @@ function bindEvents() {
   });
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
-  $("btn-sync-push")?.addEventListener("click", pushSyncSnapshot);
+  $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
+
+  // Flush pending local changes when backgrounding/closing and pull updates when returning
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      sync.flushPendingAutoPush();
+    } else if (document.visibilityState === "visible") {
+      sync.maybeAutoPullOnResume();
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    sync.flushPendingAutoPush();
+  });
 
   // First-Run Welcome Onboarding sheet
   const onboardModal = $("modal-onboarding");

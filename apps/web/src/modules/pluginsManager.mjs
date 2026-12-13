@@ -515,6 +515,7 @@ export function createPluginsManager(ctx) {
           const tombstones = loadProfilePluginRepoTombstones(profile.profileId);
           tombstones[savedRepo.indexUrl] = Date.now();
           saveProfilePluginRepoTombstones(profile.profileId, tombstones);
+          ctx.sync?.scheduleAutoPush?.("plugin_repo_remove");
           renderPortablePluginsPanel();
           showToast(`Removed repository "${savedRepo.name || savedRepo.repoId}"`);
         });
@@ -666,6 +667,7 @@ export function createPluginsManager(ctx) {
         delete tombstones[verified.indexUrl];
         saveProfilePluginRepoTombstones(profileId, tombstones);
       }
+      ctx.sync?.scheduleAutoPush?.("plugin_repo_add");
       $("plugin-repo-url").value = "";
       $("plugin-repo-key").value = "";
       renderPortablePluginsPanel();

@@ -445,13 +445,26 @@ export function createReaderManager(ctx) {
     if (!state.reader.title) return;
     const profileId = getActiveProfile().profileId;
     const progress = loadProfileProgress(profileId);
+    const prev = progress[state.reader.title] && typeof progress[state.reader.title] === "object"
+      ? progress[state.reader.title]
+      : {};
+    const now = Date.now();
     progress[state.reader.title] = {
+      ...prev,
       page: state.reader.pageIndex,
       total: state.reader.urls.length,
       read: state.reader.urls.length > 0 && state.reader.pageIndex + 1 >= state.reader.urls.length,
-      updatedAt: Date.now(),
+      mangaTitle: state.reader.meta?.seriesTitle || prev.mangaTitle,
+      chapterName: state.reader.meta?.chapterTitle || prev.chapterName || state.reader.title,
+      chapterNumber:
+        typeof state.reader.meta?.chapterNumber === "number"
+          ? state.reader.meta.chapterNumber
+          : prev.chapterNumber,
+      readAtMs: now,
+      updatedAt: now,
     };
     saveProfileProgress(profileId, progress);
+    ctx.sync?.scheduleAutoPush?.("reader");
   }
 
   function renderReaderStage() {

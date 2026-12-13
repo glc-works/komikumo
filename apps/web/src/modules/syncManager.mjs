@@ -105,6 +105,16 @@ export function createSyncManager(ctx) {
     return "other";
   }
 
+  const AUTO_PUSH_DEBOUNCE_MS = 4000;
+  const AUTO_PULL_RESUME_INTERVAL_MS = 60_000;
+  let autoPushTimer = null;
+  let pushInFlight = false;
+  let pendingAutoPush = false;
+  let isApplyingRemoteSync = false;
+  let lastPullAtMs = 0;
+  let autoSyncPhase = "idle"; // "idle" | "pending" | "syncing" | "synced" | "error"
+  let lastAutoSyncError = "";
+
   function updateGlcOAuthStatusUi(cfg) {
     const isGlcConnected = Boolean(
       cfg?.backend === "glc" && cfg?.password && (cfg?.glcAccountEmail || cfg?.username),
@@ -115,8 +125,13 @@ export function createSyncManager(ctx) {
     if ($("sync-glc-connected-email")) $("sync-glc-connected-email").textContent = who;
     if ($("btn-glc-oauth-signout")) $("btn-glc-oauth-signout").hidden = !isGlcConnected;
     if ($("glc-oauth-status")) {
+      let suffix = "Auto-sync on";
+      if (autoSyncPhase === "syncing") suffix = "Syncing…";
+      else if (autoSyncPhase === "pending") suffix = "Saving changes…";
+      else if (autoSyncPhase === "error") suffix = lastAutoSyncError ? `Sync error: ${lastAutoSyncError}` : "Sync paused";
+      else if (cfg?.lastSyncedAtMs) suffix = "Auto-synced";
       $("glc-oauth-status").textContent = isGlcConnected
-        ? `Connected to GLC Drive (${who})`
+        ? `Connected to GLC Drive (${who}) · ${suffix}`
         : "";
     }
     // Keep technical URL/token fields collapsed whenever connected via GLC OIDC.
@@ -265,6 +280,13 @@ export function createSyncManager(ctx) {
   }
 
   async function signOutAndRevokeGlcOAuth() {
+    if (autoPushTimer) {
+      clearTimeout(autoPushTimer);
+      autoPushTimer = null;
+    }
+    pendingAutoPush = false;
+    autoSyncPhase = "idle";
+    lastAutoSyncError = "";
     const profileId = getActiveProfile().profileId;
     const cfg = loadProfileSyncConfig(profileId);
     try {
@@ -584,19 +606,54 @@ export function createSyncManager(ctx) {
     showToast("Dry-run verified in Rust WASM");
   }
 
-  async function pushSyncSnapshot() {
-    if (!state.bridge || !state.session) return;
+  function getEffectiveSyncConfig(profileId, { silent = false } = {}) {
+    if (silent) {
+      const stored = loadProfileSyncConfig(profileId);
+      if (stored?.baseUrl) return stored;
+    }
+    return readSyncForm();
+  }
+
+  function canAutoSync(active, cfg) {
+    if (!state.bridge || !state.session || !cfg?.baseUrl) return false;
+    if (cfg.backend === "glc" && !cfg.password) return false;
+    const e2eSecret = $("sync-e2e-secret")?.value || "";
+    if (active?.e2eEncryptedSync && !e2eSecret) return false;
+    return true;
+  }
+
+  function setAutoSyncPhase(phase, cfg = null, errMsg = "") {
+    autoSyncPhase = phase;
+    lastAutoSyncError = errMsg;
+    const activeCfg = cfg || loadProfileSyncConfig(getActiveProfile().profileId);
+    updateGlcOAuthStatusUi(activeCfg);
+    if (typeof renderStatusFooter === "function") renderStatusFooter();
+  }
+
+  async function pushSyncSnapshot({ silent = false } = {}) {
+    if (!state.bridge || !state.session) return { ok: false, skipped: true };
     const active = getActiveProfile();
-    const cfg = readSyncForm();
+    const cfg = getEffectiveSyncConfig(active.profileId, { silent });
     if (!cfg.baseUrl) {
-      showToast("Enter a WebDAV, GLC Drive, or S3 endpoint URL first.");
-      return;
+      if (!silent) showToast("Enter a WebDAV, GLC Drive, or S3 endpoint URL first.");
+      return { ok: false, skipped: true };
     }
-    const e2eSecret = $("sync-e2e-secret").value;
+    const e2eSecret = $("sync-e2e-secret")?.value || "";
     if (active.e2eEncryptedSync && !e2eSecret) {
-      showToast("This private profile requires an E2E passphrase before syncing.");
-      return;
+      if (!silent) showToast("This private profile requires an E2E passphrase before syncing.");
+      return { ok: false, skipped: true };
     }
+    if (pushInFlight) {
+      pendingAutoPush = true;
+      return { ok: true, queued: true };
+    }
+    if (autoPushTimer) {
+      clearTimeout(autoPushTimer);
+      autoPushTimer = null;
+    }
+
+    pushInFlight = true;
+    setAutoSyncPhase("syncing", cfg);
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions =
       active.e2eEncryptedSync || e2eSecret
@@ -631,26 +688,88 @@ export function createSyncManager(ctx) {
               e2eOptions,
             });
       activeCfg.headSeq = nextSeq;
+      activeCfg.lastSyncedAtMs = Date.now();
       saveProfileSyncConfig(active.profileId, activeCfg);
-      $("sync-output").textContent = JSON.stringify(head, null, 2);
-      $("sync-output").hidden = false;
-      showToast(`Pushed snapshot #${nextSeq} (${head.snapshotFile})`);
+      setAutoSyncPhase("synced", activeCfg);
+      if (!silent) {
+        if ($("sync-output")) {
+          $("sync-output").textContent = JSON.stringify(head, null, 2);
+          $("sync-output").hidden = false;
+        }
+        showToast(`Pushed snapshot #${nextSeq} (${head.snapshotFile})`);
+      }
+      return { ok: true, head };
     } catch (err) {
-      $("sync-output").textContent = `Push failed: ${err.message}`;
-      $("sync-output").hidden = false;
-      showToast(`Sync failed: ${err.message}`);
+      setAutoSyncPhase("error", cfg, err.message);
+      if (!silent) {
+        if ($("sync-output")) {
+          $("sync-output").textContent = `Push failed: ${err.message}`;
+          $("sync-output").hidden = false;
+        }
+        showToast(`Sync failed: ${err.message}`);
+      }
+      return { ok: false, error: err.message };
+    } finally {
+      pushInFlight = false;
+      if (pendingAutoPush) {
+        pendingAutoPush = false;
+        scheduleAutoPush("trailing", { delayMs: 1200 });
+      }
     }
+  }
+
+  function scheduleAutoPush(_reason = "change", { immediate = false, delayMs = AUTO_PUSH_DEBOUNCE_MS } = {}) {
+    if (isApplyingRemoteSync) return false;
+    const active = getActiveProfile();
+    const cfg = loadProfileSyncConfig(active.profileId);
+    if (!canAutoSync(active, cfg)) return false;
+
+    if (autoPushTimer) {
+      clearTimeout(autoPushTimer);
+      autoPushTimer = null;
+    }
+    if (immediate) {
+      pushSyncSnapshot({ silent: true }).catch(() => {});
+      return true;
+    }
+    setAutoSyncPhase("pending", cfg);
+    autoPushTimer = setTimeout(() => {
+      autoPushTimer = null;
+      pushSyncSnapshot({ silent: true }).catch(() => {});
+    }, delayMs);
+    return true;
+  }
+
+  function flushPendingAutoPush() {
+    if (!autoPushTimer) return false;
+    clearTimeout(autoPushTimer);
+    autoPushTimer = null;
+    pushSyncSnapshot({ silent: true }).catch(() => {});
+    return true;
+  }
+
+  function maybeAutoPullOnResume() {
+    if (Date.now() - lastPullAtMs < AUTO_PULL_RESUME_INTERVAL_MS) return false;
+    const active = getActiveProfile();
+    const cfg = loadProfileSyncConfig(active.profileId);
+    if (!canAutoSync(active, cfg)) return false;
+    pullSyncPeers({ silent: true }).catch(() => {});
+    return true;
+  }
+
+  function getAutoSyncState() {
+    return { phase: autoSyncPhase, error: lastAutoSyncError, hasPendingPush: Boolean(autoPushTimer || pendingAutoPush) };
   }
 
   async function pullSyncPeers({ silent = false } = {}) {
     if (!state.bridge || !state.session) return;
     const active = getActiveProfile();
-    const cfg = readSyncForm();
+    const cfg = getEffectiveSyncConfig(active.profileId, { silent });
     if (!cfg.baseUrl) {
       if (!silent) showToast("Enter a WebDAV, GLC Drive, or S3 endpoint URL first.");
       return;
     }
-    const e2eSecret = $("sync-e2e-secret").value;
+    const e2eSecret = $("sync-e2e-secret")?.value || "";
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions = e2eSecret ? { secret: e2eSecret, saltHex: cfg.e2eSaltHex } : null;
     try {
@@ -1016,12 +1135,18 @@ export function createSyncManager(ctx) {
         saveProfileSyncedExtensionStores(active.profileId, activeExtensionStores);
       }
 
-      if (added > 0 || removedCount > 0 || workEventsApplied > 0 || libraryUpdated || categoriesSynced > 0) {
-        setLibrary(nextLibrary);
+      isApplyingRemoteSync = true;
+      try {
+        if (added > 0 || removedCount > 0 || workEventsApplied > 0 || libraryUpdated || categoriesSynced > 0) {
+          setLibrary(nextLibrary);
+        }
+        if (progressMerged > 0 || historyMerged > 0) {
+          saveProfileProgress(active.profileId, localProgress);
+        }
+      } finally {
+        isApplyingRemoteSync = false;
       }
-      if (progressMerged > 0 || historyMerged > 0) {
-        saveProfileProgress(active.profileId, localProgress);
-      }
+      lastPullAtMs = Date.now();
       if (
         added > 0 ||
         removedCount > 0 ||
@@ -1046,26 +1171,28 @@ export function createSyncManager(ctx) {
       }
 
       if (!silent) {
-        $("sync-output").textContent = JSON.stringify(
-          {
-            backend: cfg.backend,
-            peersSynced: merged.peersSynced,
-            appliedOps: merged.totalApplied,
-            skippedStale: merged.skippedStale,
-            skippedTombstoned: merged.skippedTombstoned,
-            addedToLibrary: added,
-            removedFromLibrary: removedCount,
-            categoriesSynced,
-            progressMerged,
-            historyMerged,
-            portableReposAdded: reposAdded,
-            portableReposRemoved: reposRemoved,
-            androidExtensionStores: activeExtensionStores.length,
-          },
-          null,
-          2,
-        );
-        $("sync-output").hidden = false;
+        if ($("sync-output")) {
+          $("sync-output").textContent = JSON.stringify(
+            {
+              backend: cfg.backend,
+              peersSynced: merged.peersSynced,
+              appliedOps: merged.totalApplied,
+              skippedStale: merged.skippedStale,
+              skippedTombstoned: merged.skippedTombstoned,
+              addedToLibrary: added,
+              removedFromLibrary: removedCount,
+              categoriesSynced,
+              progressMerged,
+              historyMerged,
+              portableReposAdded: reposAdded,
+              portableReposRemoved: reposRemoved,
+              androidExtensionStores: activeExtensionStores.length,
+            },
+            null,
+            2,
+          );
+          $("sync-output").hidden = false;
+        }
         const repoSuffix = reposAdded > 0 ? `, +${reposAdded} plugin repo(s)` : "";
         showToast(
           `Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged + historyMerged} progress${repoSuffix})`,
@@ -1091,8 +1218,10 @@ export function createSyncManager(ctx) {
       };
     } catch (err) {
       if (!silent) {
-        $("sync-output").textContent = `Pull failed: ${err.message}`;
-        $("sync-output").hidden = false;
+        if ($("sync-output")) {
+          $("sync-output").textContent = `Pull failed: ${err.message}`;
+          $("sync-output").hidden = false;
+        }
         showToast(`Pull failed: ${err.message}`);
       }
       return { ok: false, error: err.message };
@@ -1115,5 +1244,9 @@ export function createSyncManager(ctx) {
     runSyncDryRun,
     pushSyncSnapshot,
     pullSyncPeers,
+    scheduleAutoPush,
+    flushPendingAutoPush,
+    maybeAutoPullOnResume,
+    getAutoSyncState,
   };
 }
