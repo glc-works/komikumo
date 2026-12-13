@@ -574,7 +574,10 @@
             <div class="account-prof-name" id="account-profile-name">Main</div>
             <div class="account-prof-sub" id="account-sync-subtitle">Local mode · devices/</div>
           </div>
-          <button class="btn btn-sm" id="btn-pin-topbar" type="button">PIN</button>
+          <div class="row" style="gap:6px; flex-wrap:nowrap;">
+            <button class="btn btn-primary btn-sm" id="btn-account-glc-signin" type="button">Sign in</button>
+            <button class="btn btn-sm" id="btn-pin-topbar" type="button">PIN</button>
+          </div>
         </div>
 
         <div class="account-group-label">SYNC &amp; VAULT</div>
@@ -941,6 +944,41 @@
           </div>
           <a class="btn btn-sm" href="https://github.com/glc-works/msync-plugin-repo-template" target="_blank" rel="noopener">Template Repo</a>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Run Welcome Onboarding Sheet (Sign in GLC / Sign Up / Skip Local) -->
+  <div class="backdrop backdrop-sheet" id="modal-onboarding" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+    <div class="modal onboarding-modal stack">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="onboarding-body stack">
+        <div class="onboarding-hero">
+          <img class="onboarding-brand" src="./icon.svg" alt="MSync" width="52" height="52" />
+          <span class="tag-badge accent">Zero Lock-In · Cross-Device Sync</span>
+          <h3 id="onboarding-title">Welcome to MSync</h3>
+          <p class="onboarding-sub">Sign in with your GLC Account to sync your Mihon Sync library &amp; reading progress across Android, iOS, and Desktop—or skip and use 100% locally.</p>
+        </div>
+
+        <div class="onboarding-actions stack">
+          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button">
+            Sign in with GLC Account
+          </button>
+          <a class="btn onboarding-btn-lg" id="btn-onboard-glc-signup" href="https://account.glcode.id" target="_blank" rel="noopener">
+            Create GLC Account ↗
+          </a>
+        </div>
+
+        <div class="onboarding-divider"><span>or start another way</span></div>
+
+        <div class="onboarding-alt-row">
+          <button class="btn btn-sm" id="btn-onboard-byos" type="button">Custom WebDAV / S3</button>
+          <button class="btn btn-sm" id="btn-onboard-tachibk" type="button">Import .tachibk</button>
+        </div>
+
+        <button class="onboarding-skip-btn" id="btn-onboard-skip" type="button">
+          Skip — Continue Locally
+        </button>
       </div>
     </div>
   </div>

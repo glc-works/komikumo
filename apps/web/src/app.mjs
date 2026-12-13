@@ -10,6 +10,8 @@ import {
   saveTheme,
   loadStartTab,
   saveStartTab,
+  loadOnboardingSeen,
+  saveOnboardingSeen,
   loadRegistry,
   saveRegistry,
   loadProfileLibrary,
@@ -250,6 +252,8 @@ function renderStatusFooter() {
   if (accSub) accSub.textContent = `${backendLabel} · ${ns}`;
   const accSyncBadge = $("account-sync-badge");
   if (accSyncBadge) accSyncBadge.textContent = isConfigured ? backendLabel : "Local";
+  const accSignInBtn = $("btn-account-glc-signin");
+  if (accSignInBtn) accSignInBtn.hidden = isConfigured;
   const accProfilesBadge = $("account-profiles-badge");
   if (accProfilesBadge && state.session) {
     const visibleCount = (state.session.visibleProfiles || []).length;
@@ -2812,6 +2816,11 @@ function bindEvents() {
   // Sync & GLC Drive OAuth2 / PKCE events
   $("sync-backend")?.addEventListener("change", updateSyncBackendFields);
   $("btn-glc-oauth-signin")?.addEventListener("click", startGlcOAuthSignIn);
+  $("btn-account-glc-signin")?.addEventListener("click", () => {
+    saveOnboardingSeen(true);
+    closeAccountSheet();
+    startGlcOAuthSignIn();
+  });
   $("btn-glc-oauth-signout")?.addEventListener("click", signOutAndRevokeGlcOAuth);
   $("btn-sync-save")?.addEventListener("click", () => {
     saveProfileSyncConfig(getActiveProfile().profileId, readSyncForm());
@@ -2821,6 +2830,45 @@ function bindEvents() {
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
   $("btn-sync-pull")?.addEventListener("click", pullSyncPeers);
   $("btn-sync-push")?.addEventListener("click", pushSyncSnapshot);
+
+  // First-Run Welcome Onboarding sheet
+  const onboardModal = $("modal-onboarding");
+  const dismissOnboarding = () => {
+    saveOnboardingSeen(true);
+    onboardModal?.classList.remove("open");
+  };
+  $("btn-onboard-glc-signin")?.addEventListener("click", () => {
+    dismissOnboarding();
+    startGlcOAuthSignIn();
+  });
+  $("btn-onboard-glc-signup")?.addEventListener("click", () => {
+    saveOnboardingSeen(true);
+  });
+  $("btn-onboard-byos")?.addEventListener("click", () => {
+    dismissOnboarding();
+    openAccountSheet("sync");
+  });
+  $("btn-onboard-tachibk")?.addEventListener("click", () => {
+    dismissOnboarding();
+    openAccountSheet("backup");
+  });
+  $("btn-onboard-skip")?.addEventListener("click", dismissOnboarding);
+  onboardModal?.addEventListener("click", (ev) => {
+    if (ev.target === onboardModal) dismissOnboarding();
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && onboardModal?.classList.contains("open")) {
+      dismissOnboarding();
+    }
+  });
+}
+
+function maybeShowFirstRunOnboarding() {
+  if (loadOnboardingSeen()) return;
+  if (getLibrary().length > 0) return;
+  if (isSyncConfiguredForProfile(getActiveProfile().profileId)) return;
+  if (new URLSearchParams(window.location.search).has("code")) return;
+  $("modal-onboarding")?.classList.add("open");
 }
 
 /* ---------- BOOTSTRAP ---------- */
@@ -2851,6 +2899,7 @@ async function boot() {
     renderStatusFooter();
     updateNormalizerLab();
     await handleGlcOAuthCallbackOnBoot();
+    maybeShowFirstRunOnboarding();
   } catch (err) {
     $("wasm-dot").classList.add("error");
     $("wasm-label").textContent = `WASM load error`;
@@ -2859,5 +2908,6 @@ async function boot() {
 }
 
 boot();
+
 
 

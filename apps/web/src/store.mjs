@@ -150,3 +150,14 @@ export function loadProfileRecentSearches(profileId) {
 export function saveProfileRecentSearches(profileId, list) {
   writeJson(`msync.v1.profile.${profileId}.recentSearches`, Array.isArray(list) ? list.slice(0, 6) : []);
 }
+
+const ONBOARDING_SEEN_KEY = "msync.v1.onboardingSeen";
+
+export function loadOnboardingSeen() {
+  return localStorage.getItem(ONBOARDING_SEEN_KEY) === "1";
+}
+
+export function saveOnboardingSeen(seen = true) {
+  if (seen) localStorage.setItem(ONBOARDING_SEEN_KEY, "1");
+  else localStorage.removeItem(ONBOARDING_SEEN_KEY);
+}
