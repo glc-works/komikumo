@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "msync-cors-relay",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-13",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://msync-app.glcode.id"
+  }
+}

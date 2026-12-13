@@ -20,6 +20,12 @@ import {
   saveProfileSyncedExtensionStores,
   loadProfileCategories,
   saveProfileCategories,
+  loadProfileTracks,
+  saveProfileTracks,
+  loadProviderConfig,
+  saveProviderConfig,
+  loadCorsRelayConfig,
+  saveCorsRelayConfig,
   saveOnboardingSeen,
 } from "../store.mjs";
 import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
@@ -108,12 +114,15 @@ export function createSyncManager(ctx) {
   }
 
   const AUTO_PUSH_DEBOUNCE_MS = 4000;
-  const AUTO_PULL_RESUME_INTERVAL_MS = 60_000;
+  const AUTO_PULL_RESUME_INTERVAL_MS = 30_000;
+  const LIVE_SYNC_POLL_INTERVAL_MS = 30_000;
   let autoPushTimer = null;
+  let livePollTimer = null;
   let pushInFlight = false;
   let pendingAutoPush = false;
   let isApplyingRemoteSync = false;
   let lastPullAtMs = 0;
+  const peerHeadsByProfile = new Map();
   let autoSyncPhase = "idle"; // "idle" | "pending" | "syncing" | "synced" | "error"
   let lastAutoSyncError = "";
 
@@ -712,6 +721,7 @@ export function createSyncManager(ctx) {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
       const nextSeq = (activeCfg.headSeq || 0) + 1;
       const ops = buildSnapshotOpsFromLibrary();
+      const webProviderConfig = buildSyncedWebProviderConfig();
       const head =
         activeCfg.backend === "s3"
           ? await client.pushSingleSnapshotS3({
@@ -725,6 +735,7 @@ export function createSyncManager(ctx) {
               ops,
               headSeq: nextSeq,
               e2eOptions,
+              webProviderConfig,
             })
           : await client.pushSingleSnapshot({
               baseUrl: activeCfg.baseUrl,
@@ -735,6 +746,7 @@ export function createSyncManager(ctx) {
               ops,
               headSeq: nextSeq,
               e2eOptions,
+              webProviderConfig,
             });
       activeCfg.headSeq = nextSeq;
       activeCfg.lastSyncedAtMs = Date.now();
@@ -767,6 +779,24 @@ export function createSyncManager(ctx) {
     }
   }
 
+  function buildSyncedWebProviderConfig() {
+    const prov = loadProviderConfig();
+    const relay = loadCorsRelayConfig();
+    const provUrl = String(prov?.baseUrl || "").trim();
+    const isDefaultLocal = provUrl === "http://127.0.0.1:4567" || !provUrl;
+    const hasRelay = Boolean(relay?.url);
+    if (isDefaultLocal && !hasRelay) return null;
+    // Never include authHeader or relay token secrets in DeviceHead
+    return {
+      type: prov?.type || "suwayomi",
+      baseUrl: isDefaultLocal ? "" : provUrl,
+      sourceId: String(prov?.sourceId || "0"),
+      corsRelayUrl: relay?.url || "",
+      corsRelayEnabled: Boolean(relay?.enabled && relay?.url),
+      updatedAtMs: Math.max(Number(prov?.updatedAtMs) || 0, Number(relay?.updatedAtMs) || 0, Date.now()),
+    };
+  }
+
   function scheduleAutoPush(_reason = "change", { immediate = false, delayMs = AUTO_PUSH_DEBOUNCE_MS } = {}) {
     if (isApplyingRemoteSync) return false;
     const active = getActiveProfile();
@@ -797,20 +827,45 @@ export function createSyncManager(ctx) {
     return true;
   }
 
-  function maybeAutoPullOnResume() {
-    if (Date.now() - lastPullAtMs < AUTO_PULL_RESUME_INTERVAL_MS) return false;
+  function maybeAutoPullOnResume({ force = false } = {}) {
+    if (!force && Date.now() - lastPullAtMs < AUTO_PULL_RESUME_INTERVAL_MS) return false;
     const active = getActiveProfile();
     const cfg = loadProfileSyncConfig(active.profileId);
     if (!canAutoSync(active, cfg)) return false;
-    pullSyncPeers({ silent: true }).catch(() => {});
+    pullSyncPeers({ silent: true, incremental: true }).catch(() => {});
     return true;
   }
 
-  function getAutoSyncState() {
-    return { phase: autoSyncPhase, error: lastAutoSyncError, hasPendingPush: Boolean(autoPushTimer || pendingAutoPush) };
+  function startLiveSyncPolling() {
+    stopLiveSyncPolling();
+    livePollTimer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (pushInFlight) return;
+      const active = getActiveProfile();
+      const cfg = loadProfileSyncConfig(active.profileId);
+      if (!canAutoSync(active, cfg)) return;
+      pullSyncPeers({ silent: true, incremental: true }).catch(() => {});
+    }, LIVE_SYNC_POLL_INTERVAL_MS);
   }
 
-  async function pullSyncPeers({ silent = false } = {}) {
+  function stopLiveSyncPolling() {
+    if (livePollTimer) {
+      clearInterval(livePollTimer);
+      livePollTimer = null;
+    }
+  }
+
+  function getAutoSyncState() {
+    return {
+      phase: autoSyncPhase,
+      error: lastAutoSyncError,
+      hasPendingPush: Boolean(autoPushTimer || pendingAutoPush),
+      livePollingActive: Boolean(livePollTimer),
+    };
+  }
+
+  async function pullSyncPeers({ silent = false, incremental = false } = {}) {
     if (!state.bridge || !state.session) return;
     const active = getActiveProfile();
     const cfg = getEffectiveSyncConfig(active.profileId, { silent });
@@ -821,6 +876,7 @@ export function createSyncManager(ctx) {
     const e2eSecret = $("sync-e2e-secret")?.value || "";
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions = e2eSecret ? { secret: e2eSecret, saltHex: cfg.e2eSaltHex } : null;
+    const knownPeerHeads = incremental ? peerHeadsByProfile.get(active.profileId) || null : null;
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
       const merged =
@@ -833,6 +889,7 @@ export function createSyncManager(ctx) {
               devicesPrefix: state.session.activeSyncDevicesPrefix,
               localDeviceId: state.deviceId,
               e2eOptions,
+              knownPeerHeads,
             })
           : await client.pullAndMergeWebdavPeers({
               baseUrl: activeCfg.baseUrl,
@@ -840,7 +897,69 @@ export function createSyncManager(ctx) {
               devicesPrefix: state.session.activeSyncDevicesPrefix,
               localDeviceId: state.deviceId,
               e2eOptions,
+              knownPeerHeads,
             });
+
+      if (merged.peerHeads && typeof merged.peerHeads === "object") {
+        peerHeadsByProfile.set(active.profileId, {
+          ...(peerHeadsByProfile.get(active.profileId) || {}),
+          ...merged.peerHeads,
+        });
+      }
+
+      // Apply non-secret synced provider/CORS relay URLs when peer config is newer
+      let webProviderChanged = false;
+      if (merged.webProviderConfig && typeof merged.webProviderConfig === "object") {
+        const remoteProv = merged.webProviderConfig;
+        const remoteTs = Number(remoteProv.updatedAtMs) || 0;
+        const localProv = loadProviderConfig();
+        const localRelay = loadCorsRelayConfig();
+        if (remoteProv.baseUrl && remoteTs > (Number(localProv.updatedAtMs) || 0)) {
+          saveProviderConfig({
+            ...localProv,
+            type: remoteProv.type || localProv.type || "suwayomi",
+            baseUrl: String(remoteProv.baseUrl).trim(),
+            sourceId: String(remoteProv.sourceId ?? localProv.sourceId ?? "0"),
+            updatedAtMs: remoteTs,
+          });
+          webProviderChanged = true;
+        }
+        if (
+          remoteProv.corsRelayUrl &&
+          String(remoteProv.corsRelayUrl).toLowerCase().startsWith("https://") &&
+          remoteTs > (Number(localRelay.updatedAtMs) || 0)
+        ) {
+          saveCorsRelayConfig({
+            ...localRelay,
+            url: String(remoteProv.corsRelayUrl).trim(),
+            enabled: Boolean(remoteProv.corsRelayEnabled),
+            updatedAtMs: remoteTs,
+          });
+          webProviderChanged = true;
+        }
+        if (webProviderChanged) {
+          ctx.plugins?.hydrateProviderForm?.();
+        }
+      }
+
+      if (incremental && merged.changedPeers === 0 && !webProviderChanged) {
+        lastPullAtMs = Date.now();
+        return {
+          ok: true,
+          unchanged: true,
+          added: 0,
+          removedCount: 0,
+          categoriesSynced: 0,
+          progressMerged: 0,
+          historyMerged: 0,
+          reposAdded: 0,
+          reposRemoved: 0,
+          portablePluginsCount: 0,
+          tracksMerged: 0,
+          extensionStoresCount: 0,
+          peersSynced: merged.peersSynced.length,
+        };
+      }
 
       // Merge newly discovered favorites, update categories/metadata, AND apply remote unfavorites
       const existing = getLibrary();
@@ -1184,6 +1303,35 @@ export function createSyncManager(ctx) {
         saveProfileSyncedExtensionStores(active.profileId, activeExtensionStores);
       }
 
+      // Hydrate synced external trackers (MAL, AniList, Kitsu, MangaUpdates, etc.)
+      const localTracks = loadProfileTracks(active.profileId);
+      let tracksMerged = 0;
+      for (const [tKey, remoteTrack] of Object.entries(merged.tracks || {})) {
+        if (!remoteTrack || !tKey) continue;
+        const prev = localTracks[tKey];
+        const remoteTs = Number(remoteTrack.updatedAtMs) || 0;
+        if (!prev || remoteTs >= (Number(prev.updatedAtMs) || 0)) {
+          if (remoteTrack.deleted) {
+            if (prev) {
+              delete localTracks[tKey];
+              tracksMerged += 1;
+            }
+          } else {
+            const bKey = `${Number(remoteTrack.manga?.source) || 0}|${String(remoteTrack.manga?.url || "")}`;
+            const matchedWork =
+              workByBindingKey.get(bKey) || workByMangaUrl.get(String(remoteTrack.manga?.url || "")) || null;
+            localTracks[tKey] = {
+              ...remoteTrack,
+              workId: matchedWork?.workId || prev?.workId || null,
+            };
+            tracksMerged += 1;
+          }
+        }
+      }
+      if (tracksMerged > 0) {
+        saveProfileTracks(active.profileId, localTracks);
+      }
+
       isApplyingRemoteSync = true;
       try {
         if (added > 0 || removedCount > 0 || workEventsApplied > 0 || libraryUpdated || categoriesSynced > 0) {
@@ -1203,7 +1351,8 @@ export function createSyncManager(ctx) {
         libraryUpdated ||
         categoriesSynced > 0 ||
         progressMerged > 0 ||
-        historyMerged > 0
+        historyMerged > 0 ||
+        tracksMerged > 0
       ) {
         renderLibrary();
         if (typeof renderHome === "function") renderHome();
@@ -1236,6 +1385,7 @@ export function createSyncManager(ctx) {
               categoriesSynced,
               progressMerged,
               historyMerged,
+              tracksMerged,
               portableReposAdded: reposAdded,
               portableReposRemoved: reposRemoved,
               portablePluginsSynced: portablePluginsCount,
@@ -1264,6 +1414,7 @@ export function createSyncManager(ctx) {
         categoriesSynced,
         progressMerged,
         historyMerged,
+        tracksMerged,
         reposAdded,
         reposRemoved,
         portablePluginsCount,
@@ -1301,6 +1452,8 @@ export function createSyncManager(ctx) {
     scheduleAutoPush,
     flushPendingAutoPush,
     maybeAutoPullOnResume,
+    startLiveSyncPolling,
+    stopLiveSyncPolling,
     getAutoSyncState,
   };
 }

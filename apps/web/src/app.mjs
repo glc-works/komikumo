@@ -26,6 +26,9 @@ import {
   saveProfileRecentSearches,
   loadProfileInstalledPlugins,
   loadProfileCategories,
+  loadProfileTracks,
+  loadUpdateAlertsConfig,
+  saveUpdateAlertsConfig,
   loadProviderConfig,
   saveProviderConfig,
 } from "./store.mjs";
@@ -1334,9 +1337,11 @@ function renderHome() {
   const updatesEl = $("home-updates-list");
   const historyEl = $("home-history-list");
   const clearHistBtn = $("btn-home-clear-history");
+  const checkUpdatesBtn = $("btn-home-check-updates");
   if (updatesEl) updatesEl.hidden = state.homeActivityTab !== "updates";
   if (historyEl) historyEl.hidden = state.homeActivityTab !== "history";
   if (clearHistBtn) clearHistBtn.hidden = state.homeActivityTab !== "history" || dedupedHistory.length === 0;
+  if (checkUpdatesBtn) checkUpdatesBtn.hidden = state.homeActivityTab !== "updates";
 
   if (updatesEl) {
     updatesEl.innerHTML = "";
@@ -1815,6 +1820,55 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
     tagsEl.appendChild(b);
   }
 
+  const trackersWrap = $("detail-trackers-wrap");
+  const trackersList = $("detail-trackers-list");
+  if (trackersWrap && trackersList) {
+    const TRACKER_NAMES = {
+      1: "MyAnimeList",
+      2: "AniList",
+      3: "Kitsu",
+      4: "Shikimori",
+      5: "Bangumi",
+      6: "Komga",
+      7: "MangaUpdates",
+      8: "Kavita",
+      9: "Suwayomi",
+    };
+    const bindingUrls = new Set((work.sourceBindings || []).map((b) => String(b?.url || "")).filter(Boolean));
+    const allTracks = Object.values(loadProfileTracks(profileId) || {});
+    const matchingTracks = allTracks.filter(
+      (tr) =>
+        tr &&
+        !tr.deleted &&
+        (tr.workId === work.workId || (tr.manga?.url && bindingUrls.has(String(tr.manga.url)))),
+    );
+    trackersList.innerHTML = "";
+    trackersWrap.hidden = matchingTracks.length === 0;
+    for (const tr of matchingTracks) {
+      const label = TRACKER_NAMES[Number(tr.trackerId)] || `Tracker #${tr.trackerId}`;
+      const chText =
+        Number(tr.totalChapters) > 0
+          ? `Ch. ${Number(tr.lastChapterRead) || 0} / ${Number(tr.totalChapters)}`
+          : `Ch. ${Number(tr.lastChapterRead) || 0}`;
+      const scoreBadge = Number(tr.score) > 0 ? `<span class="tag-badge sage">★ ${Number(tr.score)}</span>` : "";
+      const rawUrl = String(tr.remoteUrl || "").trim();
+      const safeUrl = /^https:\/\//i.test(rawUrl) ? rawUrl : "";
+      const row = document.createElement("div");
+      row.className = "profile-item";
+      row.innerHTML = `
+        <div style="min-width:0;">
+          <div style="font-weight:600; font-size:13px;">${escapeHtml(label)}</div>
+          <div class="muted" style="font-size:12px;">${escapeHtml(chText)}${tr.title ? ` · ${escapeHtml(tr.title)}` : ""}</div>
+        </div>
+        <div class="row" style="gap:6px;">
+          ${scoreBadge}
+          ${safeUrl ? `<a class="btn btn-sm btn-ghost" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="Open on ${escapeHtml(label)}">↗</a>` : ""}
+        </div>
+      `;
+      trackersList.appendChild(row);
+    }
+  }
+
   $("detail-bindings").textContent = JSON.stringify(work.sourceBindings || [], null, 2);
 
   const inLibrary = getLibrary().some((w) => w.workId === work.workId);
@@ -2170,10 +2224,13 @@ const {
   runSyncDryRun,
   pushSyncSnapshot,
   pullSyncPeers,
+  startLiveSyncPolling,
 } = sync;
 
 const {
   hydrateProviderForm,
+  saveRelayConfigFromForm,
+  testCorsRelay,
   loadWorkOnlineChapters,
   listSuwayomiSources,
   searchProvider,
@@ -2182,6 +2239,7 @@ const {
   refreshAllPluginRepos,
   importLocalPluginBundleFile,
   searchPortablePlugin,
+  checkOnlineChapterUpdates,
 } = plugins;
 
 function syncFilterSheetControls() {
@@ -2242,6 +2300,16 @@ function bindEvents() {
       });
       renderHome();
     });
+  });
+
+  $("btn-home-check-updates")?.addEventListener("click", async () => {
+    const btn = $("btn-home-check-updates");
+    if (btn) btn.disabled = true;
+    try {
+      await checkOnlineChapterUpdates({ silent: false });
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
 
   $("btn-home-clear-history")?.addEventListener("click", () => {
@@ -2719,10 +2787,24 @@ function bindEvents() {
       baseUrl: $("prov-url").value.trim(),
       sourceId: $("prov-source-id").value.trim(),
       authHeader: $("prov-auth").value.trim(),
+      updatedAtMs: Date.now(),
     });
+    sync.scheduleAutoPush("provider_config");
     renderBrowseSummary();
     if ($("drawer-server-setup")) $("drawer-server-setup").hidden = true;
     showToast("Provider configuration saved");
+  });
+  $("btn-relay-save")?.addEventListener("click", () => {
+    saveRelayConfigFromForm();
+  });
+  $("btn-relay-test")?.addEventListener("click", async () => {
+    const btn = $("btn-relay-test");
+    if (btn) btn.disabled = true;
+    try {
+      await testCorsRelay();
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   });
   $("btn-prov-search")?.addEventListener("click", searchProvider);
   $("btn-prov-list-sources")?.addEventListener("click", listSuwayomiSources);
@@ -2949,13 +3031,41 @@ function bindEvents() {
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
 
-  // Flush pending local changes when backgrounding/closing and pull updates when returning
+  // Opt-in browser chapter update alerts toggle
+  const alertsToggle = $("sync-update-alerts-toggle");
+  if (alertsToggle) {
+    alertsToggle.checked = loadUpdateAlertsConfig().enabled;
+    alertsToggle.addEventListener("change", async () => {
+      const enabled = Boolean(alertsToggle.checked);
+      const prev = loadUpdateAlertsConfig();
+      if (enabled && typeof Notification !== "undefined" && Notification.permission === "default") {
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm !== "granted") {
+            alertsToggle.checked = false;
+            saveUpdateAlertsConfig({ ...prev, enabled: false });
+            showToast("Browser notification permission was not granted");
+            return;
+          }
+        } catch {
+          // keep enabled for in-app toast fallback
+        }
+      }
+      saveUpdateAlertsConfig({ ...prev, enabled });
+      showToast(enabled ? "Chapter update alerts enabled" : "Chapter update alerts disabled");
+    });
+  }
+
+  // Flush pending local changes when backgrounding/closing and pull updates when returning or reconnecting
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       sync.flushPendingAutoPush();
     } else if (document.visibilityState === "visible") {
       sync.maybeAutoPullOnResume();
     }
+  });
+  window.addEventListener("online", () => {
+    sync.maybeAutoPullOnResume({ force: true });
   });
   window.addEventListener("pagehide", () => {
     sync.flushPendingAutoPush();
@@ -3031,8 +3141,13 @@ async function boot() {
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
     maybeShowFirstRunOnboarding();
+    startLiveSyncPolling();
     if (!handledOAuth && isSyncConfiguredForProfile(getActiveProfile().profileId)) {
       pullSyncPeers({ silent: true }).catch(() => {});
+    }
+    const alertCfg = loadUpdateAlertsConfig();
+    if (alertCfg.enabled && Date.now() - alertCfg.lastCheckedAtMs > 30 * 60_000) {
+      checkOnlineChapterUpdates({ silent: true }).catch(() => {});
     }
   } catch (err) {
     $("wasm-dot").classList.add("error");

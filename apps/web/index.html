@@ -147,6 +147,7 @@
                       <span class="home-seg-count" id="home-history-count"></span>
                     </button>
                   </div>
+                  <button class="link-btn" id="btn-home-check-updates" type="button">Check updates</button>
                   <button class="link-btn" id="btn-home-clear-history" type="button" hidden>Clear history</button>
                 </div>
                 <div class="activity-list" id="home-updates-list"></div>
@@ -315,6 +316,32 @@
                   <button class="btn btn-sm" id="btn-prov-list-sources" type="button">List Sources</button>
                 </div>
                 <div id="prov-sources-list" class="row" style="flex-wrap:wrap; gap:6px;" hidden></div>
+                <hr style="border:none; border-top:1px solid var(--hairline); margin:6px 0;" />
+                <div class="stack" style="gap:8px;">
+                  <div>
+                    <h3 style="font-size:15px; margin:0;">Browser CORS Relay (Optional)</h3>
+                    <p class="muted" style="font-size:12px; margin:2px 0 0;">Route Portable Plugins &amp; hotlink-protected chapter images in Safari/Chrome through your own Cloudflare Worker (<code>deploy/cors-relay/</code>). Desktop &amp; Android connect natively.</p>
+                  </div>
+                  <div class="section-grid">
+                    <div class="field">
+                      <label for="relay-url">Worker Relay URL</label>
+                      <input class="input" id="relay-url" placeholder="https://msync-cors-relay.you.workers.dev" />
+                    </div>
+                    <div class="field">
+                      <label for="relay-token">Relay Secret Token (Optional)</label>
+                      <input class="input" id="relay-token" type="password" placeholder="RELAY_SECRET" />
+                    </div>
+                  </div>
+                  <div class="row" style="gap:10px; flex-wrap:wrap;">
+                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+                      <input type="checkbox" id="relay-enabled" />
+                      <span>Enable Browser CORS Relay</span>
+                    </label>
+                    <button class="btn btn-primary btn-sm" id="btn-relay-save" type="button">Save Relay</button>
+                    <button class="btn btn-sm" id="btn-relay-test" type="button">Test Relay</button>
+                  </div>
+                  <div id="relay-status" class="muted mono" style="font-size:11.5px;" hidden></div>
+                </div>
               </div>
 
               <!-- Installed Plugins Card -->
@@ -664,6 +691,13 @@
             <button class="btn btn-primary btn-sm" id="btn-sync-quick-pull" type="button" style="flex:1;">Sync Now</button>
             <button class="btn btn-sm" id="btn-sync-quick-push" type="button" style="flex:1;">Push Backup</button>
           </div>
+          <div class="row-between" style="font-size:12px; gap:8px; padding-top:4px; border-top:1px solid var(--hairline);">
+            <span class="muted">Live auto-sync active (30s head check)</span>
+            <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; color:var(--ink);">
+              <input type="checkbox" id="sync-update-alerts-toggle" />
+              <span>Chapter alerts</span>
+            </label>
+          </div>
         </div>
 
         <!-- Clean 1-Click GLC Sign-In Card (shown when not yet signed in via GLC Account) -->
@@ -885,6 +919,11 @@
         </div>
 
         <div class="row" id="detail-tags" style="gap:5px;"></div>
+
+        <div id="detail-trackers-wrap" class="stack" style="gap:6px;" hidden>
+          <strong style="font-size:13.5px; color:var(--ink);">Synced Trackers</strong>
+          <div id="detail-trackers-list" class="profile-list"></div>
+        </div>
 
         <div id="detail-chapters-wrap" class="stack" style="gap:8px;">
           <div class="row-between">

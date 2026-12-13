@@ -110,3 +110,82 @@ export function getRuntimeHttpFetch() {
     };
   };
 }
+
+/**
+ * Wraps an HTTP fetch function so browser-side Portable Plugin and page-image requests can route
+ * through a user's personal HTTPS CORS Relay Worker without touching GLC Drive/OIDC or Tauri native fetch.
+ */
+export function createRelayAwareHttpFetch({ baseFetch, relayConfig, isNativeTauri = false }) {
+  const relayUrl = String(relayConfig?.url || "").trim().replace(/\/+$/, "");
+  const enabled = Boolean(relayConfig?.enabled) && relayUrl.toLowerCase().startsWith("https://");
+  if (!enabled || isNativeTauri) {
+    return baseFetch;
+  }
+  const relayOrigin = (() => {
+    try {
+      return new URL(relayUrl).origin;
+    } catch {
+      return "";
+    }
+  })();
+  const relayToken = String(relayConfig?.token || "").trim();
+
+  return async (url, init = {}) => {
+    let parsed;
+    try {
+      parsed = new URL(String(url));
+    } catch {
+      return baseFetch(url, init);
+    }
+    const host = parsed.hostname.toLowerCase();
+    // Never relay non-HTTPS, localhost, same-origin relay, or GLC first-party endpoints
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.origin === relayOrigin ||
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host.endsWith(".glcode.id") ||
+      host === "glcode.id"
+    ) {
+      return baseFetch(url, init);
+    }
+
+    const targetHeaders = {};
+    if (init.headers) {
+      if (init.headers instanceof Headers) {
+        init.headers.forEach((v, k) => {
+          targetHeaders[k] = v;
+        });
+      } else {
+        Object.assign(targetHeaders, init.headers);
+      }
+    }
+
+    const relayHeaders = {};
+    if (relayToken) relayHeaders.Authorization = `Bearer ${relayToken}`;
+    if (targetHeaders["Content-Type"] || targetHeaders["content-type"]) {
+      relayHeaders["Content-Type"] = targetHeaders["Content-Type"] || targetHeaders["content-type"];
+    }
+    if (targetHeaders.Accept || targetHeaders.accept) {
+      relayHeaders.Accept = targetHeaders.Accept || targetHeaders.accept;
+    }
+    if (Object.keys(targetHeaders).length > 0) {
+      relayHeaders["X-MSync-Target-Headers"] = JSON.stringify(targetHeaders);
+    }
+
+    const proxiedUrl = `${relayUrl}/?url=${encodeURIComponent(parsed.toString())}`;
+    return baseFetch(proxiedUrl, {
+      ...init,
+      headers: relayHeaders,
+    });
+  };
+}
+
+export function getPluginHttpFetch(relayConfig) {
+  const isNativeTauri = Boolean(window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke);
+  return createRelayAwareHttpFetch({
+    baseFetch: getRuntimeHttpFetch(),
+    relayConfig,
+    isNativeTauri,
+  });
+}

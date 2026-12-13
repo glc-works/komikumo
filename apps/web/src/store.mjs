@@ -167,6 +167,49 @@ export function saveProfileCategories(profileId, categories) {
   writeJson(`msync.v1.profile.${profileId}.categories`, Array.isArray(categories) ? categories : []);
 }
 
+export function loadProfileTracks(profileId) {
+  const map = readJson(`msync.v1.profile.${profileId}.tracks`, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveProfileTracks(profileId, tracks) {
+  writeJson(`msync.v1.profile.${profileId}.tracks`, tracks && typeof tracks === "object" ? tracks : {});
+}
+
+export function loadCorsRelayConfig() {
+  const cfg = readJson("msync.v1.corsRelay", { enabled: false, url: "", token: "", updatedAtMs: 0 });
+  return {
+    enabled: Boolean(cfg?.enabled),
+    url: String(cfg?.url || "").trim(),
+    token: String(cfg?.token || "").trim(),
+    updatedAtMs: Number(cfg?.updatedAtMs) || 0,
+  };
+}
+
+export function saveCorsRelayConfig(cfg) {
+  writeJson("msync.v1.corsRelay", {
+    enabled: Boolean(cfg?.enabled),
+    url: String(cfg?.url || "").trim(),
+    token: String(cfg?.token || "").trim(),
+    updatedAtMs: Number(cfg?.updatedAtMs) || Date.now(),
+  });
+}
+
+export function loadUpdateAlertsConfig() {
+  const cfg = readJson("msync.v1.updateAlerts", { enabled: false, lastCheckedAtMs: 0 });
+  return {
+    enabled: Boolean(cfg?.enabled),
+    lastCheckedAtMs: Number(cfg?.lastCheckedAtMs) || 0,
+  };
+}
+
+export function saveUpdateAlertsConfig(cfg) {
+  writeJson("msync.v1.updateAlerts", {
+    enabled: Boolean(cfg?.enabled),
+    lastCheckedAtMs: Number(cfg?.lastCheckedAtMs) || 0,
+  });
+}
+
 const START_TAB_KEY = "msync.v1.startTab";
 
 export function loadStartTab() {

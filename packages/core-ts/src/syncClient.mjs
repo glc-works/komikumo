@@ -37,6 +37,8 @@ export class MsyncSyncClient {
           op &&
           (op.type === "PORTABLE_REPO_UPSERT" ||
             op.type === "PORTABLE_REPO_DELETE" ||
+            op.type === "TRACK_UPSERT" ||
+            op.type === "TRACK_DELETE" ||
             Boolean(op.portableRepoUrl)),
       );
 
@@ -179,6 +181,7 @@ export class MsyncSyncClient {
     ops,
     headSeq,
     e2eOptions = null,
+    webProviderConfig = null,
     nowMs = Date.now(),
   }) {
     const { bodyBytes, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
@@ -209,6 +212,7 @@ export class MsyncSyncClient {
       snapshotFile,
       opFiles: [],
       updatedAt: nowMs,
+      ...(webProviderConfig ? { webProviderConfig } : {}),
     };
 
     const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
@@ -239,6 +243,7 @@ export class MsyncSyncClient {
     localDeviceId,
     initialState = { manga: {}, chapters: {}, history: {}, categories: {}, tombstones: {} },
     e2eOptions = null,
+    knownPeerHeads = null,
   }) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const listUrl = `${cleanBase}/${devicesPrefix}/`;
@@ -255,6 +260,8 @@ export class MsyncSyncClient {
       return {
         state: initialState,
         peersSynced: [],
+        peerHeads: {},
+        changedPeers: 0,
         totalApplied: 0,
         skippedStale: 0,
         skippedTombstoned: 0,
@@ -262,6 +269,8 @@ export class MsyncSyncClient {
         portableRepos: {},
         portablePlugins: {},
         extensionStores: {},
+        tracks: {},
+        webProviderConfig: null,
       };
     }
     if (!propRes.ok && propRes.status !== 207) {
@@ -286,10 +295,13 @@ export class MsyncSyncClient {
 
     let currentState = initialState;
     const peersSynced = [];
+    const peerHeads = {};
     const collectedOps = [];
     let totalApplied = 0;
     let skippedStale = 0;
     let skippedTombstoned = 0;
+    let changedPeers = 0;
+    let latestWebProviderConfig = null;
 
     for (const peerId of peerIds) {
       const headRes = await this.httpFetch(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId), {
@@ -298,8 +310,31 @@ export class MsyncSyncClient {
       });
       if (!headRes.ok) continue;
       const head = await headRes.json();
-      const files = this._extractHeadFiles(head);
+      const headSeq = Number(head.headSeq) || 0;
+      const updatedAt = Number(head.updatedAt) || 0;
+      peerHeads[peerId] = { headSeq, updatedAt };
+      if (
+        head.webProviderConfig &&
+        typeof head.webProviderConfig === "object" &&
+        (!latestWebProviderConfig ||
+          (Number(head.webProviderConfig.updatedAtMs) || 0) >=
+            (Number(latestWebProviderConfig.updatedAtMs) || 0))
+      ) {
+        latestWebProviderConfig = head.webProviderConfig;
+      }
 
+      const prevKnown = knownPeerHeads?.[peerId];
+      if (
+        prevKnown &&
+        headSeq <= (Number(prevKnown.headSeq) || 0) &&
+        updatedAt <= (Number(prevKnown.updatedAt) || 0)
+      ) {
+        peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq, unchanged: true });
+        continue;
+      }
+
+      changedPeers += 1;
+      const files = this._extractHeadFiles(head);
       for (const fileName of files) {
         const fileRes = await this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
           method: "GET",
@@ -314,13 +349,16 @@ export class MsyncSyncClient {
         skippedStale += merged.skippedStale;
         skippedTombstoned += merged.skippedTombstoned;
       }
-      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
+      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
     }
 
-    const { portableRepos, portablePlugins, extensionStores } = mergePortableReposAndStores(collectedOps);
+    const { portableRepos, portablePlugins, extensionStores, tracks } =
+      mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
+      peerHeads,
+      changedPeers,
       totalApplied,
       skippedStale,
       skippedTombstoned,
@@ -328,6 +366,8 @@ export class MsyncSyncClient {
       portableRepos,
       portablePlugins,
       extensionStores,
+      tracks,
+      webProviderConfig: latestWebProviderConfig,
     };
   }
 
@@ -367,6 +407,7 @@ export class MsyncSyncClient {
     ops,
     headSeq,
     e2eOptions = null,
+    webProviderConfig = null,
     nowMs = Date.now(),
   }) {
     const { bodyBytes, wireBase64, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
@@ -393,6 +434,7 @@ export class MsyncSyncClient {
       snapshotFile,
       opFiles: [],
       updatedAt: nowMs,
+      ...(webProviderConfig ? { webProviderConfig } : {}),
     };
     const headJson = JSON.stringify(head);
     const headBytes = new TextEncoder().encode(headJson);
@@ -432,6 +474,7 @@ export class MsyncSyncClient {
     localDeviceId,
     initialState = { manga: {}, chapters: {}, history: {}, categories: {}, tombstones: {} },
     e2eOptions = null,
+    knownPeerHeads = null,
   }) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const baseParsed = new URL(cleanBase);
@@ -465,6 +508,8 @@ export class MsyncSyncClient {
       return {
         state: initialState,
         peersSynced: [],
+        peerHeads: {},
+        changedPeers: 0,
         totalApplied: 0,
         skippedStale: 0,
         skippedTombstoned: 0,
@@ -472,6 +517,8 @@ export class MsyncSyncClient {
         portableRepos: {},
         portablePlugins: {},
         extensionStores: {},
+        tracks: {},
+        webProviderConfig: null,
       };
     }
     if (!listRes.ok) {
@@ -497,10 +544,13 @@ export class MsyncSyncClient {
 
     let currentState = initialState;
     const peersSynced = [];
+    const peerHeads = {};
     const collectedOps = [];
     let totalApplied = 0;
     let skippedStale = 0;
     let skippedTombstoned = 0;
+    let changedPeers = 0;
+    let latestWebProviderConfig = null;
 
     for (const peerId of peerIds) {
       const headUrl = new URL(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId));
@@ -511,8 +561,31 @@ export class MsyncSyncClient {
       });
       if (!headRes.ok) continue;
       const head = await headRes.json();
-      const files = this._extractHeadFiles(head);
+      const headSeq = Number(head.headSeq) || 0;
+      const updatedAt = Number(head.updatedAt) || 0;
+      peerHeads[peerId] = { headSeq, updatedAt };
+      if (
+        head.webProviderConfig &&
+        typeof head.webProviderConfig === "object" &&
+        (!latestWebProviderConfig ||
+          (Number(head.webProviderConfig.updatedAtMs) || 0) >=
+            (Number(latestWebProviderConfig.updatedAtMs) || 0))
+      ) {
+        latestWebProviderConfig = head.webProviderConfig;
+      }
 
+      const prevKnown = knownPeerHeads?.[peerId];
+      if (
+        prevKnown &&
+        headSeq <= (Number(prevKnown.headSeq) || 0) &&
+        updatedAt <= (Number(prevKnown.updatedAt) || 0)
+      ) {
+        peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq, unchanged: true });
+        continue;
+      }
+
+      changedPeers += 1;
+      const files = this._extractHeadFiles(head);
       for (const fileName of files) {
         const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
         const fileHeaders = this._signS3("GET", fileUrl, region, accessKey, secretKey);
@@ -529,13 +602,16 @@ export class MsyncSyncClient {
         skippedStale += merged.skippedStale;
         skippedTombstoned += merged.skippedTombstoned;
       }
-      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
+      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
     }
 
-    const { portableRepos, portablePlugins, extensionStores } = mergePortableReposAndStores(collectedOps);
+    const { portableRepos, portablePlugins, extensionStores, tracks } =
+      mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
+      peerHeads,
+      changedPeers,
       totalApplied,
       skippedStale,
       skippedTombstoned,
@@ -543,6 +619,8 @@ export class MsyncSyncClient {
       portableRepos,
       portablePlugins,
       extensionStores,
+      tracks,
+      webProviderConfig: latestWebProviderConfig,
     };
   }
 }
@@ -551,6 +629,7 @@ export function mergePortableReposAndStores(ops) {
   const portableRepos = {};
   const portablePlugins = {};
   const extensionStores = {};
+  const tracks = {};
   for (const op of ops || []) {
     if (!op || typeof op !== "object") continue;
     const ts = Number(op.timestamp) || 0;
@@ -631,9 +710,40 @@ export function mergePortableReposAndStores(ops) {
           };
         }
       }
+    } else if (op.type === "TRACK_UPSERT" || op.type === "TRACK_DELETE") {
+      const mSource = Number(op.manga?.source) || 0;
+      const mUrl = String(op.manga?.url || "").trim();
+      const trackerId = Number(op.trackerId ?? op.track?.trackerId) || 0;
+      if (!mUrl || !trackerId) continue;
+      const tKey = `${mSource}|${mUrl}|${trackerId}`;
+      const prev = tracks[tKey];
+      if (!prev || ts >= prev.updatedAtMs) {
+        if (op.type === "TRACK_DELETE") {
+          tracks[tKey] = {
+            manga: { source: mSource, url: mUrl },
+            trackerId,
+            updatedAtMs: ts,
+            deleted: true,
+          };
+        } else if (op.track && typeof op.track === "object") {
+          tracks[tKey] = {
+            manga: { source: mSource, url: mUrl },
+            trackerId,
+            remoteId: Number(op.track.remoteId) || 0,
+            title: String(op.track.title || op.mangaMeta?.title || "").trim(),
+            lastChapterRead: Number(op.track.lastChapterRead) || 0,
+            totalChapters: Number(op.track.totalChapters) || 0,
+            status: Number(op.track.status) || 0,
+            score: Number(op.track.score) || 0,
+            remoteUrl: String(op.track.remoteUrl || "").trim(),
+            updatedAtMs: ts,
+            deleted: false,
+          };
+        }
+      }
     }
   }
-  return { portableRepos, portablePlugins, extensionStores };
+  return { portableRepos, portablePlugins, extensionStores, tracks };
 }
 
 function parseRawSyncOpsJsonl(text) {

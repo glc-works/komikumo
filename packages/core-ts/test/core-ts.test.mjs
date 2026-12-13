@@ -677,3 +677,250 @@ test("MsyncSyncClient preserves PORTABLE_REPO_*, portableInstalledPlugins, EXTEN
   assert.equal(pulled.extensionStores["https://keiyoushi.example.org/index.min.json"].name, "Keiyoushi");
 });
 
+test("CORS Relay worker blocks SSRF targets, enforces Bearer auth, and handles /health and OPTIONS", async () => {
+  const relayMod = await import("../../../deploy/cors-relay/worker.js");
+  const { validateTargetUrl, default: worker } = relayMod;
+
+  assert.equal(validateTargetUrl("https://cdn.example.org/page1.jpg").ok, true);
+  assert.equal(validateTargetUrl("http://cdn.example.org/page1.jpg").ok, false);
+  assert.equal(validateTargetUrl("https://localhost/secret").ok, false);
+  assert.equal(validateTargetUrl("https://127.0.0.1/secret").ok, false);
+  assert.equal(validateTargetUrl("https://10.0.0.5/internal").ok, false);
+  assert.equal(validateTargetUrl("https://169.254.169.254/latest/meta-data").ok, false);
+  assert.equal(validateTargetUrl("https://[fc00::1]/internal").ok, false);
+  assert.equal(validateTargetUrl("https://user:pass@cdn.example.org/p.jpg").ok, false);
+
+  const preflight = await worker.fetch(new Request("https://relay.example.workers.dev/", { method: "OPTIONS" }), {});
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+
+  const healthOk = await worker.fetch(
+    new Request("https://relay.example.workers.dev/health", {
+      headers: { Authorization: "Bearer s3cr3t" },
+    }),
+    { RELAY_SECRET: "s3cr3t" },
+  );
+  assert.equal(healthOk.status, 200);
+  const healthJson = await healthOk.json();
+  assert.equal(healthJson.ok, true);
+  assert.equal(healthJson.authRequired, true);
+  assert.equal(healthJson.authVerified, true);
+
+  const healthBad = await worker.fetch(
+    new Request("https://relay.example.workers.dev/health", {
+      headers: { Authorization: "Bearer wrong" },
+    }),
+    { RELAY_SECRET: "s3cr3t" },
+  );
+  assert.equal(healthBad.status, 401);
+
+  const unauthProxy = await worker.fetch(
+    new Request("https://relay.example.workers.dev/?url=https%3A%2F%2Fcdn.example.org%2Fp.jpg"),
+    { RELAY_SECRET: "s3cr3t" },
+  );
+  assert.equal(unauthProxy.status, 401);
+
+  const blockedSsrf = await worker.fetch(
+    new Request("https://relay.example.workers.dev/?url=https%3A%2F%2F169.254.169.254%2Flatest", {
+      headers: { Authorization: "Bearer s3cr3t" },
+    }),
+    { RELAY_SECRET: "s3cr3t" },
+  );
+  assert.equal(blockedSsrf.status, 400);
+});
+
+test("createRelayAwareHttpFetch routes external HTTPS via relay and bypasses GLC, localhost, and Tauri", async () => {
+  const { createRelayAwareHttpFetch } = await import("../../../apps/web/src/modules/runtime.mjs");
+  const calls = [];
+  const baseFetch = async (url, init = {}) => {
+    calls.push({ url, init });
+    return { ok: true, status: 200 };
+  };
+
+  const wrapped = createRelayAwareHttpFetch({
+    baseFetch,
+    relayConfig: { enabled: true, url: "https://my-relay.workers.dev/", token: "tok-123" },
+    isNativeTauri: false,
+  });
+
+  await wrapped("https://cdn.comics.example/ch1/01.jpg", {
+    method: "GET",
+    headers: { Referer: "https://comics.example/read/1" },
+  });
+  await wrapped("https://drive.glcode.id/MihonSync/devices/", { method: "GET" });
+  await wrapped("https://localhost:4567/api/v1/source/list", { method: "GET" });
+
+  assert.equal(calls.length, 3);
+  assert.equal(
+    calls[0].url,
+    "https://my-relay.workers.dev/?url=https%3A%2F%2Fcdn.comics.example%2Fch1%2F01.jpg",
+  );
+  assert.equal(calls[0].init.headers.Authorization, "Bearer tok-123");
+  assert.deepEqual(JSON.parse(calls[0].init.headers["X-MSync-Target-Headers"]), {
+    Referer: "https://comics.example/read/1",
+  });
+  // First-party GLC Drive and localhost must NEVER be routed through third-party relay
+  assert.equal(calls[1].url, "https://drive.glcode.id/MihonSync/devices/");
+  assert.equal(calls[2].url, "https://localhost:4567/api/v1/source/list");
+
+  const tauriFetch = createRelayAwareHttpFetch({
+    baseFetch,
+    relayConfig: { enabled: true, url: "https://my-relay.workers.dev", token: "tok-123" },
+    isNativeTauri: true,
+  });
+  assert.equal(tauriFetch, baseFetch);
+});
+
+test("MsyncSyncClient syncs TRACK_UPSERT/TRACK_DELETE, non-secret webProviderConfig, and skips unchanged peers via knownPeerHeads", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const wasmDir = path.resolve(__dirname, "../../../apps/web/wasm");
+  const wasmMod = await import(path.join(wasmDir, "msync_wasm.js"));
+  const { createWasmBridge } = await import(path.resolve(__dirname, "../../../apps/web/src/wasmBridge.mjs"));
+  await wasmMod.default({ module_or_path: fs.readFileSync(path.join(wasmDir, "msync_wasm_bg.wasm")) });
+  const bridge = createWasmBridge(wasmMod);
+
+  const storage = new Map();
+  let snapshotGetCount = 0;
+
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "PUT") {
+      const body = init.body instanceof Uint8Array ? init.body : new TextEncoder().encode(String(init.body || ""));
+      storage.set(url, body);
+      return { ok: true, status: 201, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
+    }
+    if (method === "PROPFIND") {
+      const devices = new Set();
+      for (const k of storage.keys()) {
+        const m = k.match(/\/devices\/([^/]+)\//);
+        if (m) devices.add(m[1]);
+      }
+      const xml = `<d:multistatus xmlns:d="DAV:">${[...devices]
+        .map((d) => `<d:response><d:href>/MihonSync/devices/${d}/</d:href></d:response>`)
+        .join("")}</d:multistatus>`;
+      return { ok: true, status: 207, text: async () => xml };
+    }
+    if (method === "GET") {
+      if (url.includes("snapshot")) snapshotGetCount += 1;
+      const bytes = storage.get(url);
+      if (!bytes) return { ok: false, status: 404, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => new TextDecoder().decode(bytes),
+        json: async () => JSON.parse(new TextDecoder().decode(bytes)),
+        arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+      };
+    }
+    return { ok: false, status: 405 };
+  };
+
+  const client = new MsyncSyncClient({ bridge, httpFetch: mockFetch });
+  await client.pushSingleSnapshot({
+    baseUrl: "https://drive.glcode.id/MihonSync",
+    authHeader: "Basic dGVzdDp0b2s=",
+    devicesPrefix: "devices",
+    deviceId: "android-2",
+    deviceName: "Pixel 9",
+    headSeq: 1,
+    webProviderConfig: {
+      type: "suwayomi",
+      baseUrl: "https://suwayomi.home.example",
+      sourceId: "42",
+      corsRelayUrl: "https://relay.example.workers.dev",
+      corsRelayEnabled: true,
+      updatedAtMs: 5000,
+    },
+    ops: [
+      {
+        opId: "m-1",
+        deviceId: "android-2",
+        seq: 1,
+        timestamp: 2000,
+        type: "MANGA_FAVORITE",
+        manga: { source: 777, url: "/manga/dandadan" },
+        mangaMeta: { title: "Dandadan" },
+        favorite: true,
+        favoriteAtMs: 2000,
+      },
+      {
+        opId: "tr-1",
+        deviceId: "android-2",
+        seq: 2,
+        timestamp: 2100,
+        type: "TRACK_UPSERT",
+        manga: { source: 777, url: "/manga/dandadan" },
+        track: {
+          trackerId: 2,
+          remoteId: 135496,
+          title: "Dandadan",
+          lastChapterRead: 165,
+          totalChapters: 0,
+          status: 1,
+          score: 9,
+          remoteUrl: "https://anilist.co/manga/135496",
+        },
+      },
+      {
+        opId: "tr-2",
+        deviceId: "android-2",
+        seq: 3,
+        timestamp: 2200,
+        type: "TRACK_UPSERT",
+        manga: { source: 777, url: "/manga/dandadan" },
+        track: {
+          trackerId: 1,
+          remoteId: 135496,
+          title: "Dandadan",
+          lastChapterRead: 160,
+          totalChapters: 0,
+          status: 1,
+          score: 8,
+          remoteUrl: "https://myanimelist.net/manga/135496",
+        },
+      },
+      {
+        opId: "tr-3",
+        deviceId: "android-2",
+        seq: 4,
+        timestamp: 2300,
+        type: "TRACK_DELETE",
+        manga: { source: 777, url: "/manga/dandadan" },
+        track: { trackerId: 1 },
+      },
+    ],
+  });
+
+  // First pull fetches snapshot
+  const first = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/MihonSync",
+    authHeader: "Basic dGVzdDp0b2s=",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+  assert.equal(snapshotGetCount, 1);
+  assert.equal(first.changedPeers, 1);
+  assert.equal(first.tracks["777|/manga/dandadan|2"].lastChapterRead, 165);
+  assert.equal(first.tracks["777|/manga/dandadan|2"].score, 9);
+  assert.equal(first.tracks["777|/manga/dandadan|2"].deleted, false);
+  assert.equal(first.tracks["777|/manga/dandadan|1"].deleted, true);
+  assert.equal(first.webProviderConfig.baseUrl, "https://suwayomi.home.example");
+  assert.equal(first.webProviderConfig.corsRelayUrl, "https://relay.example.workers.dev");
+
+  // Second incremental pull with knownPeerHeads MUST skip snapshot GET!
+  const second = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/MihonSync",
+    authHeader: "Basic dGVzdDp0b2s=",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+    knownPeerHeads: first.peerHeads,
+  });
+  assert.equal(snapshotGetCount, 1);
+  assert.equal(second.changedPeers, 0);
+  assert.equal(second.peersSynced[0].unchanged, true);
+});
+
+

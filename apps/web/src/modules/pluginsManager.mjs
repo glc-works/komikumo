@@ -7,6 +7,12 @@ import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
   loadProviderConfig,
   saveProviderConfig,
+  loadCorsRelayConfig,
+  saveCorsRelayConfig,
+  loadProfileProgress,
+  saveProfileProgress,
+  loadUpdateAlertsConfig,
+  saveUpdateAlertsConfig,
   loadProfilePluginRepos,
   saveProfilePluginRepos,
   loadProfilePluginRepoTombstones,
@@ -20,6 +26,7 @@ import {
 import {
   escapeHtml,
   getRuntimeHttpFetch,
+  getPluginHttpFetch,
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
 
@@ -38,16 +45,81 @@ export function createPluginsManager(ctx) {
   } = ctx;
   const loadReaderChapter = (...args) => ctx.reader.loadReaderChapter(...args);
   const revokeReaderUrls = (...args) => ctx.reader.revokeReaderUrls(...args);
+  const getPluginFetch = () => getPluginHttpFetch(loadCorsRelayConfig());
 
   function hydrateProviderForm() {
     const cfg = loadProviderConfig();
-    $("prov-type").value = cfg.type;
-    $("prov-url").value = cfg.baseUrl;
-    $("prov-source-id").value = cfg.sourceId;
-    $("prov-auth").value = cfg.authHeader;
+    if ($("prov-type")) $("prov-type").value = cfg.type;
+    if ($("prov-url")) $("prov-url").value = cfg.baseUrl;
+    if ($("prov-source-id")) $("prov-source-id").value = cfg.sourceId;
+    if ($("prov-auth")) $("prov-auth").value = cfg.authHeader;
     const isSuwayomi = cfg.type === "suwayomi";
-    $("prov-source-wrap").hidden = !isSuwayomi;
-    $("btn-prov-list-sources").hidden = !isSuwayomi;
+    if ($("prov-source-wrap")) $("prov-source-wrap").hidden = !isSuwayomi;
+    if ($("btn-prov-list-sources")) $("btn-prov-list-sources").hidden = !isSuwayomi;
+    hydrateRelayForm();
+  }
+
+  function hydrateRelayForm() {
+    const relay = loadCorsRelayConfig();
+    if ($("relay-url")) $("relay-url").value = relay.url;
+    if ($("relay-token")) $("relay-token").value = relay.token;
+    if ($("relay-enabled")) $("relay-enabled").checked = relay.enabled;
+  }
+
+  function saveRelayConfigFromForm() {
+    const url = ($("relay-url")?.value || "").trim().replace(/\/+$/, "");
+    const token = ($("relay-token")?.value || "").trim();
+    const enabled = Boolean($("relay-enabled")?.checked);
+    if (enabled && url && !url.toLowerCase().startsWith("https://")) {
+      showToast("CORS Relay URL must start with https://");
+      return false;
+    }
+    saveCorsRelayConfig({ enabled: enabled && Boolean(url), url, token });
+    ctx.sync?.scheduleAutoPush?.("relay_config");
+    if ($("relay-status")) {
+      $("relay-status").textContent = enabled && url
+        ? `Browser CORS Relay enabled (${url})`
+        : "Browser CORS Relay disabled (direct fetch)";
+      $("relay-status").hidden = false;
+    }
+    showToast(enabled && url ? "Saved & enabled Browser CORS Relay" : "Saved CORS Relay settings");
+    return true;
+  }
+
+  async function testCorsRelay() {
+    const url = ($("relay-url")?.value || loadCorsRelayConfig().url || "").trim().replace(/\/+$/, "");
+    const token = ($("relay-token")?.value || loadCorsRelayConfig().token || "").trim();
+    const statusEl = $("relay-status");
+    if (!url || !url.toLowerCase().startsWith("https://")) {
+      if (statusEl) {
+        statusEl.textContent = "Enter a valid https:// Cloudflare Worker Relay URL first.";
+        statusEl.hidden = false;
+      }
+      return false;
+    }
+    if (statusEl) {
+      statusEl.textContent = `Testing ${url}/health…`;
+      statusEl.hidden = false;
+    }
+    try {
+      const res = await getRuntimeHttpFetch()(`${url}/health`, {
+        method: "GET",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      const msg = data?.ok
+        ? `Relay reachable (${data.service || "msync-cors-relay"}${data.authRequired ? " · token protected" : ""})`
+        : "Relay responded with HTTP 200";
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg);
+      return true;
+    } catch (err) {
+      const msg = `Relay check failed: ${err.message}`;
+      if (statusEl) statusEl.textContent = msg;
+      showToast(msg);
+      return false;
+    }
   }
 
   function getProviderRuntimeConfig(binding = null) {
@@ -64,8 +136,10 @@ export function createPluginsManager(ctx) {
   async function resolvePageUrlsForReader(pageUrls, authHeader, extraHeaders = null) {
     const isTauri = Boolean(window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke);
     const hasExtra = extraHeaders && Object.keys(extraHeaders).length > 0;
-    if (!authHeader && !isTauri && !hasExtra) return pageUrls;
-    const httpFetch = getRuntimeHttpFetch();
+    const relayCfg = loadCorsRelayConfig();
+    const useRelay = Boolean(relayCfg.enabled && relayCfg.url);
+    if (!authHeader && !isTauri && !hasExtra && !useRelay) return pageUrls;
+    const httpFetch = useRelay && !isTauri ? getPluginFetch() : getRuntimeHttpFetch();
     const blobUrls = new Array(pageUrls.length);
     const concurrency = 4;
     let cursor = 0;
@@ -110,7 +184,7 @@ export function createPluginsManager(ctx) {
   }) {
     showToast(`Loading pages for "${chapter.name}"…`);
     try {
-      const httpFetch = getRuntimeHttpFetch();
+      const httpFetch = providerType === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
       const preloaded =
         chapterQueueIndex >= 0 &&
         state.reader.preloadedNext &&
@@ -165,7 +239,7 @@ export function createPluginsManager(ctx) {
     const listEl = $("detail-chapters-list");
     const loadBtn = $("btn-detail-load-chapters");
     const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
-    const httpFetch = getRuntimeHttpFetch();
+    const httpFetch = type === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
 
     if (type !== "msync_plugin" && !baseUrl) {
       statusEl.textContent = "Set your Suwayomi or Komga Server Base URL in the Sources tab first.";
@@ -649,7 +723,7 @@ export function createPluginsManager(ctx) {
     try {
       const client = new SourcePluginClient({
         bridge: state.bridge,
-        httpFetch: getRuntimeHttpFetch(),
+        httpFetch: getPluginFetch(),
       });
       const verified = await client.fetchAndVerifyRepo({
         indexUrl,
@@ -699,7 +773,7 @@ export function createPluginsManager(ctx) {
 
     const client = new SourcePluginClient({
       bridge: state.bridge,
-      httpFetch: getRuntimeHttpFetch(),
+      httpFetch: getPluginFetch(),
     });
     const updated = [];
     const errors = [];
@@ -745,7 +819,7 @@ export function createPluginsManager(ctx) {
     try {
       const client = new SourcePluginClient({
         bridge: state.bridge,
-        httpFetch: getRuntimeHttpFetch(),
+        httpFetch: getPluginFetch(),
       });
       const verified = await client.fetchAndVerifyPluginBundle({
         pluginUrl: entry.pluginUrl,
@@ -827,7 +901,7 @@ export function createPluginsManager(ctx) {
     const tombstones = loadProfileInstalledPluginTombstones(profileId);
     const client = new SourcePluginClient({
       bridge: state.bridge,
-      httpFetch: getRuntimeHttpFetch(),
+      httpFetch: getPluginFetch(),
     });
 
     let installedCount = 0;
@@ -933,7 +1007,7 @@ export function createPluginsManager(ctx) {
       const text = await file.text();
       const client = new SourcePluginClient({
         bridge: state.bridge,
-        httpFetch: getRuntimeHttpFetch(),
+        httpFetch: getPluginFetch(),
       });
       const verified = client.verifyPluginBundleJson(text, null);
       if (verified.manifest.isNsfw && !activeProfileAllowsNsfw()) {
@@ -1002,7 +1076,7 @@ export function createPluginsManager(ctx) {
     try {
       const client = new SourcePluginClient({
         bridge: state.bridge,
-        httpFetch: getRuntimeHttpFetch(),
+        httpFetch: getPluginFetch(),
       });
       const res = await client.search({
         bundle: pluginRec.bundle,
@@ -1065,8 +1139,140 @@ export function createPluginsManager(ctx) {
   }
 
 
+  /**
+   * Checks online-bound library titles (Portable Plugins / Suwayomi / Komga) for newer chapters,
+   * records newly discovered unread chapters in profile progress so Home -> Updates reflects them,
+   * and optionally dispatches an opt-in browser Notification.
+   */
+  async function checkOnlineChapterUpdates({ silent = false, maxWorks = 12 } = {}) {
+    if (!state.bridge) return { checked: 0, newChapters: 0, updatedTitles: [] };
+    const profileId = getActiveProfile().profileId;
+    const works = getLibrary();
+    const candidates = works
+      .map((w) => {
+        const binding = (w.sourceBindings || []).find(
+          (b) => b.provider === "msync_plugin" || b.provider === "suwayomi" || b.provider === "komga",
+        );
+        return binding ? { work: w, binding } : null;
+      })
+      .filter(Boolean)
+      .slice(0, maxWorks);
+
+    if (candidates.length === 0) {
+      if (!silent) showToast("No online-linked titles (Portable Plugin / Suwayomi / Komga) to check yet.");
+      return { checked: 0, newChapters: 0, updatedTitles: [] };
+    }
+    if (!silent) showToast(`Checking ${candidates.length} online title(s) for new chapters…`);
+
+    const progressMap = loadProfileProgress(profileId);
+    const pluginHttp = getPluginFetch();
+    const rawHttp = getRuntimeHttpFetch();
+    let checked = 0;
+    let newChapters = 0;
+    const updatedTitles = [];
+
+    for (const { work, binding } of candidates) {
+      try {
+        const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
+        let chapters = [];
+        if (type === "msync_plugin") {
+          const pluginRec = getInstalledPluginRecord(binding.pluginId);
+          if (!pluginRec) continue;
+          const mangaId = binding.mangaId || binding.url;
+          if (!mangaId) continue;
+          chapters = await new SourcePluginClient({ bridge: state.bridge, httpFetch: pluginHttp }).chapters({
+            bundle: pluginRec.bundle,
+            allowNsfw: activeProfileAllowsNsfw(),
+            mangaId,
+          });
+        } else if (type === "komga" && baseUrl) {
+          const seriesId = binding.seriesId || binding.url;
+          if (!seriesId) continue;
+          chapters = await new KomgaProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listBooks(seriesId);
+        } else if (type === "suwayomi" && baseUrl) {
+          const mangaId =
+            binding.mangaId ||
+            (typeof binding.url === "string" && binding.url.match(/\/manga\/(\d+)/)?.[1]) ||
+            null;
+          if (!mangaId) continue;
+          chapters = await new SuwayomiProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listChapters(mangaId);
+        } else {
+          continue;
+        }
+        checked += 1;
+
+        let addedForWork = 0;
+        const mSource = Number(binding.sourceId) || 0;
+        const mUrl = String(binding.url || binding.mangaId || binding.seriesId || "");
+        const now = Date.now();
+        for (const ch of chapters.slice(0, 25)) {
+          const chUrl = String(ch.url || ch.id || ch.bookId || ch.chapterIndex || "");
+          const chName = String(ch.name || `Ch. ${ch.chapterNumber ?? "?"}`);
+          const key = mUrl ? `${mSource}|${mUrl}|${chUrl || chName}` : `${work.canonicalTitle} — ${chName}`;
+          if (progressMap[key]) continue;
+          progressMap[key] = {
+            page: 0,
+            total: Number(ch.pageCount) || 0,
+            read: Boolean(ch.read),
+            bookmark: false,
+            workId: work.workId,
+            mangaUrl: mUrl,
+            mangaSource: mSource,
+            mangaTitle: work.canonicalTitle,
+            manga: { source: mSource, url: mUrl },
+            chapterUrl: chUrl,
+            chapterName: chName,
+            chapterNumber: typeof ch.chapterNumber === "number" ? ch.chapterNumber : undefined,
+            updatedAt: now,
+          };
+          addedForWork += 1;
+          newChapters += 1;
+        }
+        if (addedForWork > 0) {
+          updatedTitles.push({ title: work.canonicalTitle, count: addedForWork });
+        }
+      } catch {
+        // Ignore single-source transient errors during batch check
+      }
+    }
+
+    const alertCfg = loadUpdateAlertsConfig();
+    saveUpdateAlertsConfig({ ...alertCfg, lastCheckedAtMs: Date.now() });
+
+    if (newChapters > 0) {
+      saveProfileProgress(profileId, progressMap);
+      renderLibrary();
+      ctx.renderHome?.();
+      const summary = `${newChapters} new chapter(s) across ${updatedTitles.length} title(s)`;
+      showToast(summary);
+      if (
+        alertCfg.enabled &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          new Notification("MSync · New Chapters Available", {
+            body: updatedTitles
+              .slice(0, 3)
+              .map((u) => `${u.title} (+${u.count})`)
+              .join(", "),
+            icon: "./icon.svg",
+          });
+        } catch {
+          // ignore notification error
+        }
+      }
+    } else if (!silent) {
+      showToast(`Checked ${checked} title(s) — up to date`);
+    }
+    return { checked, newChapters, updatedTitles };
+  }
+
   return {
     hydrateProviderForm,
+    hydrateRelayForm,
+    saveRelayConfigFromForm,
+    testCorsRelay,
     getProviderRuntimeConfig,
     resolvePageUrlsForReader,
     openOnlineChapter,
@@ -1084,5 +1290,6 @@ export function createPluginsManager(ctx) {
     importLocalPluginBundleFile,
     buildWorkFromPluginItem,
     searchPortablePlugin,
+    checkOnlineChapterUpdates,
   };
 }
