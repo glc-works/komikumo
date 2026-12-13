@@ -68,7 +68,12 @@ export class GlcOAuthPkceClient {
     this.httpFetch = httpFetch;
   }
 
-  async createAuthorizationRequest({ redirectUri, clientId = this.config.clientId, scope = this.config.scope }) {
+  async createAuthorizationRequest({
+    redirectUri,
+    clientId = this.config.clientId,
+    scope = this.config.scope,
+    prompt = null,
+  }) {
     if (!redirectUri) {
       throw new Error("redirectUri is required for OAuth2/PKCE authorization");
     }
@@ -84,6 +89,9 @@ export class GlcOAuthPkceClient {
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
     });
+    if (prompt) {
+      params.set("prompt", String(prompt).trim());
+    }
     return {
       authorizeUrl: `${this.config.authorizeEndpoint}?${params.toString()}`,
       state,

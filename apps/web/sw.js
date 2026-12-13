@@ -1,4 +1,4 @@
-const CACHE_NAME = "msync-pwa-v19";
+const CACHE_NAME = "msync-pwa-v20";
 const APP_SHELL = [
   "./",
   "./index.html",

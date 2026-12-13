@@ -247,13 +247,18 @@ function renderStatusFooter() {
   const syncText = $("status-bar-sync");
   if (syncText) {
     syncText.textContent = isConfigured
-      ? `Synced · ${backendLabel} · ${active.displayName} (${ns})`
+      ? `${syncCfg.glcAccountEmail ? `${syncCfg.glcAccountEmail} · ` : ""}${backendLabel} · ${active.displayName}`
       : `${backendLabel} · ${active.displayName} (${ns})`;
   }
   const syncDot = $("topbar-sync-dot");
   if (syncDot) syncDot.classList.toggle("configured", isConfigured);
   const accSub = $("account-sync-subtitle");
-  if (accSub) accSub.textContent = `${backendLabel} · ${ns}`;
+  if (accSub) {
+    accSub.textContent =
+      isConfigured && syncCfg.glcAccountEmail
+        ? `${syncCfg.glcAccountEmail} · ${backendLabel}`
+        : `${backendLabel} · ${ns}`;
+  }
   const accSyncBadge = $("account-sync-badge");
   if (accSyncBadge) accSyncBadge.textContent = isConfigured ? backendLabel : "Local";
   const accSignInBtn = $("btn-account-glc-signin");
@@ -2029,6 +2034,8 @@ const appCtx = {
   getLibrary,
   setLibrary,
   renderLibrary,
+  renderHome,
+  renderStatusFooter,
   renderTopbarSubtitle,
   switchView,
   toCanonicalWorkPayload,
@@ -2819,7 +2826,12 @@ function bindEvents() {
 
   // Sync & GLC Drive OAuth2 / PKCE events
   $("sync-backend")?.addEventListener("change", updateSyncBackendFields);
-  $("btn-glc-oauth-signin")?.addEventListener("click", startGlcOAuthSignIn);
+  $("btn-glc-oauth-signin")?.addEventListener("click", () => startGlcOAuthSignIn());
+  $("btn-glc-oauth-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
+  $("btn-sync-quick-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
+  $("btn-sync-quick-signout")?.addEventListener("click", signOutAndRevokeGlcOAuth);
+  $("btn-sync-quick-pull")?.addEventListener("click", () => pullSyncPeers());
+  $("btn-sync-quick-push")?.addEventListener("click", pushSyncSnapshot);
   $("btn-account-glc-signin")?.addEventListener("click", () => {
     saveOnboardingSeen(true);
     closeAccountSheet();
@@ -2832,7 +2844,7 @@ function bindEvents() {
     showToast("Sync settings saved for active profile");
   });
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
-  $("btn-sync-pull")?.addEventListener("click", pullSyncPeers);
+  $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", pushSyncSnapshot);
 
   // First-Run Welcome Onboarding sheet
@@ -2851,6 +2863,7 @@ function bindEvents() {
   $("btn-onboard-byos")?.addEventListener("click", () => {
     dismissOnboarding();
     openAccountSheet("sync");
+    if ($("sync-advanced-details")) $("sync-advanced-details").open = true;
   });
   $("btn-onboard-tachibk")?.addEventListener("click", () => {
     dismissOnboarding();

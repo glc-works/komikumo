@@ -11,6 +11,7 @@ import {
   saveProfileWorkEvents,
   loadProfileSyncConfig,
   saveProfileSyncConfig,
+  saveOnboardingSeen,
 } from "../store.mjs";
 import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
 
@@ -23,7 +24,8 @@ export function createSyncManager(ctx) {
     getLibrary,
     setLibrary,
     renderLibrary,
-    switchView,
+    renderHome,
+    renderStatusFooter,
     mergeWorksIntoPrimary,
     upsertWorkWithCanonicalMatch,
   } = ctx;
@@ -97,26 +99,40 @@ export function createSyncManager(ctx) {
   }
 
   function updateGlcOAuthStatusUi(cfg) {
-    const hasOAuth = Boolean(cfg?.glcAccountEmail || cfg?.glcRefreshToken || cfg?.glcExpiresAtMs);
-    if ($("btn-glc-oauth-signout")) $("btn-glc-oauth-signout").hidden = !hasOAuth;
+    const isGlcConnected = Boolean(
+      cfg?.backend === "glc" && cfg?.password && (cfg?.glcAccountEmail || cfg?.username),
+    );
+    const who = cfg?.glcAccountEmail || cfg?.username || "GLC Drive";
+    if ($("sync-glc-connected-card")) $("sync-glc-connected-card").hidden = !isGlcConnected;
+    if ($("sync-glc-signin-card")) $("sync-glc-signin-card").hidden = isGlcConnected;
+    if ($("sync-glc-connected-email")) $("sync-glc-connected-email").textContent = who;
+    if ($("btn-glc-oauth-signout")) $("btn-glc-oauth-signout").hidden = !isGlcConnected;
     if ($("glc-oauth-status")) {
-      if (hasOAuth) {
-        const who = cfg.glcAccountEmail || cfg.username || "GLC Drive";
-        $("glc-oauth-status").textContent = `Connected to GLC Drive (${who})`;
-      } else {
-        $("glc-oauth-status").textContent = "Sign in with GLC Account, or enter a GLC Drive device username + gld_… token below.";
-      }
+      $("glc-oauth-status").textContent = isGlcConnected
+        ? `Connected to GLC Drive (${who})`
+        : "";
+    }
+    // Keep technical URL/token fields collapsed whenever connected via GLC OIDC.
+    const advDetails = $("sync-advanced-details");
+    if (advDetails && isGlcConnected) {
+      advDetails.open = false;
     }
   }
 
-  async function startGlcOAuthSignIn() {
+  async function startGlcOAuthSignIn(opts = {}) {
     try {
+      const profileId = getActiveProfile().profileId;
+      const cfg = loadProfileSyncConfig(profileId);
+      const explicitPrompt = opts && typeof opts === "object" && "prompt" in opts ? opts.prompt : null;
+      // After a user signs out, default to prompt=login so account.glcode.id lets them choose another account.
+      const prompt = explicitPrompt || (cfg?.glcForceAccountChooser ? "login" : null);
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
       const req = await oauth.createAuthorizationRequest({
         redirectUri: getGlcOAuthRedirectUri(),
+        prompt,
       });
       savePendingPkceSession({
-        profileId: getActiveProfile().profileId,
+        profileId,
         state: req.state,
         codeVerifier: req.codeVerifier,
         redirectUri: req.redirectUri,
@@ -194,10 +210,14 @@ export function createSyncManager(ctx) {
       cfg.glcOidcAccessToken = tokens.accessToken;
       cfg.glcRefreshToken = tokens.refreshToken;
       cfg.glcExpiresAtMs = tokens.expiresAtMs;
+      delete cfg.glcForceAccountChooser;
       saveProfileSyncConfig(targetProfileId, cfg);
+      saveOnboardingSeen(true);
       hydrateSyncForm();
-      switchView("vault");
-      showToast(`Signed in to GLC Drive (${paired.email})`);
+      if (typeof renderStatusFooter === "function") renderStatusFooter();
+      showToast(`Signed in as ${paired.email}`);
+      // Silently pull remote library in the background without popping open raw sync settings.
+      pullSyncPeers({ silent: true }).catch(() => {});
     } catch (err) {
       showToast(`GLC OAuth callback failed: ${err.message}`);
     }
@@ -246,16 +266,19 @@ export function createSyncManager(ctx) {
       delete cfg.glcOidcAccessToken;
       delete cfg.glcRefreshToken;
       delete cfg.glcExpiresAtMs;
+      // Ensure the next Sign In prompts account.glcode.id so the user can choose a different account.
+      cfg.glcForceAccountChooser = true;
       saveProfileSyncConfig(profileId, cfg);
       hydrateSyncForm();
-      showToast("Signed out and revoked GLC Drive device token");
+      if (typeof renderStatusFooter === "function") renderStatusFooter();
+      showToast("Signed out of GLC Drive");
     }
   }
 
   function updateSyncBackendFields() {
     const backend = $("sync-backend").value;
     $("sync-s3-region-wrap").hidden = backend !== "s3";
-    if ($("sync-glc-oauth-wrap")) $("sync-glc-oauth-wrap").hidden = backend !== "glc";
+    if ($("sync-glc-oauth-wrap")) $("sync-glc-oauth-wrap").hidden = true;
     if (backend === "s3") {
       $("sync-user-label").textContent = "Access Key ID";
       $("sync-pass-label").textContent = "Secret Access Key";
@@ -264,17 +287,17 @@ export function createSyncManager(ctx) {
       $("sync-user-label").textContent = "GLC Drive Username (auto-filled by OIDC)";
       $("sync-pass-label").textContent = "GLC Drive Device Token (gld_… auto-filled by OIDC)";
       $("sync-url").placeholder = DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
-      updateGlcOAuthStatusUi(loadProfileSyncConfig(getActiveProfile().profileId));
     } else {
       $("sync-user-label").textContent = "Username";
       $("sync-pass-label").textContent = "Password";
       $("sync-url").placeholder = "https://dav.example.com/remote.php/dav/files/user/msync";
     }
+    updateGlcOAuthStatusUi(loadProfileSyncConfig(getActiveProfile().profileId));
   }
 
   function hydrateSyncForm() {
     const cfg = loadProfileSyncConfig(getActiveProfile().profileId);
-    $("sync-backend").value = cfg.backend || "webdav";
+    $("sync-backend").value = cfg.backend || "glc";
     $("sync-url").value = cfg.baseUrl || "";
     $("sync-s3-region").value = cfg.s3Region || "auto";
     $("sync-user").value = cfg.username || "";
@@ -526,12 +549,12 @@ export function createSyncManager(ctx) {
     }
   }
 
-  async function pullSyncPeers() {
+  async function pullSyncPeers({ silent = false } = {}) {
     if (!state.bridge || !state.session) return;
     const active = getActiveProfile();
     const cfg = readSyncForm();
     if (!cfg.baseUrl) {
-      showToast("Enter a WebDAV, GLC Drive, or S3 endpoint URL first.");
+      if (!silent) showToast("Enter a WebDAV, GLC Drive, or S3 endpoint URL first.");
       return;
     }
     const e2eSecret = $("sync-e2e-secret").value;
@@ -632,6 +655,8 @@ export function createSyncManager(ctx) {
       if (added > 0 || removedCount > 0 || workEventsApplied > 0) {
         setLibrary(nextLibrary);
         renderLibrary();
+        if (typeof renderHome === "function") renderHome();
+        if (typeof renderStatusFooter === "function") renderStatusFooter();
       }
 
       // Merge pulled chapter reading progress into local profile progress store
@@ -662,28 +687,35 @@ export function createSyncManager(ctx) {
       }
       if (progressMerged > 0) {
         saveProfileProgress(active.profileId, localProgress);
+        if (typeof renderHome === "function") renderHome();
       }
 
-      $("sync-output").textContent = JSON.stringify(
-        {
-          backend: cfg.backend,
-          peersSynced: merged.peersSynced,
-          appliedOps: merged.totalApplied,
-          skippedStale: merged.skippedStale,
-          skippedTombstoned: merged.skippedTombstoned,
-          addedToLibrary: added,
-          removedFromLibrary: removedCount,
-          progressMerged,
-        },
-        null,
-        2,
-      );
-      $("sync-output").hidden = false;
-      showToast(`Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged} progress)`);
+      if (!silent) {
+        $("sync-output").textContent = JSON.stringify(
+          {
+            backend: cfg.backend,
+            peersSynced: merged.peersSynced,
+            appliedOps: merged.totalApplied,
+            skippedStale: merged.skippedStale,
+            skippedTombstoned: merged.skippedTombstoned,
+            addedToLibrary: added,
+            removedFromLibrary: removedCount,
+            progressMerged,
+          },
+          null,
+          2,
+        );
+        $("sync-output").hidden = false;
+        showToast(`Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged} progress)`);
+      } else if (added > 0 || progressMerged > 0) {
+        showToast(`Synced ${added} titles & ${progressMerged} chapters from GLC Drive`);
+      }
     } catch (err) {
-      $("sync-output").textContent = `Pull failed: ${err.message}`;
-      $("sync-output").hidden = false;
-      showToast(`Pull failed: ${err.message}`);
+      if (!silent) {
+        $("sync-output").textContent = `Pull failed: ${err.message}`;
+        $("sync-output").hidden = false;
+        showToast(`Pull failed: ${err.message}`);
+      }
     }
   }
 

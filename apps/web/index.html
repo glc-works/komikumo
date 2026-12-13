@@ -645,48 +645,86 @@
 
       <!-- Account Sub-Pane: Cloud Sync -->
       <div id="account-pane-sync" class="account-body stack" hidden>
-        <p class="muted" style="margin:0; font-size:13px;">Active namespace: <code id="sync-namespace-display">devices/</code>. Private profiles auto-encrypt with <code>MSE2</code> (AES-256-GCM, Android Mihon Sync compatible).</p>
-        <div class="field">
-          <label for="sync-backend">Backend</label>
-          <select class="select" id="sync-backend">
-            <option value="webdav">WebDAV (Nextcloud / OwnCloud / Koofr)</option>
-            <option value="glc">GLC Drive (GLC Account OIDC or Device Token)</option>
-            <option value="s3">S3 / Cloudflare R2 / MinIO (SigV4)</option>
-          </select>
-        </div>
-        <div class="row" id="sync-glc-oauth-wrap" style="gap:8px;" hidden>
-          <button class="btn btn-primary btn-sm" id="btn-glc-oauth-signin" type="button">Sign in with GLC Drive</button>
-          <button class="btn btn-sm" id="btn-glc-oauth-signout" type="button" hidden>Sign Out &amp; Revoke</button>
-          <span class="muted" id="glc-oauth-status" style="font-size:12px;"></span>
-        </div>
-        <div class="field">
-          <label for="sync-url">Base Endpoint URL</label>
-          <input class="input" id="sync-url" placeholder="https://dav.example.com/remote.php/dav/files/user/msync" />
-        </div>
-        <div class="field" id="sync-s3-region-wrap" hidden>
-          <label for="sync-s3-region">S3 Region</label>
-          <input class="input" id="sync-s3-region" placeholder="auto (Cloudflare R2) or us-east-1" value="auto" />
-        </div>
-        <div class="row">
-          <div class="field" style="flex:1;">
-            <label for="sync-user" id="sync-user-label">Username / Access Key</label>
-            <input class="input" id="sync-user" autocomplete="off" />
+        <!-- Clean GLC Connected Card (shown when signed in via GLC Account) -->
+        <div class="sync-hero-card" id="sync-glc-connected-card" hidden>
+          <div class="row-between" style="gap:10px;">
+            <div style="min-width:0;">
+              <div class="row" style="gap:6px;">
+                <span class="status-dot ready"></span>
+                <strong style="font-size:14.5px;">GLC Drive Connected</strong>
+              </div>
+              <div class="muted" id="sync-glc-connected-email" style="font-size:13px; margin-top:2px; overflow:hidden; text-overflow:ellipsis;"></div>
+            </div>
+            <div class="row" style="gap:6px; flex-wrap:nowrap;">
+              <button class="btn btn-sm" id="btn-sync-quick-switch" type="button">Switch</button>
+              <button class="btn btn-sm" id="btn-sync-quick-signout" type="button">Sign Out</button>
+            </div>
           </div>
-          <div class="field" style="flex:1;">
-            <label for="sync-pass" id="sync-pass-label">Password / Secret Key</label>
-            <input class="input" id="sync-pass" type="password" autocomplete="off" />
+          <div class="row" style="gap:8px;">
+            <button class="btn btn-primary btn-sm" id="btn-sync-quick-pull" type="button" style="flex:1;">Sync Now</button>
+            <button class="btn btn-sm" id="btn-sync-quick-push" type="button" style="flex:1;">Push Backup</button>
           </div>
         </div>
-        <div class="field" id="sync-e2e-wrap">
-          <label for="sync-e2e-secret">E2E Passphrase (Private/NSFW profiles)</label>
-          <input class="input" id="sync-e2e-secret" type="password" placeholder="Must match Android Mihon Sync profile passphrase" />
+
+        <!-- Clean 1-Click GLC Sign-In Card (shown when not yet signed in via GLC Account) -->
+        <div class="sync-hero-card" id="sync-glc-signin-card">
+          <div>
+            <strong style="font-size:14.5px;">Sync with GLC Account</strong>
+            <div class="muted" style="font-size:12.5px; margin-top:2px;">1-click sync with Android Mihon Sync &amp; Desktop over GLC Drive. Credentials are stored automatically.</div>
+          </div>
+          <div class="row" style="gap:8px;">
+            <button class="btn btn-primary btn-sm" id="btn-glc-oauth-signin" type="button" style="flex:1;">Sign in with GLC Account</button>
+            <button class="btn btn-sm" id="btn-glc-oauth-switch" type="button">Other Account</button>
+          </div>
+          <div class="row" id="sync-glc-oauth-wrap" style="gap:8px;" hidden>
+            <button class="btn btn-sm" id="btn-glc-oauth-signout" type="button" hidden>Sign Out &amp; Revoke</button>
+            <span class="muted" id="glc-oauth-status" style="font-size:12px;"></span>
+          </div>
         </div>
-        <div class="row">
-          <button class="btn btn-sm" id="btn-sync-save" type="button">Save</button>
-          <button class="btn btn-sm" id="btn-sync-dryrun" type="button">Dry-Run</button>
-          <button class="btn btn-sm" id="btn-sync-pull" type="button">Pull</button>
-          <button class="btn btn-primary btn-sm" id="btn-sync-push" type="button">Push Now</button>
-        </div>
+
+        <!-- Collapsible Manual / Custom Sync Settings (BYOS WebDAV, S3/R2, E2E Passphrase, Dry-Run) -->
+        <details class="advanced-tools" id="sync-advanced-details">
+          <summary>Custom WebDAV / S3 &amp; Advanced Settings</summary>
+          <div class="stack" style="margin-top:12px; gap:12px;">
+            <p class="muted" style="margin:0; font-size:12.5px;">Active namespace: <code id="sync-namespace-display">devices/</code> · Private profiles auto-encrypt with <code>MSE2</code> (AES-256-GCM).</p>
+            <div class="field">
+              <label for="sync-backend">Backend</label>
+              <select class="select" id="sync-backend">
+                <option value="glc">GLC Drive (GLC Account OIDC or Device Token)</option>
+                <option value="webdav">WebDAV (Nextcloud / OwnCloud / Koofr)</option>
+                <option value="s3">S3 / Cloudflare R2 / MinIO (SigV4)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="sync-url">Base Endpoint URL</label>
+              <input class="input" id="sync-url" placeholder="https://dav.example.com/remote.php/dav/files/user/msync" />
+            </div>
+            <div class="field" id="sync-s3-region-wrap" hidden>
+              <label for="sync-s3-region">S3 Region</label>
+              <input class="input" id="sync-s3-region" placeholder="auto (Cloudflare R2) or us-east-1" value="auto" />
+            </div>
+            <div class="row">
+              <div class="field" style="flex:1;">
+                <label for="sync-user" id="sync-user-label">Username / Access Key</label>
+                <input class="input" id="sync-user" autocomplete="off" />
+              </div>
+              <div class="field" style="flex:1;">
+                <label for="sync-pass" id="sync-pass-label">Password / Secret Key</label>
+                <input class="input" id="sync-pass" type="password" autocomplete="off" />
+              </div>
+            </div>
+            <div class="field" id="sync-e2e-wrap">
+              <label for="sync-e2e-secret">E2E Passphrase (Private/NSFW profiles)</label>
+              <input class="input" id="sync-e2e-secret" type="password" placeholder="Must match Android Mihon Sync profile passphrase" />
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btn-sync-save" type="button">Save</button>
+              <button class="btn btn-sm" id="btn-sync-dryrun" type="button">Dry-Run</button>
+              <button class="btn btn-sm" id="btn-sync-pull" type="button">Pull</button>
+              <button class="btn btn-primary btn-sm" id="btn-sync-push" type="button">Push Now</button>
+            </div>
+          </div>
+        </details>
         <pre class="code-box" id="sync-output" hidden></pre>
       </div>
 

@@ -442,4 +442,10 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
   const revoked = await client.revokeDriveDevice({ deviceToken: step2.token });
   assert.equal(revoked, true);
   assert.equal(calls.length, 3);
+
+  const switchReq = await client.createAuthorizationRequest({
+    redirectUri: "https://glc-works.github.io/msync/",
+    prompt: "login",
+  });
+  assert.equal(new URL(switchReq.authorizeUrl).searchParams.get("prompt"), "login");
 });
