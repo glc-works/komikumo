@@ -1,8 +1,10 @@
-name: Deploy Web PWA to GitHub Pages
+name: Redirect GitHub Pages to msync-app.glcode.id
 
 on:
   push:
     branches: [main]
+    paths:
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
@@ -18,39 +20,76 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Run Web & WASM integration tests
-        run: npm test
-      - name: Assemble static PWA bundle
+      - name: Generate redirect site for msync-app.glcode.id
         run: |
-          mkdir -p _site/apps _site/packages/core-ts
-          cp -r apps/web _site/apps/web
-          cp -r packages/core-ts/src _site/packages/core-ts/src
-          cp apps/web/privacy.html _site/privacy.html
-          cp apps/web/icon.svg _site/icon.svg
-          cp apps/web/robots.txt _site/robots.txt
-          cp apps/web/sitemap.xml _site/sitemap.xml
-          cat > _site/index.html <<'EOF'
+          mkdir -p _site/apps/web
+          touch _site/.nojekyll
+
+          write_redirect() {
+            local file="$1"
+            local target="$2"
+            local dynamic="$3"
+            if [ "$dynamic" = "true" ]; then
+              cat > "$file" <<EOF
           <!DOCTYPE html>
           <html lang="en">
           <head>
             <meta charset="utf-8" />
-            <title>MSync Web Client</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>Moved to msync-app.glcode.id — MSync Web Reader</title>
+            <meta name="robots" content="noindex, follow" />
+            <link rel="canonical" href="https://msync-app.glcode.id/" />
+            <meta http-equiv="refresh" content="0; url=https://msync-app.glcode.id/" />
             <script>
-              window.location.replace("./apps/web/" + window.location.search + window.location.hash);
+              (function () {
+                var path = window.location.pathname
+                  .replace(/^\/msync(?=\/|$)/, "")
+                  .replace(/^\/apps\/web(?=\/|$)/, "") || "/";
+                window.location.replace("https://msync-app.glcode.id" + path + window.location.search + window.location.hash);
+              })();
             </script>
-            <noscript>
-              <meta http-equiv="refresh" content="0; url=./apps/web/" />
-            </noscript>
           </head>
           <body>
-            <p>Redirecting to <a href="./apps/web/">MSync Web Client</a>…</p>
+            <p>MSync Web Reader has moved to <a href="https://msync-app.glcode.id/">https://msync-app.glcode.id/</a>…</p>
           </body>
           </html>
           EOF
+            else
+              cat > "$file" <<EOF
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>Moved to msync-app.glcode.id — MSync Web Reader</title>
+            <meta name="robots" content="noindex, follow" />
+            <link rel="canonical" href="${target}" />
+            <meta http-equiv="refresh" content="0; url=${target}" />
+            <script>
+              (function () {
+                window.location.replace("${target}" + window.location.search + window.location.hash);
+              })();
+            </script>
+          </head>
+          <body>
+            <p>MSync Web Reader has moved to <a href="${target}">${target}</a>…</p>
+          </body>
+          </html>
+          EOF
+            fi
+          }
+
+          write_redirect _site/index.html "https://msync-app.glcode.id/" "false"
+          write_redirect _site/apps/web/index.html "https://msync-app.glcode.id/" "false"
+          write_redirect _site/privacy.html "https://msync-app.glcode.id/privacy.html" "false"
+          write_redirect _site/404.html "https://msync-app.glcode.id/" "true"
+
+          cat > _site/robots.txt <<'EOF'
+          User-agent: *
+          Allow: /
+          Sitemap: https://msync-app.glcode.id/sitemap.xml
+          EOF
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
