@@ -1,7 +1,9 @@
 /**
- * RFC 7636 OAuth2 + PKCE client for GLC Drive (`account.glcode.id`).
+ * RFC 7636 OAuth2/OIDC + PKCE client for GLC Account (`account.glcode.id`)
+ * and the GLC Drive device pairing bridge (`panel.glcode.id/api/drive/devices/oidc`).
  *
- * Reuses the existing GLC OIDC/OAuth2 PKCE flow with refresh token rotation and revocation.
+ * Matches Android `mihon-sync` (`GlcOidcAuthClient.kt`) so Android, Desktop, and Web PWA
+ * interoperate seamlessly on `https://drive.glcode.id/MihonSync`.
  * Works identically in Browser (Web Crypto API) and Node 22+ (`globalThis.crypto`).
  */
 
@@ -10,9 +12,13 @@ export const DEFAULT_GLC_OAUTH_CONFIG = {
   authorizeEndpoint: "https://account.glcode.id/oauth/authorize",
   tokenEndpoint: "https://account.glcode.id/oauth/token",
   revokeEndpoint: "https://account.glcode.id/oauth/revoke",
-  driveDavEndpoint: "https://drive.glcode.id/dav/mihon-sync",
-  clientId: "msync-web",
-  scope: "openid profile offline_access drive:read drive:write",
+  panelUrl: "https://panel.glcode.id",
+  drivePairEndpoint: "https://panel.glcode.id/api/drive/devices/oidc",
+  driveDeviceRevokeEndpoint: "https://panel.glcode.id/api/drive/devices/current",
+  driveDavEndpoint: "https://drive.glcode.id/MihonSync",
+  remotePrefix: "MihonSync",
+  clientId: "efd3f074-59f4-438c-baa0-c29c6ef71fcf",
+  scope: "openid email profile offline_access drive",
 };
 
 function bytesToBase64Url(bytes) {
@@ -45,12 +51,20 @@ function assertHttpsEndpoint(url, label) {
   }
 }
 
+export function joinDriveSyncUrl(webdavUrl, remotePrefix = DEFAULT_GLC_OAUTH_CONFIG.remotePrefix) {
+  const base = String(webdavUrl || "https://drive.glcode.id/").trim().replace(/\/+$/, "");
+  const prefix = String(remotePrefix || "").trim().replace(/^\/+|\/+$/g, "");
+  return prefix ? `${base}/${prefix}` : base;
+}
+
 export class GlcOAuthPkceClient {
   constructor({ config = {}, httpFetch = globalThis.fetch?.bind(globalThis) } = {}) {
     this.config = { ...DEFAULT_GLC_OAUTH_CONFIG, ...config };
     assertHttpsEndpoint(this.config.authorizeEndpoint, "authorizeEndpoint");
     assertHttpsEndpoint(this.config.tokenEndpoint, "tokenEndpoint");
     assertHttpsEndpoint(this.config.revokeEndpoint, "revokeEndpoint");
+    assertHttpsEndpoint(this.config.drivePairEndpoint, "drivePairEndpoint");
+    assertHttpsEndpoint(this.config.driveDeviceRevokeEndpoint, "driveDeviceRevokeEndpoint");
     this.httpFetch = httpFetch;
   }
 
@@ -127,6 +141,79 @@ export class GlcOAuthPkceClient {
       expiresAtMs: Date.now() + expiresInSec * 1000,
       scope: payload.scope ? String(payload.scope) : this.config.scope,
     };
+  }
+
+  async pairDriveDevice({
+    accessToken,
+    name = "MSync Web",
+    platform = "other",
+    clientVersion = "0.5.1",
+    mailbox = null,
+  }) {
+    if (!accessToken) {
+      throw new Error("OIDC accessToken is required to pair GLC Drive");
+    }
+    const allowedPlatforms = new Set(["windows", "macos", "linux", "android", "ios", "other"]);
+    const safePlatform = allowedPlatforms.has(platform) ? platform : "other";
+    const body = {
+      name: String(name || "MSync Web").slice(0, 100),
+      platform: safePlatform,
+      client_version: String(clientVersion || "0.5.1").slice(0, 32),
+      ...(mailbox ? { mailbox: String(mailbox).trim() } : {}),
+    };
+    const res = await this.httpFetch(this.config.drivePairEndpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => null);
+    if (res.status === 201 && payload?.token && payload?.username) {
+      const webdavRoot = String(payload.webdav_url || "https://drive.glcode.id/");
+      return {
+        status: "connected",
+        token: String(payload.token),
+        username: String(payload.username),
+        email: payload.email ? String(payload.email) : String(payload.username),
+        webdavUrl: webdavRoot,
+        syncBaseUrl: joinDriveSyncUrl(webdavRoot, this.config.remotePrefix),
+        scopedPath: payload.scoped_path ? String(payload.scoped_path) : null,
+        sub: payload.sub ? String(payload.sub) : "",
+      };
+    }
+    if (res.status === 409 && payload?.error === "mailbox_required" && Array.isArray(payload.mailboxes)) {
+      return {
+        status: "select_mailbox",
+        mailboxes: payload.mailboxes,
+      };
+    }
+    if (res.status === 403) {
+      const reason = payload?.reason || payload?.error;
+      throw new Error(
+        !reason || reason === "no_drive_access" || reason === "denied"
+          ? "This GLC account does not have an active Drive mailbox"
+          : `Drive access denied (${reason})`,
+      );
+    }
+    if (res.status === 401) {
+      throw new Error("OIDC session expired or missing drive permission");
+    }
+    const detail = payload?.error_description || payload?.reason || payload?.message || payload?.error;
+    throw new Error(`GLC Drive pairing failed: HTTP ${res.status}${detail ? ` (${detail})` : ""}`);
+  }
+
+  async revokeDriveDevice({ deviceToken }) {
+    if (!deviceToken) return false;
+    const res = await this.httpFetch(this.config.driveDeviceRevokeEndpoint, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${deviceToken}`,
+      },
+    });
+    return res.ok;
   }
 
   async refreshTokens({ refreshToken, clientId = this.config.clientId }) {

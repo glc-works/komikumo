@@ -384,3 +384,62 @@ test("GlcOAuthPkceClient rejects insecure HTTP endpoints and expired PKCE state 
     /expired/i,
   );
 });
+
+test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes device token", async () => {
+  const { GlcOAuthPkceClient, DEFAULT_GLC_OAUTH_CONFIG } = await import("../src/glcOAuth.mjs");
+  assert.equal(DEFAULT_GLC_OAUTH_CONFIG.clientId, "efd3f074-59f4-438c-baa0-c29c6ef71fcf");
+  assert.equal(DEFAULT_GLC_OAUTH_CONFIG.scope, "openid email profile offline_access drive");
+
+  const calls = [];
+  const client = new GlcOAuthPkceClient({
+    httpFetch: async (url, init) => {
+      calls.push({ url, method: init?.method, body: init?.body, auth: init?.headers?.Authorization });
+      if (url.endsWith("/api/drive/devices/oidc")) {
+        const body = JSON.parse(init.body);
+        if (!body.mailbox) {
+          return {
+            ok: false,
+            status: 409,
+            json: async () => ({
+              error: "mailbox_required",
+              mailboxes: [{ address: "reader@glmail.id", is_primary: false }],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            token: "gld_device_secret_1",
+            username: "dev_reader@glmail.id",
+            email: "reader@glmail.id",
+            webdav_url: "https://drive.glcode.id/",
+            sub: "sub_123",
+          }),
+        };
+      }
+      if (url.endsWith("/api/drive/devices/current") && init.method === "DELETE") {
+        return { ok: true, status: 204 };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    },
+  });
+
+  const step1 = await client.pairDriveDevice({ accessToken: "oidc_tok", platform: "ios" });
+  assert.equal(step1.status, "select_mailbox");
+  assert.equal(step1.mailboxes[0].address, "reader@glmail.id");
+
+  const step2 = await client.pairDriveDevice({
+    accessToken: "oidc_tok",
+    platform: "ios",
+    mailbox: "reader@glmail.id",
+  });
+  assert.equal(step2.status, "connected");
+  assert.equal(step2.token, "gld_device_secret_1");
+  assert.equal(step2.username, "dev_reader@glmail.id");
+  assert.equal(step2.syncBaseUrl, "https://drive.glcode.id/MihonSync");
+
+  const revoked = await client.revokeDriveDevice({ deviceToken: step2.token });
+  assert.equal(revoked, true);
+  assert.equal(calls.length, 3);
+});

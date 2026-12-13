@@ -32,18 +32,33 @@ export function createSyncManager(ctx) {
     const u = new URL(window.location.href);
     u.search = "";
     u.hash = "";
+    if (u.pathname.endsWith("/index.html")) {
+      u.pathname = u.pathname.slice(0, -"index.html".length);
+    }
     return u.toString();
   }
 
+  function detectDriveDevicePlatform() {
+    const ua = String(navigator.userAgent || "").toLowerCase();
+    if (/iphone|ipad|ipod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+      return "ios";
+    }
+    if (/android/.test(ua)) return "android";
+    if (/mac os x|macintosh/.test(ua)) return "macos";
+    if (/windows/.test(ua)) return "windows";
+    if (/linux/.test(ua)) return "linux";
+    return "other";
+  }
+
   function updateGlcOAuthStatusUi(cfg) {
-    const hasOAuth = Boolean(cfg?.glcRefreshToken || cfg?.glcExpiresAtMs);
+    const hasOAuth = Boolean(cfg?.glcAccountEmail || cfg?.glcRefreshToken || cfg?.glcExpiresAtMs);
     if ($("btn-glc-oauth-signout")) $("btn-glc-oauth-signout").hidden = !hasOAuth;
     if ($("glc-oauth-status")) {
       if (hasOAuth) {
-        const exp = cfg.glcExpiresAtMs ? new Date(cfg.glcExpiresAtMs).toLocaleTimeString() : "active";
-        $("glc-oauth-status").textContent = `OAuth2 PKCE connected (token refresh ready · exp ${exp})`;
+        const who = cfg.glcAccountEmail || cfg.username || "GLC Drive";
+        $("glc-oauth-status").textContent = `Connected to GLC Drive (${who})`;
       } else {
-        $("glc-oauth-status").textContent = "Or paste a manual Bearer Token below.";
+        $("glc-oauth-status").textContent = "Sign in with GLC Account, or enter a GLC Drive device username + gld_… token below.";
       }
     }
   }
@@ -108,24 +123,55 @@ export function createSyncManager(ctx) {
         redirectUri: pending.redirectUri,
         createdAtMs: pending.createdAtMs ?? 0,
       });
+
+      const platform = detectDriveDevicePlatform();
+      const deviceName = `MSync (${platform === "ios" ? "iPhone/iPad" : platform})`;
+      let paired = await oauth.pairDriveDevice({
+        accessToken: tokens.accessToken,
+        name: deviceName,
+        platform,
+        clientVersion: "0.5.1",
+      });
+      if (paired.status === "select_mailbox" && paired.mailboxes.length > 0) {
+        const list = paired.mailboxes.map((m, idx) => `${idx + 1}. ${m.address}`).join("\n");
+        const choice = window.prompt(`Choose a GLC Drive mailbox:\n${list}`, "1");
+        const idx = Math.max(0, Math.min(paired.mailboxes.length - 1, (Number(choice) || 1) - 1));
+        paired = await oauth.pairDriveDevice({
+          accessToken: tokens.accessToken,
+          name: deviceName,
+          platform,
+          clientVersion: "0.5.1",
+          mailbox: paired.mailboxes[idx].address,
+        });
+      }
+      if (paired.status !== "connected") {
+        throw new Error("Could not complete GLC Drive device pairing");
+      }
+
       const targetProfileId = pending.profileId || getActiveProfile().profileId;
       const cfg = loadProfileSyncConfig(targetProfileId);
       cfg.backend = "glc";
-      cfg.baseUrl = cfg.baseUrl || DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
-      cfg.password = tokens.accessToken;
+      cfg.baseUrl = paired.syncBaseUrl || DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
+      cfg.username = paired.username;
+      cfg.password = paired.token;
+      cfg.glcAccountEmail = paired.email;
+      cfg.glcOidcAccessToken = tokens.accessToken;
       cfg.glcRefreshToken = tokens.refreshToken;
       cfg.glcExpiresAtMs = tokens.expiresAtMs;
       saveProfileSyncConfig(targetProfileId, cfg);
       hydrateSyncForm();
       switchView("vault");
-      showToast("Signed in to GLC Drive via OAuth2 / PKCE");
+      showToast(`Signed in to GLC Drive (${paired.email})`);
     } catch (err) {
       showToast(`GLC OAuth callback failed: ${err.message}`);
     }
   }
 
   async function ensureFreshGlcAccessToken(profileId, cfg) {
-    if (cfg.backend !== "glc" || !cfg.glcRefreshToken) return cfg;
+    // Paired GLC Drive device tokens (gld_...) are long-lived WebDAV credentials and don't expire hourly.
+    if (cfg.backend !== "glc" || !cfg.glcRefreshToken || String(cfg.password || "").startsWith("gld_")) {
+      return cfg;
+    }
     const expiresAt = Number(cfg.glcExpiresAtMs) || 0;
     if (expiresAt > Date.now() + 60_000 && cfg.password) {
       return cfg;
@@ -134,12 +180,11 @@ export function createSyncManager(ctx) {
     const rotated = await oauth.refreshTokens({ refreshToken: cfg.glcRefreshToken });
     const updated = {
       ...cfg,
-      password: rotated.accessToken,
+      glcOidcAccessToken: rotated.accessToken,
       glcRefreshToken: rotated.refreshToken,
       glcExpiresAtMs: rotated.expiresAtMs,
     };
     saveProfileSyncConfig(profileId, updated);
-    $("sync-pass").value = updated.password;
     updateGlcOAuthStatusUi(updated);
     return updated;
   }
@@ -149,19 +194,25 @@ export function createSyncManager(ctx) {
     const cfg = loadProfileSyncConfig(profileId);
     try {
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
+      if (cfg.password && String(cfg.password).startsWith("gld_")) {
+        await oauth.revokeDriveDevice({ deviceToken: cfg.password }).catch(() => {});
+      }
       if (cfg.glcRefreshToken) {
         await oauth.revokeToken({ token: cfg.glcRefreshToken, tokenTypeHint: "refresh_token" }).catch(() => {});
       }
-      if (cfg.password) {
-        await oauth.revokeToken({ token: cfg.password, tokenTypeHint: "access_token" }).catch(() => {});
+      if (cfg.glcOidcAccessToken) {
+        await oauth.revokeToken({ token: cfg.glcOidcAccessToken, tokenTypeHint: "access_token" }).catch(() => {});
       }
     } finally {
+      cfg.username = "";
       cfg.password = "";
+      delete cfg.glcAccountEmail;
+      delete cfg.glcOidcAccessToken;
       delete cfg.glcRefreshToken;
       delete cfg.glcExpiresAtMs;
       saveProfileSyncConfig(profileId, cfg);
       hydrateSyncForm();
-      showToast("Signed out and revoked GLC Drive OAuth tokens");
+      showToast("Signed out and revoked GLC Drive device token");
     }
   }
 
@@ -174,8 +225,8 @@ export function createSyncManager(ctx) {
       $("sync-pass-label").textContent = "Secret Access Key";
       $("sync-url").placeholder = "https://<account>.r2.cloudflarestorage.com/<bucket>/msync";
     } else if (backend === "glc") {
-      $("sync-user-label").textContent = "Mailbox / Label (optional)";
-      $("sync-pass-label").textContent = "GLC Drive Bearer Token (auto-filled by OAuth2 or manual gld_…)";
+      $("sync-user-label").textContent = "GLC Drive Username (auto-filled by OIDC)";
+      $("sync-pass-label").textContent = "GLC Drive Device Token (gld_… auto-filled by OIDC)";
       $("sync-url").placeholder = DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
       updateGlcOAuthStatusUi(loadProfileSyncConfig(getActiveProfile().profileId));
     } else {
@@ -209,11 +260,14 @@ export function createSyncManager(ctx) {
   }
 
   function buildWebdavAuthHeader(cfg) {
+    if (cfg.username) {
+      return `Basic ${btoa(`${cfg.username}:${cfg.password}`)}`;
+    }
     if (cfg.backend === "glc") {
       const token = (cfg.password || "").trim();
       return token ? `Bearer ${token}` : "";
     }
-    return cfg.username ? `Basic ${btoa(`${cfg.username}:${cfg.password}`)}` : "";
+    return "";
   }
 
   function buildSnapshotOpsFromLibrary() {

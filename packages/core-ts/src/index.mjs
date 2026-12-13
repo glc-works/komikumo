@@ -6,4 +6,5 @@ export {
   GlcOAuthPkceClient,
   DEFAULT_GLC_OAUTH_CONFIG,
   computePkceS256Challenge,
+  joinDriveSyncUrl,
 } from "./glcOAuth.mjs";

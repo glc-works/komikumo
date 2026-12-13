@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#131315" />
+  <meta name="theme-color" content="#0f1116" />
   <meta name="description" content="MSync — Local-first multi-profile manga reader, .tachibk & CBZ migrator, and E2E-encrypted Sync v1 client powered by Rust WebAssembly." />
   <meta property="og:title" content="MSync — Cross-Platform Manga Reader &amp; Mihon Sync Client" />
   <meta property="og:description" content="Local-first multi-profile manga reader, .tachibk & CBZ migrator, and E2E-encrypted Sync v1 client powered by Rust WebAssembly." />
@@ -627,8 +627,8 @@
           <div class="account-row static">
             <span class="account-row-text">Appearance</span>
             <div class="mini-seg" role="group" aria-label="Theme">
-              <button class="mini-seg-btn" type="button" data-theme-pick="charcoal" aria-pressed="true">Charcoal</button>
-              <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false">Paper</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="charcoal" aria-pressed="true">Dark</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false">Light</button>
             </div>
           </div>
           <button class="account-row" type="button" id="btn-open-downloads">
@@ -650,7 +650,7 @@
           <label for="sync-backend">Backend</label>
           <select class="select" id="sync-backend">
             <option value="webdav">WebDAV (Nextcloud / OwnCloud / Koofr)</option>
-            <option value="glc">GLC Drive (OAuth2 / PKCE or Bearer Token)</option>
+            <option value="glc">GLC Drive (GLC Account OIDC or Device Token)</option>
             <option value="s3">S3 / Cloudflare R2 / MinIO (SigV4)</option>
           </select>
         </div>
@@ -964,7 +964,7 @@
           <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button">
             Sign in with GLC Account
           </button>
-          <a class="btn onboarding-btn-lg" id="btn-onboard-glc-signup" href="https://account.glcode.id" target="_blank" rel="noopener">
+          <a class="btn onboarding-btn-lg" id="btn-onboard-glc-signup" href="https://account.glcode.id/daftar" target="_blank" rel="noopener">
             Create GLC Account ↗
           </a>
         </div>

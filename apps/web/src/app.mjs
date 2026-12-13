@@ -93,6 +93,10 @@ function applyTheme(theme) {
   } else {
     document.documentElement.removeAttribute("data-theme");
   }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute("content", normalized === "paper" ? "#f5f6f8" : "#0f1116");
+  }
   document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.themePick === normalized));
   });

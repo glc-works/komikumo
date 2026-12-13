@@ -4,8 +4,8 @@
   "description": "Local-first multi-profile manga reader and Sync v1 client powered by Rust WebAssembly.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#131315",
-  "theme_color": "#131315",
+  "background_color": "#0f1116",
+  "theme_color": "#0f1116",
   "icons": [
     {
       "src": "./icon.svg",
