@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ProfileSessionController, MsyncSyncClient, SuwayomiProvider, KomgaProvider } from "../src/index.mjs";
+import {
+  ProfileSessionController,
+  MsyncSyncClient,
+  mergePortableReposAndStores,
+  SuwayomiProvider,
+  KomgaProvider,
+} from "../src/index.mjs";
 
 function createFakeBridge() {
   return {
@@ -459,3 +465,172 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
   });
   assert.equal(new URL(switchReq.authorizeUrl).searchParams.get("prompt"), "login");
 });
+
+test("mergePortableReposAndStores resolves LWW upserts and deletes for portable repos and Android extension stores", () => {
+  const { portableRepos, extensionStores } = mergePortableReposAndStores([
+    {
+      type: "PORTABLE_REPO_UPSERT",
+      timestamp: 1000,
+      portableRepoUrl: "https://plugins.example.org/index.json",
+      portableRepoName: "Community Plugins",
+      portableRepoSigningKey: "aa".repeat(32),
+    },
+    {
+      type: "PORTABLE_REPO_DELETE",
+      timestamp: 2000,
+      portableRepoUrl: "https://old.example.org/index.json",
+    },
+    {
+      type: "PORTABLE_REPO_UPSERT",
+      timestamp: 1500,
+      portableRepoUrl: "https://old.example.org/index.json",
+      portableRepoName: "Stale Re-add",
+    },
+    {
+      type: "EXTENSION_STORE_UPSERT",
+      timestamp: 1200,
+      extensionStoreUrl: "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json",
+      extensionStoreName: "Keiyoushi",
+    },
+  ]);
+
+  assert.equal(portableRepos["https://plugins.example.org/index.json"].deleted, false);
+  assert.equal(portableRepos["https://plugins.example.org/index.json"].name, "Community Plugins");
+  assert.equal(portableRepos["https://plugins.example.org/index.json"].signingKeyHex, "aa".repeat(32));
+  assert.equal(portableRepos["https://old.example.org/index.json"].deleted, true);
+  assert.equal(
+    extensionStores["https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"].name,
+    "Keiyoushi",
+  );
+  assert.equal(
+    extensionStores["https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"].deleted,
+    false,
+  );
+});
+
+test("MsyncSyncClient preserves PORTABLE_REPO_*, EXTENSION_STORE_*, categories, and history through real WASM + MSE2 round-trip", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const wasmDir = path.resolve(__dirname, "../../../apps/web/wasm");
+  const wasmMod = await import(path.join(wasmDir, "msync_wasm.js"));
+  const { createWasmBridge } = await import(path.resolve(__dirname, "../../../apps/web/src/wasmBridge.mjs"));
+
+  await wasmMod.default({ module_or_path: fs.readFileSync(path.join(wasmDir, "msync_wasm_bg.wasm")) });
+  const bridge = createWasmBridge(wasmMod);
+
+  const storage = new Map();
+  const httpFetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "MKCOL") return { ok: true, status: 201 };
+    if (method === "PUT") {
+      storage.set(url, init.body);
+      return { ok: true, status: 201 };
+    }
+    if (method === "PROPFIND") {
+      const xml = `<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/MihonSync/devices/</D:href></D:response><D:response><D:href>/MihonSync/devices/android-1/</D:href></D:response></D:multistatus>`;
+      return { ok: true, status: 207, text: async () => xml };
+    }
+    if (method === "GET") {
+      if (!storage.has(url)) return { ok: false, status: 404 };
+      const val = storage.get(url);
+      if (typeof val === "string") {
+        return { ok: true, status: 200, json: async () => JSON.parse(val), text: async () => val };
+      }
+      return { ok: true, status: 200, arrayBuffer: async () => val.buffer.slice(val.byteOffset, val.byteOffset + val.byteLength) };
+    }
+    return { ok: false, status: 405 };
+  };
+
+  const client = new MsyncSyncClient({ bridge, httpFetch });
+  const e2eOptions = { secret: "roundtrip-passphrase", format: "mse2" };
+  await client.pushSingleSnapshot({
+    baseUrl: "https://drive.glcode.id/MihonSync",
+    authHeader: "Basic dGVzdDp0b2s=",
+    devicesPrefix: "devices",
+    deviceId: "android-1",
+    deviceName: "Pixel 9",
+    headSeq: 1,
+    e2eOptions,
+    ops: [
+      {
+        opId: "cat-1",
+        deviceId: "android-1",
+        seq: 1,
+        timestamp: 1000,
+        type: "CATEGORY_UPSERT",
+        categoryName: "Ongoing",
+        categoryOrder: 0,
+        categoryFlags: 0,
+      },
+      {
+        opId: "fav-1",
+        deviceId: "android-1",
+        seq: 2,
+        timestamp: 1100,
+        type: "MANGA_FAVORITE",
+        manga: { source: 12345, url: "/manga/frieren" },
+        mangaMeta: { title: "Frieren", author: "Kanehito Yamada", status: 1 },
+        favorite: true,
+        favoriteAtMs: 1100,
+      },
+      {
+        opId: "mcat-1",
+        deviceId: "android-1",
+        seq: 3,
+        timestamp: 1200,
+        type: "MANGA_CATEGORIES",
+        manga: { source: 12345, url: "/manga/frieren" },
+        categoryNames: ["Ongoing"],
+      },
+      {
+        opId: "hist-1",
+        deviceId: "android-1",
+        seq: 4,
+        timestamp: 1300,
+        type: "HISTORY_UPSERT",
+        manga: { source: 12345, url: "/manga/frieren" },
+        chapter: { url: "/ch/120", name: "Chapter 120", chapterNumber: 120 },
+        readAtMs: 1300,
+        readDurationMs: 45000,
+      },
+      {
+        opId: "prepo-1",
+        deviceId: "android-1",
+        seq: 5,
+        timestamp: 1400,
+        type: "PORTABLE_REPO_UPSERT",
+        portableRepoUrl: "https://repo.example.org/index.json",
+        portableRepoName: "Example Portable Repo",
+        portableRepoSigningKey: "bb".repeat(32),
+      },
+      {
+        opId: "ext-1",
+        deviceId: "android-1",
+        seq: 6,
+        timestamp: 1500,
+        type: "EXTENSION_STORE_UPSERT",
+        extensionStoreUrl: "https://keiyoushi.example.org/index.min.json",
+        extensionStoreName: "Keiyoushi",
+      },
+    ],
+  });
+
+  const pulled = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/MihonSync",
+    authHeader: "Basic dGVzdDp0b2s=",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+    e2eOptions,
+  });
+
+  assert.equal(pulled.peersSynced.length, 1);
+  assert.deepEqual(pulled.state.manga["12345|/manga/frieren"].categories, ["Ongoing"]);
+  assert.ok(pulled.state.categories["Ongoing"]);
+  assert.equal(pulled.state.history["12345|/manga/frieren|/ch/120"].readAtMs, 1300);
+  assert.equal(pulled.portableRepos["https://repo.example.org/index.json"].name, "Example Portable Repo");
+  assert.equal(pulled.portableRepos["https://repo.example.org/index.json"].signingKeyHex, "bb".repeat(32));
+  assert.equal(pulled.extensionStores["https://keiyoushi.example.org/index.min.json"].name, "Keiyoushi");
+});
+

@@ -891,6 +891,13 @@
             <strong style="font-size:13.5px; color:var(--ink);">Chapters</strong>
             <button class="btn btn-sm btn-ghost" id="btn-detail-load-chapters" type="button" hidden>Load Online Chapters</button>
           </div>
+          <div id="detail-apk-notice" class="panel" style="padding:10px 12px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;" hidden>
+            <div style="min-width:0; flex:1;">
+              <strong style="display:block; color:var(--ink); margin-bottom:2px;">Synced from Android Mihon Sync</strong>
+              <span class="muted" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Add a Portable Plugin Repo or connect Suwayomi in Browse to stream chapters here.</span>
+            </div>
+            <button class="btn btn-sm" id="btn-detail-open-browse" type="button">Open Browse</button>
+          </div>
           <div id="detail-chapters-status" class="muted" style="font-size:12.5px;" hidden></div>
           <div id="detail-chapters-list" class="profile-list detail-chapters-list"></div>
         </div>
@@ -931,6 +938,11 @@
           <button class="sheet-seg-btn" type="button" data-sort="unread" aria-pressed="false">Unread</button>
           <button class="sheet-seg-btn" type="button" data-sort="recent" aria-pressed="false">Recent</button>
         </div>
+      </div>
+
+      <div class="sheet-section" id="sheet-categories-section" hidden>
+        <div class="sheet-label">Categories</div>
+        <div class="tag-rail" id="library-category-rail" aria-label="Library category filters"></div>
       </div>
 
       <div class="sheet-section" id="sheet-tags-section" hidden>

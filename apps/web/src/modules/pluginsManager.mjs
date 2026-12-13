@@ -9,6 +9,9 @@ import {
   saveProviderConfig,
   loadProfilePluginRepos,
   saveProfilePluginRepos,
+  loadProfilePluginRepoTombstones,
+  saveProfilePluginRepoTombstones,
+  loadProfileSyncedExtensionStores,
   loadProfileInstalledPlugins,
   saveProfileInstalledPlugins,
 } from "../store.mjs";
@@ -487,13 +490,14 @@ export function createPluginsManager(ctx) {
         const keyShort = savedRepo.signingKeyHex
           ? `${savedRepo.signingKeyHex.slice(0, 12)}…${savedRepo.signingKeyHex.slice(-8)}`
           : "unpinned";
+        const isPendingVerify = Boolean(savedRepo.syncedFromPeer) && visibleEntries.length === 0;
         wrap.innerHTML = `
           <div class="row-between">
             <div style="min-width:0;">
               <div style="font-weight:600; font-size:14px;">${escapeHtml(savedRepo.name || savedRepo.repoId)}</div>
               <div class="muted mono" style="font-size:11.5px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(savedRepo.indexUrl)}</div>
               <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
-                <span class="tag-badge sage">Ed25519 Verified</span>
+                <span class="tag-badge ${isPendingVerify ? "" : "sage"}">${isPendingVerify ? "Synced · Tap Refresh" : "Ed25519 Verified"}</span>
                 <span class="tag-badge mono">Key: ${escapeHtml(keyShort)}</span>
                 <span class="tag-badge">${visibleEntries.length} plugin(s)</span>
               </div>
@@ -508,6 +512,9 @@ export function createPluginsManager(ctx) {
             (r) => r.indexUrl !== savedRepo.indexUrl,
           );
           saveProfilePluginRepos(profile.profileId, next);
+          const tombstones = loadProfilePluginRepoTombstones(profile.profileId);
+          tombstones[savedRepo.indexUrl] = Date.now();
+          saveProfilePluginRepoTombstones(profile.profileId, tombstones);
           renderPortablePluginsPanel();
           showToast(`Removed repository "${savedRepo.name || savedRepo.repoId}"`);
         });
@@ -539,6 +546,37 @@ export function createPluginsManager(ctx) {
         }
         repoListEl.appendChild(wrap);
       }
+    }
+
+    const syncedApkStores = loadProfileSyncedExtensionStores(profile.profileId);
+    if (syncedApkStores.length > 0) {
+      const apkCard = document.createElement("div");
+      apkCard.className = "panel stack";
+      apkCard.style.padding = "12px 14px";
+      apkCard.style.gap = "8px";
+      const rowsHtml = syncedApkStores
+        .map(
+          (s) => `
+            <div class="profile-item">
+              <div style="min-width:0;">
+                <div style="font-weight:600; font-size:13px;">${escapeHtml(s.name || "Android APK Repo")}</div>
+                <div class="muted mono" style="font-size:11px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(s.url)}</div>
+              </div>
+              <span class="tag-badge">Android APK</span>
+            </div>
+          `,
+        )
+        .join("");
+      apkCard.innerHTML = `
+        <div class="row-between">
+          <div>
+            <div style="font-weight:600; font-size:13.5px;">Synced Android Extension Repos (${syncedApkStores.length})</div>
+            <div class="muted" style="font-size:12px;">Web browsers cannot execute Android <code>.apk</code> extensions directly. Use a Portable Plugin Repo above or connect Suwayomi in <strong>Online</strong> to stream these sources.</div>
+          </div>
+        </div>
+        <div class="profile-list">${rowsHtml}</div>
+      `;
+      repoListEl.appendChild(apkCard);
     }
 
     installedListEl.innerHTML = "";
@@ -619,10 +657,15 @@ export function createPluginsManager(ctx) {
         name: verified.repo.name,
         website: verified.repo.website || null,
         signingKeyHex: verified.repo.signingKeyHex,
-        updatedAtMs: verified.repo.updatedAtMs,
+        updatedAtMs: Math.max(Number(verified.repo.updatedAtMs) || 0, Date.now()),
         plugins: verified.repo.plugins,
       });
       saveProfilePluginRepos(profileId, repos);
+      const tombstones = loadProfilePluginRepoTombstones(profileId);
+      if (tombstones[verified.indexUrl]) {
+        delete tombstones[verified.indexUrl];
+        saveProfilePluginRepoTombstones(profileId, tombstones);
+      }
       $("plugin-repo-url").value = "";
       $("plugin-repo-key").value = "";
       renderPortablePluginsPanel();
@@ -635,14 +678,14 @@ export function createPluginsManager(ctx) {
     }
   }
 
-  async function refreshAllPluginRepos() {
+  async function refreshAllPluginRepos({ silent = false } = {}) {
     if (!state.bridge) return;
     const profileId = getActiveProfile().profileId;
     const repos = loadProfilePluginRepos(profileId);
     const errEl = $("plugin-error");
-    errEl.hidden = true;
+    if (!silent && errEl) errEl.hidden = true;
     if (!repos.length) {
-      showToast("No repositories to refresh.");
+      if (!silent) showToast("No repositories to refresh.");
       return;
     }
 
@@ -656,7 +699,7 @@ export function createPluginsManager(ctx) {
       try {
         const verified = await client.fetchAndVerifyRepo({
           indexUrl: r.indexUrl,
-          expectedSigningKeyHex: r.signingKeyHex,
+          expectedSigningKeyHex: r.signingKeyHex || null,
           allowNsfw: activeProfileAllowsNsfw(),
         });
         updated.push({
@@ -665,7 +708,7 @@ export function createPluginsManager(ctx) {
           name: verified.repo.name,
           website: verified.repo.website || null,
           signingKeyHex: verified.repo.signingKeyHex,
-          updatedAtMs: verified.repo.updatedAtMs,
+          updatedAtMs: Math.max(Number(verified.repo.updatedAtMs) || 0, Number(r.updatedAtMs) || 0),
           plugins: verified.repo.plugins,
         });
       } catch (err) {
@@ -675,11 +718,15 @@ export function createPluginsManager(ctx) {
     }
     saveProfilePluginRepos(profileId, updated);
     renderPortablePluginsPanel();
-    if (errors.length) {
-      errEl.textContent = `Some repos failed pinned verification: ${errors.join("; ")}`;
-      errEl.hidden = false;
-    } else {
-      showToast(`Refreshed & verified ${updated.length} repository(s)`);
+    if (!silent) {
+      if (errors.length) {
+        if (errEl) {
+          errEl.textContent = `Some repos failed pinned verification: ${errors.join("; ")}`;
+          errEl.hidden = false;
+        }
+      } else {
+        showToast(`Refreshed & verified ${updated.length} repository(s)`);
+      }
     }
   }
 

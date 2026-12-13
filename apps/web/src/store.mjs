@@ -131,6 +131,33 @@ export function saveProfileInstalledPlugins(profileId, plugins) {
   writeJson(`msync.v1.profile.${profileId}.installedPlugins`, plugins);
 }
 
+export function loadProfilePluginRepoTombstones(profileId) {
+  const map = readJson(`msync.v1.profile.${profileId}.pluginRepoTombstones`, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveProfilePluginRepoTombstones(profileId, tombstones) {
+  writeJson(`msync.v1.profile.${profileId}.pluginRepoTombstones`, tombstones || {});
+}
+
+export function loadProfileSyncedExtensionStores(profileId) {
+  const list = readJson(`msync.v1.profile.${profileId}.syncedExtensionStores`, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveProfileSyncedExtensionStores(profileId, stores) {
+  writeJson(`msync.v1.profile.${profileId}.syncedExtensionStores`, Array.isArray(stores) ? stores : []);
+}
+
+export function loadProfileCategories(profileId) {
+  const list = readJson(`msync.v1.profile.${profileId}.categories`, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function saveProfileCategories(profileId, categories) {
+  writeJson(`msync.v1.profile.${profileId}.categories`, Array.isArray(categories) ? categories : []);
+}
+
 const START_TAB_KEY = "msync.v1.startTab";
 
 export function loadStartTab() {

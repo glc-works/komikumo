@@ -1,5 +1,5 @@
 export { ProfileSessionController } from "./profileSession.mjs";
-export { MsyncSyncClient } from "./syncClient.mjs";
+export { MsyncSyncClient, mergePortableReposAndStores } from "./syncClient.mjs";
 export { SuwayomiProvider, KomgaProvider } from "./providers.mjs";
 export { SourcePluginClient } from "./sourcePluginClient.mjs";
 export {

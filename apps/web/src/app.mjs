@@ -25,6 +25,7 @@ import {
   loadProfileRecentSearches,
   saveProfileRecentSearches,
   loadProfileInstalledPlugins,
+  loadProfileCategories,
   loadProviderConfig,
   saveProviderConfig,
 } from "./store.mjs";
@@ -52,6 +53,7 @@ const state = {
   searchScope: "all",
   searchQuery: "",
   statusFilter: "all",
+  selectedCategory: "",
   libraryLayout: "compact",
   sortBy: "title",
   selectedWorkId: null,
@@ -308,7 +310,8 @@ function getWorkProgressSummary(work, progressMap) {
 
   const entries = rawEntries.filter((p) => {
     if (p.workId && p.workId === work.workId) return true;
-    if (p.mangaUrl && bindingUrls.has(String(p.mangaUrl))) return true;
+    const entryMangaUrl = p.mangaUrl || p.manga?.url;
+    if (entryMangaUrl && bindingUrls.has(String(entryMangaUrl))) return true;
     if (titlePrefix && p.key && String(p.key).toLowerCase().startsWith(`${titlePrefix} — `)) return true;
     return false;
   });
@@ -558,13 +561,64 @@ function renderLibrary() {
     sheetTagsSection.hidden = allChipIds.size === 0;
   }
 
-  // Render subtle active filter bar ONLY when tags or custom sort are active
+  // Render synced Categories inside the Filter & Display sheet
+  const catRail = $("library-category-rail");
+  const sheetCatsSection = $("sheet-categories-section");
+  const savedCats = loadProfileCategories(getActiveProfile().profileId);
+  const catCounts = new Map();
+  for (const c of savedCats) {
+    if (c?.name) catCounts.set(String(c.name), 0);
+  }
+  for (const w of works) {
+    for (const c of w.categories || []) {
+      const name = String(c || "").trim();
+      if (name) catCounts.set(name, (catCounts.get(name) || 0) + 1);
+    }
+  }
+  const orderedCatNames = [
+    ...savedCats.map((c) => String(c.name)).filter((n) => catCounts.has(n)),
+    ...Array.from(catCounts.keys()).filter((n) => !savedCats.some((c) => String(c.name) === n)),
+  ];
+  if (state.selectedCategory && !catCounts.has(state.selectedCategory)) {
+    state.selectedCategory = "";
+  }
+  if (catRail) {
+    catRail.innerHTML = "";
+    for (const catName of orderedCatNames) {
+      const count = catCounts.get(catName) || 0;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = `chip${state.selectedCategory === catName ? " selected" : ""}`;
+      chip.innerHTML = `<span>${escapeHtml(catName)}</span><span class="chip-badge">${count}</span>`;
+      chip.addEventListener("click", () => {
+        state.selectedCategory = state.selectedCategory === catName ? "" : catName;
+        renderLibrary();
+      });
+      catRail.appendChild(chip);
+    }
+  }
+  if (sheetCatsSection) {
+    sheetCatsSection.hidden = orderedCatNames.length === 0;
+  }
+
+  // Render subtle active filter bar ONLY when category, tags, or custom sort are active
   const activeBar = $("library-active-filters");
   if (activeBar) {
     activeBar.innerHTML = "";
     const hasCustomSort = state.sortBy !== "title";
-    const hasActiveChips = state.selectedTags.size > 0 || hasCustomSort;
+    const hasActiveChips = Boolean(state.selectedCategory) || state.selectedTags.size > 0 || hasCustomSort;
     activeBar.hidden = !hasActiveChips;
+    if (state.selectedCategory) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip selected";
+      chip.textContent = `Category: ${state.selectedCategory} ×`;
+      chip.addEventListener("click", () => {
+        state.selectedCategory = "";
+        renderLibrary();
+      });
+      activeBar.appendChild(chip);
+    }
     if (hasCustomSort) {
       const sortLabel = state.sortBy === "unread" ? "Sort: Unread" : "Sort: Recent";
       const chip = document.createElement("button");
@@ -595,6 +649,7 @@ function renderLibrary() {
   const filterDot = $("filter-active-dot");
   if (filterDot) {
     filterDot.hidden =
+      !state.selectedCategory &&
       state.selectedTags.size === 0 &&
       state.sortBy === "title" &&
       state.libraryLayout === "compact";
@@ -619,11 +674,15 @@ function renderLibrary() {
     el.textContent = n > 0 ? String(n) : "";
   });
 
-  // Filter works by status, tags, and search query
+  // Filter works by status, category, tags, and search query
   const filtered = works.filter((w) => {
     const summary = summaries.get(w.workId);
     if (state.statusFilter !== "all" && summary.status !== state.statusFilter) {
       return false;
+    }
+    if (state.selectedCategory) {
+      const cats = Array.isArray(w.categories) ? w.categories : [];
+      if (!cats.includes(state.selectedCategory)) return false;
     }
     const tags = (w.canonicalTags || []).map((t) => String(t).toLowerCase());
     for (const reqTag of state.selectedTags) {
@@ -1228,9 +1287,10 @@ function renderHome() {
   const historyItems = Object.entries(progressMap)
     .filter(([, val]) => val && typeof val === "object")
     .map(([key, val]) => {
+      const entryMangaUrl = val.mangaUrl || val.manga?.url || "";
       const work =
         works.find((w) => w.workId === val.workId) ||
-        works.find((w) => (w.sourceBindings || []).some((b) => b.url && b.url === val.mangaUrl)) ||
+        works.find((w) => (w.sourceBindings || []).some((b) => b.url && b.url === entryMangaUrl)) ||
         works.find((w) => key.toLowerCase().startsWith(`${String(w.canonicalTitle || "").toLowerCase()} — `));
       return {
         key,
@@ -1728,6 +1788,12 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
 
   const tagsEl = $("detail-tags");
   tagsEl.innerHTML = "";
+  for (const c of work.categories || []) {
+    const b = document.createElement("span");
+    b.className = "tag-badge accent";
+    b.textContent = String(c);
+    tagsEl.appendChild(b);
+  }
   for (const t of work.canonicalTags || []) {
     const b = document.createElement("span");
     b.className = "tag-badge";
@@ -1750,12 +1816,24 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   const loadBtn = $("btn-detail-load-chapters");
   if (loadBtn) loadBtn.hidden = !onlineBinding;
 
+  const androidApkBinding = !onlineBinding
+    ? (work.sourceBindings || []).find((b) => Number(b?.sourceId) > 0 && !b?.provider) || null
+    : null;
+  const apkNotice = $("detail-apk-notice");
+  if (apkNotice) {
+    apkNotice.hidden = !androidApkBinding;
+    const noticeText = $("detail-apk-notice-text");
+    if (androidApkBinding && noticeText) {
+      noticeText.textContent = `This title uses Android APK source #${androidApkBinding.sourceId}, which web browsers cannot execute directly. Add a Portable Plugin Repo or connect Suwayomi in Browse to stream chapters here.`;
+    }
+  }
+
   const chaptersWrap = $("detail-chapters-wrap");
   const chaptersList = $("detail-chapters-list");
   const chaptersStatus = $("detail-chapters-status");
   chaptersList.innerHTML = "";
   chaptersStatus.hidden = true;
-  chaptersWrap.hidden = !onlineBinding && summary.chapters.length === 0;
+  chaptersWrap.hidden = !onlineBinding && !androidApkBinding && summary.chapters.length === 0;
 
   // Always show local/synced chapters cleanly with 1-tap Read/Unread toggle!
   if (summary.chapters.length > 0) {
@@ -1959,6 +2037,7 @@ function renderVault() {
 
 function onActiveProfileChanged() {
   state.searchQuery = "";
+  state.selectedCategory = "";
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
@@ -2768,6 +2847,14 @@ function bindEvents() {
     if (!work) return;
     const binding = getOnlineProviderBinding(work);
     if (binding) loadWorkOnlineChapters(work, binding);
+  });
+  $("btn-detail-open-browse")?.addEventListener("click", () => {
+    detailModal?.classList.remove("open");
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    switchView("browse");
   });
   $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;

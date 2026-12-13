@@ -11,6 +11,13 @@ import {
   saveProfileWorkEvents,
   loadProfileSyncConfig,
   saveProfileSyncConfig,
+  loadProfilePluginRepos,
+  saveProfilePluginRepos,
+  loadProfilePluginRepoTombstones,
+  saveProfilePluginRepoTombstones,
+  saveProfileSyncedExtensionStores,
+  loadProfileCategories,
+  saveProfileCategories,
   saveOnboardingSeen,
 } from "../store.mjs";
 import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
@@ -220,7 +227,12 @@ export function createSyncManager(ctx) {
       const pulled = await pullSyncPeers({ silent: true });
       if (!pulled?.ok) {
         showToast(`Signed in as ${paired.email} · Could not reach GLC Drive yet (tap ↻ to retry)`);
-      } else if (pulled.added === 0 && pulled.progressMerged === 0) {
+      } else if (
+        pulled.added === 0 &&
+        pulled.progressMerged === 0 &&
+        pulled.historyMerged === 0 &&
+        pulled.reposAdded === 0
+      ) {
         showToast(`Signed in as ${paired.email} · Up to date`);
       }
       return true;
@@ -340,9 +352,29 @@ export function createSyncManager(ctx) {
     const profileId = getActiveProfile().profileId;
     const works = getLibrary();
     const progressMap = loadProfileProgress(profileId);
+    const categories = loadProfileCategories(profileId);
+    const pluginRepos = loadProfilePluginRepos(profileId);
+    const repoTombstones = loadProfilePluginRepoTombstones(profileId);
     const now = Date.now();
     const ops = [];
     let seq = 0;
+
+    for (const cat of categories) {
+      const catName = String(cat?.name || "").trim();
+      if (!catName) continue;
+      const ts = Number(cat.updatedTs) || now;
+      seq += 1;
+      ops.push({
+        opId: `op_cat_${ts}_${seq}`,
+        deviceId: state.deviceId,
+        seq,
+        timestamp: ts,
+        type: "CATEGORY_UPSERT",
+        categoryName: catName,
+        categoryOrder: Number(cat.order) || 0,
+        categoryFlags: Number(cat.flags) || 0,
+      });
+    }
 
     for (const w of works) {
       const primary = (w.sourceBindings || [])[0] || {};
@@ -371,17 +403,37 @@ export function createSyncManager(ctx) {
         favorite: true,
         favoriteAtMs: now,
       });
+
+      if (Array.isArray(w.categories) && w.categories.length > 0) {
+        seq += 1;
+        ops.push({
+          opId: `op_mcat_${now}_${seq}`,
+          deviceId: state.deviceId,
+          seq,
+          timestamp: Number(w.categoriesUpdatedTs) || now,
+          type: "MANGA_CATEGORIES",
+          manga: mangaRef,
+          mangaMeta,
+          categoryNames: w.categories.map((c) => String(c)).filter(Boolean),
+        });
+      }
     }
 
     for (const [chapterKey, entry] of Object.entries(progressMap)) {
-      if (!entry || typeof entry.page !== "number") continue;
+      if (!entry || typeof entry !== "object") continue;
+      const hasPage = typeof entry.page === "number";
+      const hasHistory = Number(entry.readAtMs) > 0;
+      if (!hasPage && !hasHistory) continue;
       const totalPages = Number(entry.total) || 0;
-      const isFinished = Boolean(entry.read) || (totalPages > 0 && entry.page + 1 >= totalPages);
-      const ts = Number(entry.updatedAt) || now;
+      const pageNum = hasPage ? entry.page : 0;
+      const isFinished = Boolean(entry.read) || (totalPages > 0 && pageNum + 1 >= totalPages);
+      const ts = Number(entry.updatedAt) || Number(entry.readAtMs) || now;
       const mangaRef =
         entry.manga && typeof entry.manga.url === "string"
           ? { source: Number(entry.manga.source) || 0, url: entry.manga.url }
-          : { source: 0, url: `/local/${chapterKey}` };
+          : entry.mangaUrl
+            ? { source: Number(entry.mangaSource) || 0, url: String(entry.mangaUrl) }
+            : { source: 0, url: `/local/${chapterKey}` };
       const mangaMeta = {
         title: entry.mangaTitle || chapterKey.replace(/\.(cbz|zip)$/i, ""),
         status: 0,
@@ -392,20 +444,22 @@ export function createSyncManager(ctx) {
         chapterNumber: typeof entry.chapterNumber === "number" ? entry.chapterNumber : 1,
       };
 
-      seq += 1;
-      ops.push({
-        opId: `op_ch_${ts}_${seq}`,
-        deviceId: state.deviceId,
-        seq,
-        timestamp: ts,
-        type: "CHAPTER_PROGRESS",
-        manga: mangaRef,
-        mangaMeta,
-        chapter: chapterMeta,
-        read: isFinished,
-        bookmark: Boolean(entry.bookmark),
-        lastPageRead: entry.page,
-      });
+      if (hasPage) {
+        seq += 1;
+        ops.push({
+          opId: `op_ch_${ts}_${seq}`,
+          deviceId: state.deviceId,
+          seq,
+          timestamp: ts,
+          type: "CHAPTER_PROGRESS",
+          manga: mangaRef,
+          mangaMeta,
+          chapter: chapterMeta,
+          read: isFinished,
+          bookmark: Boolean(entry.bookmark),
+          lastPageRead: pageNum,
+        });
+      }
 
       const readAtMs = Number(entry.readAtMs) || ts;
       seq += 1;
@@ -437,6 +491,38 @@ export function createSyncManager(ctx) {
         ...(ev.splitWorkId ? { splitWorkId: ev.splitWorkId } : {}),
         ...(ev.splitTitle ? { splitTitle: ev.splitTitle } : {}),
         ...(ev.manga ? { manga: ev.manga } : {}),
+      });
+    }
+
+    for (const repo of pluginRepos) {
+      const url = String(repo?.indexUrl || "").trim();
+      if (!url) continue;
+      const ts = Number(repo.updatedAtMs) || now;
+      seq += 1;
+      ops.push({
+        opId: `op_prepo_${ts}_${seq}`,
+        deviceId: state.deviceId,
+        seq,
+        timestamp: ts,
+        type: "PORTABLE_REPO_UPSERT",
+        portableRepoUrl: url,
+        portableRepoName: String(repo.name || repo.repoId || "").trim(),
+        ...(repo.signingKeyHex ? { portableRepoSigningKey: String(repo.signingKeyHex).trim() } : {}),
+      });
+    }
+
+    for (const [url, deletedAt] of Object.entries(repoTombstones)) {
+      const cleanUrl = String(url || "").trim();
+      if (!cleanUrl) continue;
+      const ts = Number(deletedAt) || now;
+      seq += 1;
+      ops.push({
+        opId: `op_prepo_del_${ts}_${seq}`,
+        deviceId: state.deviceId,
+        seq,
+        timestamp: ts,
+        type: "PORTABLE_REPO_DELETE",
+        portableRepoUrl: cleanUrl,
       });
     }
 
@@ -588,7 +674,7 @@ export function createSyncManager(ctx) {
               e2eOptions,
             });
 
-      // Merge newly discovered favorites AND apply remote unfavorites into active profile library
+      // Merge newly discovered favorites, update categories/metadata, AND apply remote unfavorites
       const existing = getLibrary();
       const removedKeys = new Set();
       for (const mangaState of Object.values(merged.state?.manga || {})) {
@@ -603,25 +689,96 @@ export function createSyncManager(ctx) {
       });
       const removedCount = existing.length - kept.length;
 
-      const existingIds = new Set(kept.map((w) => w.workId));
-      const nextLibrary = [...kept];
+      const existingById = new Map();
+      const existingByBinding = new Map();
+      const nextLibrary = kept.map((w) => ({ ...w }));
+      for (const w of nextLibrary) {
+        existingById.set(w.workId, w);
+        for (const b of w.sourceBindings || []) {
+          if (b?.url) existingByBinding.set(`${Number(b.sourceId) || 0}|${String(b.url)}`, w);
+        }
+      }
+
       let added = 0;
+      let libraryUpdated = false;
       for (const mangaState of Object.values(merged.state?.manga || {})) {
-        if (!mangaState.favorite || !mangaState.meta?.title) continue;
+        if (!mangaState.favorite || !mangaState.meta?.title || !mangaState.manga) continue;
+        const bindKey = `${Number(mangaState.manga.source) || 0}|${String(mangaState.manga.url || "")}`;
         const workId = mangaState.meta.workId || `msw_sync_${mangaState.manga.source}_${mangaState.manga.url}`;
-        if (existingIds.has(workId)) continue;
-        existingIds.add(workId);
-        nextLibrary.unshift({
+        const remoteCats = Array.isArray(mangaState.categories)
+          ? mangaState.categories.map((c) => String(c).trim()).filter(Boolean)
+          : [];
+        const remoteCatTs = Number(mangaState.categoriesTs);
+        const existingWork = existingById.get(workId) || existingByBinding.get(bindKey);
+
+        if (existingWork) {
+          if (Number.isFinite(remoteCatTs) && remoteCatTs >= (Number(existingWork.categoriesUpdatedTs) || 0)) {
+            const prevCats = Array.isArray(existingWork.categories) ? existingWork.categories : [];
+            if (JSON.stringify(prevCats) !== JSON.stringify(remoteCats)) {
+              existingWork.categories = remoteCats;
+              existingWork.categoriesUpdatedTs = remoteCatTs;
+              libraryUpdated = true;
+            }
+          }
+          if (!existingWork.coverUrl && mangaState.meta.thumbnailUrl) {
+            existingWork.coverUrl = mangaState.meta.thumbnailUrl;
+            libraryUpdated = true;
+          }
+          if (!existingWork.author && mangaState.meta.author) {
+            existingWork.author = mangaState.meta.author;
+            libraryUpdated = true;
+          }
+          continue;
+        }
+
+        const newWork = {
           workId,
           canonicalTitle: mangaState.meta.title,
           coverUrl: mangaState.meta.thumbnailUrl || null,
           author: mangaState.meta.author || null,
           canonicalTags: mangaState.meta.canonicalTags || [],
+          categories: remoteCats,
+          categoriesUpdatedTs: Number.isFinite(remoteCatTs) && remoteCatTs >= 0 ? remoteCatTs : 0,
           externalIds: mangaState.meta.externalIds || {},
           sourceBindings: [{ sourceId: mangaState.manga.source, url: mangaState.manga.url }],
-        });
+        };
+        existingById.set(workId, newWork);
+        existingByBinding.set(bindKey, newWork);
+        nextLibrary.unshift(newWork);
         added += 1;
       }
+
+      // Hydrate profile categories from synced Android/peer category state
+      const localCats = loadProfileCategories(active.profileId);
+      const catMap = new Map(localCats.map((c) => [String(c.name), { ...c }]));
+      let categoriesSynced = 0;
+      for (const [catName, rawVal] of Object.entries(merged.state?.categories || {})) {
+        const cleanName = String(catName || "").trim();
+        if (!cleanName) continue;
+        const order = Array.isArray(rawVal) ? Number(rawVal[0]) || 0 : Number(rawVal?.order) || 0;
+        const flags = Array.isArray(rawVal) ? Number(rawVal[1]) || 0 : Number(rawVal?.flags) || 0;
+        const updatedTs = Array.isArray(rawVal) ? Number(rawVal[2]) || 0 : Number(rawVal?.updatedTs) || 0;
+        const prev = catMap.get(cleanName);
+        if (!prev || updatedTs >= (Number(prev.updatedTs) || 0)) {
+          catMap.set(cleanName, { name: cleanName, order, flags, updatedTs });
+          categoriesSynced += 1;
+        }
+      }
+      for (const w of nextLibrary) {
+        for (const catName of w.categories || []) {
+          if (catName && !catMap.has(catName)) {
+            catMap.set(catName, { name: catName, order: catMap.size, flags: 0, updatedTs: 0 });
+            categoriesSynced += 1;
+          }
+        }
+      }
+      if (categoriesSynced > 0) {
+        const sortedCats = Array.from(catMap.values()).sort(
+          (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0) || a.name.localeCompare(b.name),
+        );
+        saveProfileCategories(active.profileId, sortedCats);
+      }
+
       // Apply remote WORK_MERGE events from peers onto local library
       let workEventsApplied = 0;
       for (const wm of Object.values(merged.state?.workMerges || {})) {
@@ -653,48 +810,239 @@ export function createSyncManager(ctx) {
           author: orig.author || null,
           coverUrl: orig.coverUrl || null,
           canonicalTags: [...(orig.canonicalTags || [])],
+          categories: [...(orig.categories || [])],
           externalIds: {},
           sourceBindings: [{ sourceId: movedSource, url: movedUrl }],
         });
         workEventsApplied += 1;
       }
 
-      if (added > 0 || removedCount > 0 || workEventsApplied > 0) {
-        setLibrary(nextLibrary);
-        renderLibrary();
-        if (typeof renderHome === "function") renderHome();
-        if (typeof renderStatusFooter === "function") renderStatusFooter();
+      // Build work lookup maps so pulled chapters & history always link cleanly to their Library work
+      const workByBindingKey = new Map();
+      const workByMangaUrl = new Map();
+      for (const w of nextLibrary) {
+        for (const b of w.sourceBindings || []) {
+          if (!b?.url) continue;
+          workByBindingKey.set(`${Number(b.sourceId) || 0}|${String(b.url)}`, w);
+          if (!workByMangaUrl.has(String(b.url))) workByMangaUrl.set(String(b.url), w);
+        }
+      }
+      const metaByBindingKey = new Map();
+      for (const mangaState of Object.values(merged.state?.manga || {})) {
+        if (mangaState?.manga?.url && mangaState?.meta?.title) {
+          metaByBindingKey.set(
+            `${Number(mangaState.manga.source) || 0}|${String(mangaState.manga.url)}`,
+            mangaState.meta.title,
+          );
+        }
       }
 
-      // Merge pulled chapter reading progress into local profile progress store
+      // Index pulled history entries by composite chapter key so chapter progress inherits readAtMs
+      const historyByChapterKey = new Map();
+      for (const hist of Object.values(merged.state?.history || {})) {
+        if (!hist?.manga?.url || !hist?.chapterUrl) continue;
+        const hk = `${Number(hist.manga.source) || 0}|${String(hist.manga.url)}|${String(hist.chapterUrl)}`;
+        historyByChapterKey.set(hk, hist);
+      }
+
+      // Merge pulled chapter reading progress into local profile progress store using collision-free keys
       const localProgress = loadProfileProgress(active.profileId);
       let progressMerged = 0;
+      let historyMerged = 0;
+
       for (const chState of Object.values(merged.state?.chapters || {})) {
-        const chapterName = chState.chapter?.name || chState.chapter?.url;
+        const chapterUrl = chState.chapter?.url || "";
+        const chapterName = chState.chapter?.name || chapterUrl;
         if (!chapterName) continue;
-        const prev = localProgress[chapterName];
+        const mSource = Number(chState.manga?.source) || 0;
+        const mUrl = String(chState.manga?.url || "");
+        const bKey = `${mSource}|${mUrl}`;
+        const progressKey = mUrl ? `${bKey}|${chapterUrl || chapterName}` : chapterName;
+        const matchedWork = workByBindingKey.get(bKey) || workByMangaUrl.get(mUrl) || null;
+        const matchedTitle = matchedWork?.canonicalTitle || metaByBindingKey.get(bKey) || null;
+        const hist = mUrl && chapterUrl ? historyByChapterKey.get(`${bKey}|${chapterUrl}`) : null;
+
+        const prev =
+          localProgress[progressKey] ||
+          (localProgress[chapterName]?.manga?.url === mUrl ? localProgress[chapterName] : null);
         const remoteTs = Number(chState.updatedTs ?? chState.updatedAt) || 0;
-        if (!prev || remoteTs >= (Number(prev.updatedAt) || 0)) {
-          localProgress[chapterName] = {
+        const histReadAt = Number(hist?.readAtMs) || 0;
+        const prevReadAt = Number(prev?.readAtMs) || 0;
+        const shouldUpdate =
+          !prev ||
+          remoteTs >= (Number(prev.updatedAt) || 0) ||
+          histReadAt > prevReadAt ||
+          (!prev.workId && Boolean(matchedWork?.workId));
+
+        if (shouldUpdate) {
+          localProgress[progressKey] = {
             page: Number(chState.lastPageRead) || 0,
             total: prev?.total || 0,
             read: Boolean(chState.read),
             bookmark: Boolean(chState.bookmark),
+            workId: matchedWork?.workId || prev?.workId || null,
+            mangaUrl: mUrl || prev?.mangaUrl || null,
+            mangaSource: mSource,
+            mangaTitle: matchedTitle || prev?.mangaTitle || null,
             manga: chState.manga || prev?.manga || null,
-            chapterUrl: chState.chapter?.url || prev?.chapterUrl || null,
+            chapterUrl: chapterUrl || prev?.chapterUrl || null,
             chapterName,
             chapterNumber:
               typeof chState.chapter?.chapterNumber === "number"
                 ? chState.chapter.chapterNumber
                 : prev?.chapterNumber,
-            updatedAt: remoteTs || Date.now(),
+            readAtMs: Math.max(histReadAt, prevReadAt) || undefined,
+            readDurationMs: Number(hist?.readDurationMs ?? prev?.readDurationMs) || 0,
+            updatedAt: Math.max(remoteTs, histReadAt) || Date.now(),
           };
+          if (progressKey !== chapterName && localProgress[chapterName]?.manga?.url === mUrl) {
+            delete localProgress[chapterName];
+          }
           progressMerged += 1;
         }
       }
-      if (progressMerged > 0) {
+
+      // Hydrate standalone Android HISTORY_UPSERT entries so Home -> History always reflects remote reading history
+      for (const [hk, hist] of historyByChapterKey.entries()) {
+        const mSource = Number(hist.manga?.source) || 0;
+        const mUrl = String(hist.manga?.url || "");
+        const bKey = `${mSource}|${mUrl}`;
+        const matchedWork = workByBindingKey.get(bKey) || workByMangaUrl.get(mUrl) || null;
+        const matchedTitle = matchedWork?.canonicalTitle || metaByBindingKey.get(bKey) || null;
+        const prev = localProgress[hk];
+        const histReadAt = Number(hist.readAtMs) || Number(hist.updatedTs) || 0;
+        if (!prev) {
+          const fallbackName =
+            String(hist.chapterUrl || "")
+              .split("/")
+              .filter(Boolean)
+              .pop() || "Chapter";
+          localProgress[hk] = {
+            page: 0,
+            total: 0,
+            read: true,
+            bookmark: false,
+            workId: matchedWork?.workId || null,
+            mangaUrl: mUrl,
+            mangaSource: mSource,
+            mangaTitle: matchedTitle,
+            manga: hist.manga,
+            chapterUrl: hist.chapterUrl,
+            chapterName: decodeURIComponent(fallbackName),
+            readAtMs: histReadAt,
+            readDurationMs: Number(hist.readDurationMs) || 0,
+            updatedAt: histReadAt || Date.now(),
+          };
+          historyMerged += 1;
+        } else if (histReadAt > (Number(prev.readAtMs) || 0)) {
+          localProgress[hk] = {
+            ...prev,
+            workId: matchedWork?.workId || prev.workId || null,
+            mangaUrl: mUrl || prev.mangaUrl || null,
+            mangaTitle: matchedTitle || prev.mangaTitle || null,
+            readAtMs: histReadAt,
+            readDurationMs: Math.max(Number(hist.readDurationMs) || 0, Number(prev.readDurationMs) || 0),
+          };
+          historyMerged += 1;
+        }
+      }
+
+      // Sync Portable Plugin Repos (LWW with local tombstones) and record Android APK Extension Stores
+      const localRepos = loadProfilePluginRepos(active.profileId);
+      const localTombstones = loadProfilePluginRepoTombstones(active.profileId);
+      const repoByUrl = new Map(localRepos.map((r) => [String(r.indexUrl || "").trim(), { ...r }]));
+      let reposAdded = 0;
+      let reposRemoved = 0;
+      let reposChanged = false;
+      for (const remoteRepo of Object.values(merged.portableRepos || {})) {
+        const url = String(remoteRepo?.indexUrl || "").trim();
+        if (!url) continue;
+        const remoteTs = Number(remoteRepo.updatedAtMs) || 0;
+        const existingRepo = repoByUrl.get(url);
+        const localDeletedAt = Number(localTombstones[url]) || 0;
+
+        if (remoteRepo.deleted) {
+          if (remoteTs > localDeletedAt) {
+            localTombstones[url] = remoteTs;
+            reposChanged = true;
+          }
+          if (existingRepo && remoteTs >= (Number(existingRepo.updatedAtMs) || 0)) {
+            repoByUrl.delete(url);
+            reposRemoved += 1;
+            reposChanged = true;
+          }
+        } else {
+          if (localDeletedAt > remoteTs) continue;
+          if (localDeletedAt > 0) {
+            delete localTombstones[url];
+            reposChanged = true;
+          }
+          if (!existingRepo) {
+            repoByUrl.set(url, {
+              indexUrl: url,
+              repoId: url,
+              name: remoteRepo.name || url,
+              website: null,
+              signingKeyHex: remoteRepo.signingKeyHex || null,
+              updatedAtMs: remoteTs || Date.now(),
+              plugins: [],
+              syncedFromPeer: true,
+            });
+            reposAdded += 1;
+            reposChanged = true;
+          } else if (
+            remoteTs > (Number(existingRepo.updatedAtMs) || 0) ||
+            (!existingRepo.signingKeyHex && remoteRepo.signingKeyHex)
+          ) {
+            repoByUrl.set(url, {
+              ...existingRepo,
+              name: remoteRepo.name || existingRepo.name,
+              signingKeyHex: remoteRepo.signingKeyHex || existingRepo.signingKeyHex || null,
+              updatedAtMs: Math.max(remoteTs, Number(existingRepo.updatedAtMs) || 0),
+            });
+            reposChanged = true;
+          }
+        }
+      }
+      if (reposChanged) {
+        saveProfilePluginRepos(active.profileId, Array.from(repoByUrl.values()));
+        saveProfilePluginRepoTombstones(active.profileId, localTombstones);
+      }
+
+      const activeExtensionStores = Object.values(merged.extensionStores || {})
+        .filter((s) => s && !s.deleted && s.url)
+        .sort((a, b) => String(a.name || a.url).localeCompare(String(b.name || b.url)));
+      if (Object.keys(merged.extensionStores || {}).length > 0) {
+        saveProfileSyncedExtensionStores(active.profileId, activeExtensionStores);
+      }
+
+      if (added > 0 || removedCount > 0 || workEventsApplied > 0 || libraryUpdated || categoriesSynced > 0) {
+        setLibrary(nextLibrary);
+      }
+      if (progressMerged > 0 || historyMerged > 0) {
         saveProfileProgress(active.profileId, localProgress);
+      }
+      if (
+        added > 0 ||
+        removedCount > 0 ||
+        workEventsApplied > 0 ||
+        libraryUpdated ||
+        categoriesSynced > 0 ||
+        progressMerged > 0 ||
+        historyMerged > 0
+      ) {
+        renderLibrary();
         if (typeof renderHome === "function") renderHome();
+        if (typeof renderStatusFooter === "function") renderStatusFooter();
+      }
+      if (reposChanged || activeExtensionStores.length > 0) {
+        ctx.plugins?.renderPortablePluginsPanel?.();
+      }
+      const needsRepoHydration = Array.from(repoByUrl.values()).some(
+        (r) => r.syncedFromPeer && (!Array.isArray(r.plugins) || r.plugins.length === 0),
+      );
+      if (reposAdded > 0 || needsRepoHydration) {
+        ctx.plugins?.refreshAllPluginRepos?.({ silent: true }).catch?.(() => {});
       }
 
       if (!silent) {
@@ -707,17 +1055,40 @@ export function createSyncManager(ctx) {
             skippedTombstoned: merged.skippedTombstoned,
             addedToLibrary: added,
             removedFromLibrary: removedCount,
+            categoriesSynced,
             progressMerged,
+            historyMerged,
+            portableReposAdded: reposAdded,
+            portableReposRemoved: reposRemoved,
+            androidExtensionStores: activeExtensionStores.length,
           },
           null,
           2,
         );
         $("sync-output").hidden = false;
-        showToast(`Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged} progress)`);
-      } else if (added > 0 || progressMerged > 0) {
-        showToast(`Synced ${added} titles & ${progressMerged} chapters from GLC Drive`);
+        const repoSuffix = reposAdded > 0 ? `, +${reposAdded} plugin repo(s)` : "";
+        showToast(
+          `Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged + historyMerged} progress${repoSuffix})`,
+        );
+      } else if (added > 0 || progressMerged > 0 || historyMerged > 0 || reposAdded > 0) {
+        const parts = [];
+        if (added > 0) parts.push(`${added} titles`);
+        if (progressMerged + historyMerged > 0) parts.push(`${progressMerged + historyMerged} chapters`);
+        if (reposAdded > 0) parts.push(`${reposAdded} plugin repo(s)`);
+        showToast(`Synced ${parts.join(", ")} from GLC Drive`);
       }
-      return { ok: true, added, removedCount, progressMerged, peersSynced: merged.peersSynced.length };
+      return {
+        ok: true,
+        added,
+        removedCount,
+        categoriesSynced,
+        progressMerged,
+        historyMerged,
+        reposAdded,
+        reposRemoved,
+        extensionStoresCount: activeExtensionStores.length,
+        peersSynced: merged.peersSynced.length,
+      };
     } catch (err) {
       if (!silent) {
         $("sync-output").textContent = `Pull failed: ${err.message}`;

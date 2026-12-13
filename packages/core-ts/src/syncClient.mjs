@@ -29,12 +29,30 @@ export class MsyncSyncClient {
     return `${cleanBase}/${devicesPrefix}/${deviceId}/${snapshotFile}`;
   }
 
-  _encodeSnapshotPayload(ops, headSeq, e2eOptions) {
-    const encodedEnv = JSON.parse(this.bridge.encodeSyncOpsGzipBase64(JSON.stringify(ops)));
-    if (!encodedEnv.ok) throw new Error(encodedEnv.error || "Failed to encode snapshot");
+  async _encodeSnapshotPayload(ops, headSeq, e2eOptions) {
+    const needsRawPortableJsonl =
+      Array.isArray(ops) &&
+      ops.some(
+        (op) =>
+          op &&
+          (op.type === "PORTABLE_REPO_UPSERT" ||
+            op.type === "PORTABLE_REPO_DELETE" ||
+            Boolean(op.portableRepoUrl)),
+      );
+
+    let wireBase64 = null;
+    if (needsRawPortableJsonl) {
+      const jsonl = ops.map((op) => JSON.stringify(op)).join("\n") + (ops.length ? "\n" : "");
+      const gz = await gzipUtf8(jsonl);
+      if (gz) wireBase64 = uint8ArrayToBase64(gz);
+    }
+    if (!wireBase64) {
+      const encodedEnv = JSON.parse(this.bridge.encodeSyncOpsGzipBase64(JSON.stringify(ops)));
+      if (!encodedEnv.ok) throw new Error(encodedEnv.error || "Failed to encode snapshot");
+      wireBase64 = encodedEnv.data;
+    }
 
     const seqPadded = String(headSeq).padStart(8, "0");
-    let wireBase64 = encodedEnv.data;
     let snapshotFile = `snapshot-${seqPadded}.jsonl.gz`;
 
     if (e2eOptions?.secret) {
@@ -64,7 +82,7 @@ export class MsyncSyncClient {
     };
   }
 
-  _decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions) {
+  async _decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions) {
     let gzipBase64 = uint8ArrayToBase64(rawBytes);
 
     const isMse1 =
@@ -97,12 +115,21 @@ export class MsyncSyncClient {
     if (!opsEnv.ok) throw new Error(opsEnv.error || `Failed to decode ${fileName}`);
     const ops = opsEnv.data || [];
 
+    // Also parse raw JSONL when DecompressionStream is available so additive fields like
+    // portableRepoUrl/portableRepoName/portableRepoSigningKey are preserved before WASM struct upgrades.
+    let rawOps = ops;
+    const rawText = await gunzipUtf8(base64ToUint8Array(gzipBase64));
+    if (rawText) {
+      const parsed = parseRawSyncOpsJsonl(rawText);
+      if (parsed.length > 0) rawOps = parsed;
+    }
+
     const mergeEnv = JSON.parse(
       this.bridge.applySyncBatch(JSON.stringify({ state: currentState, ops })),
     );
     if (!mergeEnv.ok) throw new Error(mergeEnv.error || "Failed to merge sync batch");
     return {
-      ops,
+      ops: rawOps,
       state: mergeEnv.data.state,
       applied: mergeEnv.data.applied,
       skippedStale: mergeEnv.data.skippedStale,
@@ -154,7 +181,7 @@ export class MsyncSyncClient {
     e2eOptions = null,
     nowMs = Date.now(),
   }) {
-    const { bodyBytes, snapshotFile } = this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
+    const { bodyBytes, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
     const snapshotUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, snapshotFile);
     const putInit = {
       method: "PUT",
@@ -232,6 +259,8 @@ export class MsyncSyncClient {
         skippedStale: 0,
         skippedTombstoned: 0,
         ops: [],
+        portableRepos: {},
+        extensionStores: {},
       };
     }
     if (!propRes.ok && propRes.status !== 207) {
@@ -277,7 +306,7 @@ export class MsyncSyncClient {
         });
         if (!fileRes.ok) continue;
         const rawBytes = new Uint8Array(await fileRes.arrayBuffer());
-        const merged = this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
+        const merged = await this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
         collectedOps.push(...merged.ops);
         currentState = merged.state;
         totalApplied += merged.applied;
@@ -287,6 +316,7 @@ export class MsyncSyncClient {
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
     }
 
+    const { portableRepos, extensionStores } = mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
@@ -294,6 +324,8 @@ export class MsyncSyncClient {
       skippedStale,
       skippedTombstoned,
       ops: collectedOps,
+      portableRepos,
+      extensionStores,
     };
   }
 
@@ -335,7 +367,7 @@ export class MsyncSyncClient {
     e2eOptions = null,
     nowMs = Date.now(),
   }) {
-    const { bodyBytes, wireBase64, snapshotFile } = this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
+    const { bodyBytes, wireBase64, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
     const snapshotUrl = new URL(this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, snapshotFile));
     const snapHeaders = this._signS3("PUT", snapshotUrl, region, accessKey, secretKey, wireBase64);
     const snapRes = await this.httpFetch(snapshotUrl.toString(), {
@@ -435,6 +467,8 @@ export class MsyncSyncClient {
         skippedStale: 0,
         skippedTombstoned: 0,
         ops: [],
+        portableRepos: {},
+        extensionStores: {},
       };
     }
     if (!listRes.ok) {
@@ -485,7 +519,7 @@ export class MsyncSyncClient {
         });
         if (!fileRes.ok) continue;
         const rawBytes = new Uint8Array(await fileRes.arrayBuffer());
-        const merged = this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
+        const merged = await this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
         collectedOps.push(...merged.ops);
         currentState = merged.state;
         totalApplied += merged.applied;
@@ -495,6 +529,7 @@ export class MsyncSyncClient {
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq: head.headSeq || 0 });
     }
 
+    const { portableRepos, extensionStores } = mergePortableReposAndStores(collectedOps);
     return {
       state: currentState,
       peersSynced,
@@ -502,7 +537,110 @@ export class MsyncSyncClient {
       skippedStale,
       skippedTombstoned,
       ops: collectedOps,
+      portableRepos,
+      extensionStores,
     };
+  }
+}
+
+export function mergePortableReposAndStores(ops) {
+  const portableRepos = {};
+  const extensionStores = {};
+  for (const op of ops || []) {
+    if (!op || typeof op !== "object") continue;
+    const ts = Number(op.timestamp) || 0;
+    if (op.type === "PORTABLE_REPO_UPSERT" || op.type === "PORTABLE_REPO_DELETE") {
+      const url = String(op.portableRepoUrl || "").trim();
+      if (!url) continue;
+      const prev = portableRepos[url];
+      if (!prev || ts >= prev.updatedAtMs) {
+        if (op.type === "PORTABLE_REPO_DELETE") {
+          portableRepos[url] = {
+            indexUrl: url,
+            name: prev?.name || "",
+            signingKeyHex: prev?.signingKeyHex || null,
+            updatedAtMs: ts,
+            deleted: true,
+          };
+        } else {
+          portableRepos[url] = {
+            indexUrl: url,
+            name: String(op.portableRepoName || prev?.name || "").trim(),
+            signingKeyHex: op.portableRepoSigningKey ? String(op.portableRepoSigningKey).trim() : null,
+            updatedAtMs: ts,
+            deleted: false,
+          };
+        }
+      }
+    } else if (op.type === "EXTENSION_STORE_UPSERT" || op.type === "EXTENSION_STORE_DELETE") {
+      const url = String(op.extensionStoreUrl || "").trim();
+      if (!url) continue;
+      const prev = extensionStores[url];
+      if (!prev || ts >= prev.updatedAtMs) {
+        if (op.type === "EXTENSION_STORE_DELETE") {
+          extensionStores[url] = {
+            url,
+            name: prev?.name || "",
+            updatedAtMs: ts,
+            deleted: true,
+          };
+        } else {
+          extensionStores[url] = {
+            url,
+            name: String(op.extensionStoreName || prev?.name || "").trim(),
+            updatedAtMs: ts,
+            deleted: false,
+          };
+        }
+      }
+    }
+  }
+  return { portableRepos, extensionStores };
+}
+
+function parseRawSyncOpsJsonl(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith("[")) {
+    try {
+      const arr = JSON.parse(trimmed);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+  const out = [];
+  for (const line of trimmed.split(/\r?\n/)) {
+    const clean = line.trim();
+    if (!clean) continue;
+    try {
+      out.push(JSON.parse(clean));
+    } catch {
+      // ignore malformed line
+    }
+  }
+  return out;
+}
+
+async function gzipUtf8(text) {
+  if (typeof CompressionStream !== "function") return null;
+  try {
+    const stream = new Blob([text]).stream().pipeThrough(new CompressionStream("gzip"));
+    const buf = await new Response(stream).arrayBuffer();
+    return new Uint8Array(buf);
+  } catch {
+    return null;
+  }
+}
+
+async function gunzipUtf8(bytes) {
+  if (typeof DecompressionStream !== "function" || !bytes || bytes.length < 2) return null;
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return null;
+  try {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    return await new Response(stream).text();
+  } catch {
+    return null;
   }
 }
 
