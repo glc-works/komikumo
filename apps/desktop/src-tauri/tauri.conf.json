@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "identifier": "id.glcode.msync.desktop",
   "build": {
-    "beforeBuildCommand": "node ../../../scripts/assemble-desktop-dist.mjs",
+    "beforeBuildCommand": "node ../../scripts/assemble-desktop-dist.mjs",
     "frontendDist": "../dist"
   },
   "app": {
