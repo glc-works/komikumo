@@ -1,0 +1,135 @@
+package id.glcode.msync
+
+import com.sun.net.httpserver.HttpServer
+import id.glcode.msync.bridge.AssetMimeResolver
+import id.glcode.msync.bridge.NativeFetchRequest
+import id.glcode.msync.bridge.NativeHttpClient
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.util.Base64
+
+class MsyncAndroidBridgeTest {
+
+    @Test
+    fun `AssetMimeResolver resolves root, OAuth callback paths, ES modules, WASM, and parent traversal`() {
+        val root = AssetMimeResolver.resolveAppAsset("/")!!
+        root.assetPath shouldBe "msync/index.html"
+        root.mimeType shouldBe "text/html"
+        root.encoding shouldBe "utf-8"
+
+        val empty = AssetMimeResolver.resolveAppAsset("")!!
+        empty.assetPath shouldBe "msync/index.html"
+
+        val mjs = AssetMimeResolver.resolveAppAsset("/src/app.mjs")!!
+        mjs.assetPath shouldBe "msync/src/app.mjs"
+        mjs.mimeType shouldBe "application/javascript"
+
+        val wasm = AssetMimeResolver.resolveAppAsset("/wasm/msync_wasm_bg.wasm")!!
+        wasm.assetPath shouldBe "msync/wasm/msync_wasm_bg.wasm"
+        wasm.mimeType shouldBe "application/wasm"
+        wasm.encoding shouldBe null
+
+        val parentRelative = AssetMimeResolver.resolveAppAsset("/src/modules/../../../../packages/core-ts/src/index.mjs")!!
+        parentRelative.assetPath shouldBe "msync/packages/core-ts/src/index.mjs"
+        parentRelative.mimeType shouldBe "application/javascript"
+
+        AssetMimeResolver.resolveAppAsset("/bad\\path") shouldBe null
+        AssetMimeResolver.resolveAppAsset("/null\u0000byte") shouldBe null
+    }
+
+    @Test
+    fun `AssetMimeResolver keeps MSync and GLC OAuth hosts in-app and routes external links out`() {
+        AssetMimeResolver.isAppAssetUrl("https://msync-app.glcode.id/?code=abc&state=123") shouldBe true
+        AssetMimeResolver.isAppAssetUrl("https://account.glcode.id/oauth/authorize") shouldBe false
+
+        AssetMimeResolver.shouldLoadInWebView("https://msync-app.glcode.id/") shouldBe true
+        AssetMimeResolver.shouldLoadInWebView("https://account.glcode.id/oauth/authorize?client_id=x") shouldBe true
+        AssetMimeResolver.shouldLoadInWebView("https://panel.glcode.id/drive") shouldBe true
+        AssetMimeResolver.shouldLoadInWebView("https://msync.glcode.id/faq") shouldBe false
+        AssetMimeResolver.shouldLoadInWebView("https://github.com/glc-works/msync") shouldBe false
+        AssetMimeResolver.shouldLoadInWebView("http://msync-app.glcode.id/") shouldBe false
+    }
+
+    @Test
+    fun `NativeHttpClient validates URLs, headers, and private hosts strictly`() {
+        shouldThrow<IllegalArgumentException> {
+            NativeHttpClient.validateHttpUrl("javascript:alert(1)")
+        }
+        shouldThrow<IllegalArgumentException> {
+            NativeHttpClient.validateHttpUrl("https://example.com/\r\nX-Injected: 1")
+        }
+        shouldThrow<IllegalArgumentException> {
+            NativeHttpClient.validateHeader("Bad Header", "ok")
+        }
+        shouldThrow<IllegalArgumentException> {
+            NativeHttpClient.validateHeader("X-Test", "line1\r\nline2")
+        }
+
+        NativeHttpClient.isPrivateHost("localhost") shouldBe true
+        NativeHttpClient.isPrivateHost("127.0.0.1") shouldBe true
+        NativeHttpClient.isPrivateHost("192.168.1.50") shouldBe true
+        NativeHttpClient.isPrivateHost("100.64.0.1") shouldBe true
+        NativeHttpClient.isPrivateHost("169.254.169.254") shouldBe true
+        NativeHttpClient.isPrivateHost("api.example.com") shouldBe false
+        NativeHttpClient.isPrivateAddress(InetAddress.getByName("8.8.8.8")) shouldBe false
+        NativeHttpClient.isPrivateAddress(InetAddress.getByName("10.0.0.1")) shouldBe true
+        NativeHttpClient.isPrivateAddress(InetAddress.getByName("::1")) shouldBe true
+    }
+
+    @Test
+    fun `NativeHttpClient executes GET, POST, and WebDAV PROPFIND and enforces response size cap`() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/echo") { ex ->
+            val reqMethod = ex.requestMethod
+            val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+            val reply = "$reqMethod:$body".toByteArray(Charsets.UTF_8)
+            ex.responseHeaders.add("Content-Type", "text/plain; charset=utf-8")
+            ex.sendResponseHeaders(200, reply.size.toLong())
+            ex.responseBody.use { it.write(reply) }
+        }
+        server.createContext("/big") { ex ->
+            val reply = ByteArray(2048) { 'A'.code.toByte() }
+            ex.sendResponseHeaders(200, reply.size.toLong())
+            ex.responseBody.use { it.write(reply) }
+        }
+        server.start()
+        try {
+            val base = "http://127.0.0.1:${server.address.port}"
+            val client = NativeHttpClient(maxResponseBytes = 512)
+
+            val postResp = client.execute(
+                NativeFetchRequest(
+                    url = "$base/echo",
+                    method = "POST",
+                    headers = mapOf("Content-Type" to "text/plain"),
+                    bodyBase64 = Base64.getEncoder().encodeToString("hello-msync".toByteArray()),
+                ),
+            )
+            postResp.status shouldBe 200
+            String(Base64.getDecoder().decode(postResp.bodyBase64)) shouldBe "POST:hello-msync"
+
+            val propfindResp = client.execute(
+                NativeFetchRequest(
+                    url = "$base/echo",
+                    method = "PROPFIND",
+                    headers = mapOf("Depth" to "1"),
+                ),
+            )
+            propfindResp.status shouldBe 200
+            String(Base64.getDecoder().decode(propfindResp.bodyBase64)) shouldBe "PROPFIND:"
+
+            val capErr = shouldThrow<IOException> {
+                client.execute(NativeFetchRequest(url = "$base/big", method = "GET"))
+            }
+            capErr.message shouldContain "exceed"
+        } finally {
+            server.stop(0)
+        }
+    }
+}

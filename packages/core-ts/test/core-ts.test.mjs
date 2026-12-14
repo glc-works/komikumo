@@ -1015,3 +1015,34 @@ test("i18n provides complete EN/ID key parity and covers every data-i18n attribu
     assert.ok(key in TRANSLATIONS.id, `missing ID translation for data-i18n="${key}"`);
   }
 });
+
+test("detectDeviceDownloadRecommendation recognizes native Android runtime and assembleAndroidAssets bundles web+WASM cleanly", async () => {
+  const { existsSync, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { detectDeviceDownloadRecommendation } = await import("../../../apps/web/src/modules/runtime.mjs");
+  const { assembleAndroidAssets } = await import("../../../scripts/assemble-android-assets.mjs");
+
+  const nativeAndroid = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+    isNativeAndroid: true,
+    isNativeTauri: false,
+  });
+  assert.equal(nativeAndroid.os, "android");
+  assert.equal(nativeAndroid.isNativeApp, true);
+  assert.match(nativeAndroid.appName, /MSync Android/);
+
+  const outDir = join(tmpdir(), `msync-android-assets-test-${Date.now()}`);
+  try {
+    assembleAndroidAssets(outDir);
+    assert.equal(existsSync(join(outDir, "index.html")), true);
+    assert.equal(existsSync(join(outDir, "src/app.mjs")), true);
+    assert.equal(existsSync(join(outDir, "wasm/msync_wasm_bg.wasm")), true);
+    assert.equal(existsSync(join(outDir, "packages/core-ts/src/index.mjs")), true);
+    assert.equal(existsSync(join(outDir, "_redirects")), false);
+    assert.equal(existsSync(join(outDir, "_headers")), false);
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+});
+

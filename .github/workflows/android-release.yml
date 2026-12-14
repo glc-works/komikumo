@@ -1,6 +1,9 @@
-name: MSync Android APK & AAB (Archived — Unified in mihon-sync)
+name: Build MSync Android Experimental (APK & AAB)
 
 on:
+  push:
+    tags:
+      - "android-v*"
   workflow_dispatch:
 
 permissions:
@@ -9,16 +12,23 @@ permissions:
 jobs:
   android:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/android
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run core-ts tests, web syntax check & assemble Android web+WASM assets
+        run: |
+          npm test
+          npm run check:web
+          npm run build:android-assets
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
       - name: Decode release keystore (if configured)
         shell: bash
         env:
@@ -39,16 +49,15 @@ jobs:
             echo "::error::MSYNC_KEYSTORE_BASE64 secret is required for tagged android-v* releases."
             exit 1
           fi
-      - name: Fetch SHA-256-verified Rust msync-core v0.3.0 Android UniFFI libs
-        shell: bash
-        run: bash scripts/fetch-rust-core.sh
       - name: Run JVM unit tests & assemble Release APK + AAB
+        working-directory: apps/android
         env:
           MSYNC_KEYSTORE_PASSWORD: ${{ secrets.MSYNC_KEYSTORE_PASSWORD }}
           MSYNC_KEY_ALIAS: ${{ secrets.MSYNC_KEY_ALIAS }}
           MSYNC_KEY_PASSWORD: ${{ secrets.MSYNC_KEY_PASSWORD }}
         run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:bundleRelease --no-daemon
       - name: Audit merged Release manifest permissions
+        working-directory: apps/android
         run: |
           MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
           PERMS="$(grep "<uses-permission" "$MANIFEST" || true)"
@@ -56,6 +65,7 @@ jobs:
           ! echo "$PERMS" | grep -E "REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES|WRITE_EXTERNAL_STORAGE|shizuku"
       - name: Verify APK signature & extract public certificate SHA-256
         id: sig
+        working-directory: apps/android
         shell: bash
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
@@ -74,12 +84,13 @@ jobs:
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
       - name: Prepare release APK & AAB assets
         id: pkg
+        working-directory: apps/android
         shell: bash
         run: |
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != android-v* ]]; then
-            TAG="android-v0.3.0"
+            TAG="android-v0.4.0"
           fi
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
@@ -87,11 +98,9 @@ jobs:
           OUT_AAB="dist/msync-${TAG}.aab"
           cp "$APK_SRC" "$OUT_APK"
           cp "$AAB_SRC" "$OUT_AAB"
-          sha256sum "$OUT_APK" > "${OUT_APK}.sha256"
-          sha256sum "$OUT_AAB" > "${OUT_AAB}.sha256"
+          (cd dist && sha256sum "msync-${TAG}.apk" > "msync-${TAG}.apk.sha256")
+          (cd dist && sha256sum "msync-${TAG}.aab" > "msync-${TAG}.aab.sha256")
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "apk=${OUT_APK}" >> "$GITHUB_OUTPUT"
-          echo "aab=${OUT_AAB}" >> "$GITHUB_OUTPUT"
           ls -lh dist/
       - name: Upload APK & AAB artifacts
         uses: actions/upload-artifact@v4
@@ -100,21 +109,27 @@ jobs:
           path: |
             apps/android/dist/*
             apps/android/app/build/outputs/apk/debug/*.apk
-      - name: Publish GitHub Release on android-v* tag
+      - name: Publish GitHub Pre-Release on android-v* tag
         if: startsWith(github.ref, 'refs/tags/android-v')
+        working-directory: apps/android
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="${{ steps.pkg.outputs.tag }}"
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
-          NOTES="Production-signed clean native Android client (**id.glcode.msync**) powered by **Rust \`msync-core v0.3.0\` UniFFI + Tier-3 \`wasmi\` WASM Plugin Sandbox**:
-          - Embedded Rust \`libmsync_uniffi.so\` (arm64-v8a + armeabi-v7a) executing Tier-3 non-APK \`.wasm\` plugins inside a zero-JIT, zero-import, fuel- & memory-capped \`wasmi\` sandbox
+          NOTES="Experimental standalone **MSync Android** (**id.glcode.msync**) — installs side-by-side safely alongside **Mihon Sync** (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`).
+
+          ### Highlights
+          - Unified casual reader UI shared with MSync Web PWA & MSync Desktop (4-tab Home/Library/Browse/Search, bilingual \`ID | EN\`, 2-button onboarding, Popular/Latest auto-feed, Webtoon tap-to-hide + Next Chapter card)
+          - Native Android OkHttp CORS-free bridge with SSRF redirect protection for portable BYOR plugins, Suwayomi/Komga, and GLC Drive / WebDAV / S3 sync
+          - Built-in GLC Account OAuth2/PKCE auto-sync (\`drive.glcode.id/MihonSync\`), native Storage Access Framework file picker/export (\`.tachibk\`, \`.cbz\`), and native \`FLAG_SECURE\` privacy shield
           - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)
-          - Zero \`eu.kanade.tachiyomi.*\` code, zero \`PathClassLoader\`, zero \`Shizuku\`, zero Google Play Services
-          - Only 2 permissions: \`INTERNET\` and \`ACCESS_NETWORK_STATE\`
-          - 2-way Sync v1 (WebDAV & S3/R2 SigV4 + MSE2 120k), 2-way \`.tachibk\` backup import/export, offline Save \`.cbz\`, and Reader auto-resume + tap-zones + pinch-zoom"
+          - Minimal permissions: \`INTERNET\` and \`ACCESS_NETWORK_STATE\` only"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --title "MSync Android ${TAG}" --notes "$NOTES"
+            gh release create "$TAG" dist/* \
+              --prerelease \
+              --title "MSync Android ${TAG} (Experimental)" \
+              --notes "$NOTES"
           fi

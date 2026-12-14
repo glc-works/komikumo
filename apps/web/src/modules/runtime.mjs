@@ -71,9 +71,88 @@ export function getOnlineProviderBinding(work) {
   );
 }
 
+const pendingAndroidFetches = new Map();
+let androidFetchSeq = 0;
+
+function ensureAndroidBridgeCallback() {
+  if (typeof window === "undefined") return;
+  if (typeof window.__MSYNC_ANDROID_RESOLVE__ === "function") return;
+  window.__MSYNC_ANDROID_RESOLVE__ = (reqId, ok, payloadJson) => {
+    const entry = pendingAndroidFetches.get(reqId);
+    if (!entry) return;
+    pendingAndroidFetches.delete(reqId);
+    clearTimeout(entry.timer);
+    if (ok) {
+      try {
+        entry.resolve(JSON.parse(payloadJson));
+      } catch (err) {
+        entry.reject(new Error(`Invalid native Android response: ${err.message}`));
+      }
+    } else {
+      entry.reject(new Error(String(payloadJson || "Native Android fetch failed")));
+    }
+  };
+}
+
+export function isNativeAndroidRuntime() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      typeof window.__MSYNC_ANDROID_BRIDGE__?.nativeFetch === "function",
+  );
+}
+
+export function isNativeDesktopRuntime() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      (window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke),
+  );
+}
+
+export function isNativeAppRuntime() {
+  return isNativeDesktopRuntime() || isNativeAndroidRuntime();
+}
+
+function invokeAndroidNativeFetch(req) {
+  ensureAndroidBridgeCallback();
+  const reqId = `af_${++androidFetchSeq}_${Date.now().toString(36)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (pendingAndroidFetches.delete(reqId)) {
+        reject(new Error("Native Android HTTP request timed out"));
+      }
+    }, 65_000);
+    pendingAndroidFetches.set(reqId, { resolve, reject, timer });
+    try {
+      window.__MSYNC_ANDROID_BRIDGE__.nativeFetch(reqId, JSON.stringify(req));
+    } catch (err) {
+      pendingAndroidFetches.delete(reqId);
+      clearTimeout(timer);
+      reject(err);
+    }
+  });
+}
+
+function decodeNativeFetchResponse(resp) {
+  const rawBytes = Uint8Array.from(atob(resp.bodyBase64 || ""), (c) => c.charCodeAt(0));
+  const text = new TextDecoder().decode(rawBytes);
+  return {
+    ok: resp.status >= 200 && resp.status < 300,
+    status: resp.status,
+    text: async () => text,
+    json: async () => JSON.parse(text),
+    arrayBuffer: async () =>
+      rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength),
+    blob: async () => new Blob([rawBytes], { type: resp.contentType || "application/octet-stream" }),
+  };
+}
+
 export function getRuntimeHttpFetch() {
-  const tauriInvoke = window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke;
-  if (typeof tauriInvoke !== "function") {
+  const tauriInvoke =
+    typeof window !== "undefined"
+      ? window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke
+      : null;
+  const hasAndroidBridge = isNativeAndroidRuntime();
+  if (typeof tauriInvoke !== "function" && !hasAndroidBridge) {
     return window.fetch.bind(window);
   }
   return async (url, init = {}) => {
@@ -94,26 +173,18 @@ export function getRuntimeHttpFetch() {
     } else if (typeof init.body === "string") {
       bodyBase64 = bytesToBase64(new TextEncoder().encode(init.body));
     }
-    const resp = await tauriInvoke("msync_native_fetch", {
-      req: { url: String(url), method, headers, bodyBase64 },
-    });
-    const rawBytes = Uint8Array.from(atob(resp.bodyBase64 || ""), (c) => c.charCodeAt(0));
-    const text = new TextDecoder().decode(rawBytes);
-    return {
-      ok: resp.status >= 200 && resp.status < 300,
-      status: resp.status,
-      text: async () => text,
-      json: async () => JSON.parse(text),
-      arrayBuffer: async () =>
-        rawBytes.buffer.slice(rawBytes.byteOffset, rawBytes.byteOffset + rawBytes.byteLength),
-      blob: async () => new Blob([rawBytes], { type: resp.contentType || "application/octet-stream" }),
-    };
+    const req = { url: String(url), method, headers, bodyBase64 };
+    const resp =
+      typeof tauriInvoke === "function"
+        ? await tauriInvoke("msync_native_fetch", { req })
+        : await invokeAndroidNativeFetch(req);
+    return decodeNativeFetchResponse(resp);
   };
 }
 
 /**
  * Wraps an HTTP fetch function so browser-side Portable Plugin and page-image requests can route
- * through a user's personal HTTPS CORS Relay Worker without touching GLC Drive/OIDC or Tauri native fetch.
+ * through a user's personal HTTPS CORS Relay Worker without touching GLC Drive/OIDC or native HTTP.
  */
 export function createRelayAwareHttpFetch({ baseFetch, relayConfig, isNativeTauri = false }) {
   const relayUrl = String(relayConfig?.url || "").trim().replace(/\/+$/, "");
@@ -181,18 +252,11 @@ export function createRelayAwareHttpFetch({ baseFetch, relayConfig, isNativeTaur
   };
 }
 
-export function isNativeDesktopRuntime() {
-  return Boolean(
-    typeof window !== "undefined" &&
-      (window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke),
-  );
-}
-
 export function getPluginHttpFetch(relayConfig) {
   return createRelayAwareHttpFetch({
     baseFetch: getRuntimeHttpFetch(),
     relayConfig,
-    isNativeTauri: isNativeDesktopRuntime(),
+    isNativeTauri: isNativeAppRuntime(),
   });
 }
 
@@ -201,7 +265,20 @@ export function detectDeviceDownloadRecommendation({
   platform = typeof navigator !== "undefined" ? navigator.platform || "" : "",
   maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0,
   isNativeTauri = isNativeDesktopRuntime(),
+  isNativeAndroid = isNativeAndroidRuntime(),
 } = {}) {
+  if (isNativeAndroid) {
+    return {
+      os: "android",
+      osLabel: "Android",
+      isNativeApp: true,
+      hasNativeApp: true,
+      appName: "MSync Android (Experimental)",
+      ctaLabel: "Running Native App",
+      downloadUrl: "https://msync.glcode.id/download",
+      note: "Native Android HTTP is active — no browser CORS limits apply.",
+    };
+  }
   if (isNativeTauri) {
     return {
       os: "desktop",
@@ -224,10 +301,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Android",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "Mihon Sync for Android",
+      appName: "Mihon Sync & MSync Android",
       ctaLabel: "Download for Android",
       downloadUrl: "https://msync.glcode.id/download",
-      note: "Runs all .apk & portable sources natively with zero browser CORS limits.",
+      note: "Choose Mihon Sync (full Mihon + APK extensions) or MSync Android Experimental (CORS-free casual UI).",
     };
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || isIpadDesktopUa) {

@@ -1,6 +1,7 @@
 -keepattributes *Annotation*, InnerClasses, Signature
 -dontnote kotlinx.serialization.**
 
+# Preserve kotlinx.serialization generated serializers for NativeHttpClient DTOs
 -keep,includedescriptorclasses class id.glcode.msync.**$$serializer { *; }
 -keepclassmembers class id.glcode.msync.** {
     *** Companion;
@@ -9,9 +10,8 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Preserve JNA + UniFFI generated Rust FFI bindings (libmsync_uniffi.so)
--keep class com.sun.jna.** { *; }
--keep class * implements com.sun.jna.** { *; }
--keep class uniffi.msync_uniffi.** { *; }
--dontwarn com.sun.jna.**
--dontwarn java.awt.**
+# Preserve WebView @JavascriptInterface bridge methods under R8 minification
+-keepclassmembers class id.glcode.msync.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepattributes JavascriptInterface

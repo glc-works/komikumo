@@ -38,9 +38,11 @@ import { applyTranslationsToDocument, t } from "./i18n.mjs";
 import {
   VIEW_TITLES,
   bindingKey,
+  bytesToBase64,
   detectDeviceDownloadRecommendation,
   escapeHtml,
   getOnlineProviderBinding,
+  isNativeAppRuntime,
   sanitizeSafeImageUrl,
 } from "./modules/runtime.mjs";
 import { createReaderManager } from "./modules/readerManager.mjs";
@@ -109,6 +111,11 @@ function applyTheme(theme) {
   document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.themePick === normalized));
   });
+  try {
+    window.__MSYNC_ANDROID_BRIDGE__?.setThemeMode?.(normalized === "paper");
+  } catch {
+    // ignore outside native Android
+  }
   saveTheme(normalized);
 }
 
@@ -2653,13 +2660,23 @@ function bindEvents() {
     }
     try {
       const bytes = state.bridge.exportTachibkBytes(JSON.stringify(works), Date.now());
-      const blob = new Blob([bytes], { type: "application/gzip" });
-      const url = URL.createObjectURL(blob);
       const safeName = getActiveProfile().displayName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "profile";
       const dateStr = new Date().toISOString().slice(0, 10);
+      const filename = `msync-${safeName}-${dateStr}.tachibk`;
+      if (typeof window.__MSYNC_ANDROID_BRIDGE__?.saveExportFile === "function") {
+        window.__MSYNC_ANDROID_BRIDGE__.saveExportFile(
+          filename,
+          "application/gzip",
+          bytesToBase64(bytes),
+        );
+        showToast(`Choose where to save ${filename} (${(bytes.byteLength / 1024).toFixed(1)} KB)`);
+        return;
+      }
+      const blob = new Blob([bytes], { type: "application/gzip" });
+      const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `msync-${safeName}-${dateStr}.tachibk`;
+      a.download = filename;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -3109,12 +3126,21 @@ function bindEvents() {
   });
 
   // Privacy curtain & auto-lock on tab switch
+  const setNativePrivacyMode = (enabled) => {
+    try {
+      window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(Boolean(enabled));
+    } catch {
+      // ignore outside native Android
+    }
+  };
   $("btn-toggle-privacy-shield")?.addEventListener("click", () => {
     closeAccountSheet();
     document.body.classList.add("privacy-shield");
+    setNativePrivacyMode(true);
   });
   $("btn-dismiss-curtain")?.addEventListener("click", () => {
     document.body.classList.remove("privacy-shield");
+    setNativePrivacyMode(Boolean(state.session?.activeProfile?.flagSecure));
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && state.session) {
@@ -3243,6 +3269,48 @@ function bindEvents() {
       dismissOnboarding();
     }
   });
+
+  // Native Android back gesture / hardware back handler (returns true if consumed in-app)
+  window.__MSYNC_ANDROID_BACK__ = () => {
+    if (document.body.classList.contains("privacy-shield")) {
+      document.body.classList.remove("privacy-shield");
+      setNativePrivacyMode(Boolean(state.session?.activeProfile?.flagSecure));
+      return true;
+    }
+    const openModals = [
+      "modal-onboarding",
+      "modal-work-detail",
+      "modal-profile",
+      "modal-pin",
+      "modal-account",
+      "modal-reader-display",
+    ];
+    for (const id of openModals) {
+      const el = $(id);
+      if (el?.classList.contains("open")) {
+        if (id === "modal-onboarding") dismissOnboarding();
+        else if (id === "modal-account") closeAccountSheet();
+        else el.classList.remove("open");
+        return true;
+      }
+    }
+    const pluginDrawer = $("drawer-plugin-setup");
+    if (pluginDrawer && !pluginDrawer.hidden) {
+      pluginDrawer.hidden = true;
+      return true;
+    }
+    if (state.view === "reader") {
+      document.body.classList.remove("reader-chrome-hidden");
+      switchView(state.previousView || "library");
+      return true;
+    }
+    const startTab = loadStartTab();
+    if (state.view !== startTab) {
+      switchView(startTab);
+      return true;
+    }
+    return false;
+  };
 }
 
 function maybeShowFirstRunOnboarding() {
@@ -3263,7 +3331,7 @@ async function boot() {
   switchView(loadStartTab());
   loadAnchorCatalogOnce();
 
-  if ("serviceWorker" in navigator) {
+  if ("serviceWorker" in navigator && !isNativeAppRuntime()) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }
 
@@ -3274,6 +3342,11 @@ async function boot() {
       loadRegistry(),
       (privacyEnabled) => {
         if (!privacyEnabled) document.body.classList.remove("privacy-shield");
+        try {
+          window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(Boolean(privacyEnabled));
+        } catch {
+          // ignore outside native Android
+        }
       },
     );
     $("wasm-dot")?.classList.add("ready");

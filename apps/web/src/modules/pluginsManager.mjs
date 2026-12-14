@@ -29,6 +29,7 @@ import {
   getRuntimeHttpFetch,
   getPluginHttpFetch,
   isLikelyBrowserCorsOrNetworkError,
+  isNativeAppRuntime,
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
 
@@ -168,12 +169,12 @@ export function createPluginsManager(ctx) {
   }
 
   async function resolvePageUrlsForReader(pageUrls, authHeader, extraHeaders = null) {
-    const isTauri = Boolean(window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke);
+    const isNative = isNativeAppRuntime();
     const hasExtra = extraHeaders && Object.keys(extraHeaders).length > 0;
     const relayCfg = loadCorsRelayConfig();
     const useRelay = Boolean(relayCfg.enabled && relayCfg.url);
-    if (!authHeader && !isTauri && !hasExtra && !useRelay) return pageUrls;
-    const httpFetch = useRelay && !isTauri ? getPluginFetch() : getRuntimeHttpFetch();
+    if (!authHeader && !isNative && !hasExtra && !useRelay) return pageUrls;
+    const httpFetch = useRelay && !isNative ? getPluginFetch() : getRuntimeHttpFetch();
     const blobUrls = new Array(pageUrls.length);
     const concurrency = 4;
     let cursor = 0;

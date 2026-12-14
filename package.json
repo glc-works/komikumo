@@ -8,6 +8,7 @@
     "web": "node scripts/serve-web.mjs",
     "build:wasm": "bash scripts/build-wasm.sh",
     "build:desktop-dist": "node scripts/assemble-desktop-dist.mjs",
+    "build:android-assets": "node scripts/assemble-android-assets.mjs",
     "build:web-pages": "node scripts/build-web-pages.mjs",
     "check:web": "for f in apps/web/src/*.mjs apps/web/src/modules/*.mjs scripts/*.mjs; do node --check \"$f\" || exit 1; done"
   }
