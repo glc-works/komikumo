@@ -923,4 +923,61 @@ test("MsyncSyncClient syncs TRACK_UPSERT/TRACK_DELETE, non-secret webProviderCon
   assert.equal(second.peersSynced[0].unchanged, true);
 });
 
+test("detectDeviceDownloadRecommendation identifies Android, iOS/iPadOS, Windows, macOS, Linux, and Tauri native", async () => {
+  const {
+    detectDeviceDownloadRecommendation,
+    isLikelyBrowserCorsOrNetworkError,
+  } = await import("../../../apps/web/src/modules/runtime.mjs");
+
+  const android = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)",
+    isNativeTauri: false,
+  });
+  assert.equal(android.os, "android");
+  assert.equal(android.hasNativeApp, true);
+  assert.match(android.ctaLabel, /Android/);
+
+  const ipad = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+    platform: "MacIntel",
+    maxTouchPoints: 5,
+    isNativeTauri: false,
+  });
+  assert.equal(ipad.os, "ios");
+  assert.equal(ipad.hasNativeApp, false);
+
+  const mac = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6)",
+    platform: "MacIntel",
+    maxTouchPoints: 0,
+    isNativeTauri: false,
+  });
+  assert.equal(mac.os, "macos");
+  assert.match(mac.ctaLabel, /macOS/);
+
+  const win = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    platform: "Win32",
+    isNativeTauri: false,
+  });
+  assert.equal(win.os, "windows");
+  assert.match(win.ctaLabel, /Windows/);
+
+  const linux = detectDeviceDownloadRecommendation({
+    userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+    platform: "Linux x86_64",
+    isNativeTauri: false,
+  });
+  assert.equal(linux.os, "linux");
+  assert.match(linux.ctaLabel, /Linux/);
+
+  const nativeDesktop = detectDeviceDownloadRecommendation({ isNativeTauri: true });
+  assert.equal(nativeDesktop.isNativeApp, true);
+
+  assert.equal(isLikelyBrowserCorsOrNetworkError(new TypeError("Failed to fetch")), true);
+  assert.equal(isLikelyBrowserCorsOrNetworkError(new Error("HTTP 403 Forbidden")), true);
+  assert.equal(isLikelyBrowserCorsOrNetworkError(new Error("Invalid JSON manifest")), false);
+});
+
+
 

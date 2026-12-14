@@ -181,11 +181,127 @@ export function createRelayAwareHttpFetch({ baseFetch, relayConfig, isNativeTaur
   };
 }
 
+export function isNativeDesktopRuntime() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      (window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke),
+  );
+}
+
 export function getPluginHttpFetch(relayConfig) {
-  const isNativeTauri = Boolean(window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke);
   return createRelayAwareHttpFetch({
     baseFetch: getRuntimeHttpFetch(),
     relayConfig,
-    isNativeTauri,
+    isNativeTauri: isNativeDesktopRuntime(),
   });
 }
+
+export function detectDeviceDownloadRecommendation({
+  userAgent = typeof navigator !== "undefined" ? navigator.userAgent || "" : "",
+  platform = typeof navigator !== "undefined" ? navigator.platform || "" : "",
+  maxTouchPoints = typeof navigator !== "undefined" ? navigator.maxTouchPoints || 0 : 0,
+  isNativeTauri = isNativeDesktopRuntime(),
+} = {}) {
+  if (isNativeTauri) {
+    return {
+      os: "desktop",
+      osLabel: "Desktop",
+      isNativeApp: true,
+      hasNativeApp: true,
+      appName: "MSync Desktop",
+      ctaLabel: "Running Native App",
+      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      note: "Native HTTP is active — no browser CORS limits apply.",
+    };
+  }
+  const ua = String(userAgent || "").toLowerCase();
+  const plat = String(platform || "").toLowerCase();
+  const isIpadDesktopUa = (plat.includes("mac") || ua.includes("macintosh")) && Number(maxTouchPoints) > 1;
+
+  if (ua.includes("android")) {
+    return {
+      os: "android",
+      osLabel: "Android",
+      isNativeApp: false,
+      hasNativeApp: true,
+      appName: "Mihon Sync for Android",
+      ctaLabel: "Download for Android",
+      downloadUrl: "https://msync.glcode.id/download",
+      note: "Runs all .apk & portable sources natively with zero browser CORS limits.",
+    };
+  }
+  if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || isIpadDesktopUa) {
+    return {
+      os: "ios",
+      osLabel: "iOS / iPadOS",
+      isNativeApp: false,
+      hasNativeApp: false,
+      appName: "MSync for Desktop & Android",
+      ctaLabel: "See Apps for Desktop & Android",
+      downloadUrl: "https://msync.glcode.id/download",
+      note: "Safari on iOS blocks some third-party manga sites. Add MSync to Home Screen for offline CBZ & synced tracking, or read unrestricted on Desktop / Android.",
+    };
+  }
+  if (ua.includes("windows") || plat.includes("win")) {
+    return {
+      os: "windows",
+      osLabel: "Windows",
+      isNativeApp: false,
+      hasNativeApp: true,
+      appName: "MSync Desktop for Windows",
+      ctaLabel: "Download for Windows",
+      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+    };
+  }
+  if (ua.includes("mac os") || ua.includes("macintosh") || plat.includes("mac")) {
+    return {
+      os: "macos",
+      osLabel: "macOS",
+      isNativeApp: false,
+      hasNativeApp: true,
+      appName: "MSync Desktop for macOS",
+      ctaLabel: "Download for macOS",
+      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+    };
+  }
+  if (ua.includes("linux") || plat.includes("linux") || ua.includes("x11")) {
+    return {
+      os: "linux",
+      osLabel: "Linux",
+      isNativeApp: false,
+      hasNativeApp: true,
+      appName: "MSync Desktop for Linux",
+      ctaLabel: "Download for Linux",
+      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+    };
+  }
+  return {
+    os: "other",
+    osLabel: "your device",
+    isNativeApp: false,
+    hasNativeApp: true,
+    appName: "MSync App",
+    ctaLabel: "Download MSync App",
+    downloadUrl: "https://msync.glcode.id/download",
+    note: "Install the native MSync app for Android, Windows, macOS, or Linux to bypass browser CORS limits.",
+  };
+}
+
+export function isLikelyBrowserCorsOrNetworkError(err) {
+  const msg = String(err?.message || err || "").toLowerCase();
+  if (!msg) return false;
+  return (
+    msg.includes("failed to fetch") ||
+    msg.includes("load failed") ||
+    msg.includes("networkerror") ||
+    msg.includes("network request failed") ||
+    msg.includes("cors") ||
+    msg.includes("http 403") ||
+    msg.includes("cloudflare") ||
+    msg.includes("opaque")
+  );
+}
+

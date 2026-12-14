@@ -24,9 +24,11 @@ import {
   saveProfileInstalledPlugins,
 } from "../store.mjs";
 import {
+  detectDeviceDownloadRecommendation,
   escapeHtml,
   getRuntimeHttpFetch,
   getPluginHttpFetch,
+  isLikelyBrowserCorsOrNetworkError,
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
 
@@ -46,6 +48,38 @@ export function createPluginsManager(ctx) {
   const loadReaderChapter = (...args) => ctx.reader.loadReaderChapter(...args);
   const revokeReaderUrls = (...args) => ctx.reader.revokeReaderUrls(...args);
   const getPluginFetch = () => getPluginHttpFetch(loadCorsRelayConfig());
+
+  function hideBrowserLimitationBanner(target = "browse") {
+    const el = $(target === "detail" ? "detail-cors-banner" : "browser-limit-banner");
+    if (el) el.hidden = true;
+  }
+
+  function showBrowserLimitationBanner(target = "browse", err = null) {
+    if (err && !isLikelyBrowserCorsOrNetworkError(err)) return;
+    const rec = detectDeviceDownloadRecommendation();
+    if (rec.isNativeApp) return;
+    if (target === "detail") {
+      const banner = $("detail-cors-banner");
+      if (!banner) return;
+      if ($("detail-cors-banner-text")) $("detail-cors-banner-text").textContent = rec.note;
+      const cta = $("btn-detail-cors-cta");
+      if (cta) {
+        cta.textContent = rec.ctaLabel;
+        cta.href = rec.downloadUrl;
+      }
+      banner.hidden = false;
+      return;
+    }
+    const banner = $("browser-limit-banner");
+    if (!banner) return;
+    if ($("browser-limit-text")) $("browser-limit-text").textContent = rec.note;
+    const cta = $("btn-browser-limit-cta");
+    if (cta) {
+      cta.textContent = rec.ctaLabel;
+      cta.href = rec.downloadUrl;
+    }
+    banner.hidden = false;
+  }
 
   function hydrateProviderForm() {
     const cfg = loadProviderConfig();
@@ -230,11 +264,13 @@ export function createPluginsManager(ctx) {
       );
       showToast(`Streaming ${resolvedUrls.length} pages from ${providerType.toUpperCase()}`);
     } catch (err) {
+      showBrowserLimitationBanner("detail", err);
       showToast(`Failed to open online chapter: ${err.message}`);
     }
   }
 
   async function loadWorkOnlineChapters(work, binding) {
+    hideBrowserLimitationBanner("detail");
     const statusEl = $("detail-chapters-status");
     const listEl = $("detail-chapters-list");
     const loadBtn = $("btn-detail-load-chapters");
@@ -352,6 +388,7 @@ export function createPluginsManager(ctx) {
       });
     } catch (err) {
       statusEl.textContent = `Could not load chapters: ${err.message}`;
+      showBrowserLimitationBanner("detail", err);
     } finally {
       loadBtn.disabled = false;
     }
@@ -757,6 +794,7 @@ export function createPluginsManager(ctx) {
     } catch (err) {
       errEl.textContent = `Repo verification failed: ${err.message}`;
       errEl.hidden = false;
+      showBrowserLimitationBanner("browse", err);
     }
   }
 
@@ -855,6 +893,7 @@ export function createPluginsManager(ctx) {
         errEl.textContent = `Plugin install blocked: ${err.message}`;
         errEl.hidden = false;
       }
+      showBrowserLimitationBanner("browse", err);
     }
   }
 
@@ -1060,6 +1099,7 @@ export function createPluginsManager(ctx) {
     const query = $("plugin-search-query").value.trim();
     const errEl = $("plugin-error");
     errEl.hidden = true;
+    hideBrowserLimitationBanner("browse");
 
     if (!pluginId) {
       errEl.textContent = "Install or import a portable plugin first.";
@@ -1135,6 +1175,7 @@ export function createPluginsManager(ctx) {
     } catch (err) {
       errEl.textContent = `Plugin search failed: ${err.message}`;
       errEl.hidden = false;
+      showBrowserLimitationBanner("browse", err);
     }
   }
 

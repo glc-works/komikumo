@@ -35,6 +35,7 @@ import {
 import {
   VIEW_TITLES,
   bindingKey,
+  detectDeviceDownloadRecommendation,
   escapeHtml,
   getOnlineProviderBinding,
   sanitizeSafeImageUrl,
@@ -141,6 +142,30 @@ function openAccountSheet(subPane = "main") {
 
 function closeAccountSheet() {
   $("modal-account")?.classList.remove("open");
+}
+
+function openDownloadsModal() {
+  const modal = $("modal-downloads");
+  if (!modal) return;
+  const rec = detectDeviceDownloadRecommendation();
+  const targetPlatform =
+    rec.os === "android"
+      ? "android"
+      : rec.os === "windows" || rec.os === "macos" || rec.os === "linux" || rec.os === "desktop"
+        ? "desktop"
+        : "web";
+  modal.querySelectorAll("[data-download-platform]").forEach((row) => {
+    const plat = row.dataset.downloadPlatform;
+    const isRec = plat === targetPlatform;
+    row.classList.toggle("active", isRec);
+    const badge = row.querySelector("[data-rec-badge]");
+    if (badge) badge.hidden = !isRec;
+  });
+  const noteEl = $("downloads-recommended-note");
+  if (noteEl) {
+    noteEl.innerHTML = `Detected <strong>${escapeHtml(rec.osLabel)}</strong> — ${escapeHtml(rec.note)} · <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a>`;
+  }
+  modal.classList.add("open");
 }
 
 function switchView(rawViewId) {
@@ -1884,15 +1909,32 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   const loadBtn = $("btn-detail-load-chapters");
   if (loadBtn) loadBtn.hidden = !onlineBinding;
 
+  if ($("detail-cors-banner")) $("detail-cors-banner").hidden = true;
+
   const androidApkBinding = !onlineBinding
     ? (work.sourceBindings || []).find((b) => Number(b?.sourceId) > 0 && !b?.provider) || null
     : null;
   const apkNotice = $("detail-apk-notice");
   if (apkNotice) {
     apkNotice.hidden = !androidApkBinding;
-    const noticeText = $("detail-apk-notice-text");
-    if (androidApkBinding && noticeText) {
-      noticeText.textContent = `This title uses Android APK source #${androidApkBinding.sourceId}, which web browsers cannot execute directly. Add a Portable Plugin Repo or connect Suwayomi in Browse to stream chapters here.`;
+    if (androidApkBinding) {
+      const rec = detectDeviceDownloadRecommendation();
+      const noticeText = $("detail-apk-notice-text");
+      const nativeCta = $("btn-detail-native-cta");
+      if (noticeText) {
+        if (rec.os === "android") {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Read it natively in Mihon Sync for Android — your progress stays synced automatically.`;
+        } else if (rec.os === "ios") {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which Safari on iOS cannot run directly. Continue reading on Android or MSync Desktop.`;
+        } else {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which browsers cannot run directly. Read on Android or install ${rec.appName} for unrestricted reading.`;
+        }
+      }
+      if (nativeCta) {
+        nativeCta.hidden = rec.isNativeApp;
+        nativeCta.textContent = rec.os === "android" ? "Get Android App" : rec.ctaLabel;
+        nativeCta.href = rec.downloadUrl;
+      }
     }
   }
 
@@ -2338,6 +2380,8 @@ function bindEvents() {
     if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
   });
   const toggleServerDrawer = () => {
+    const details = $("browse-advanced-details");
+    if (details) details.open = true;
     const el = $("drawer-server-setup");
     if (el) el.hidden = !el.hidden;
   };
@@ -2345,6 +2389,15 @@ function bindEvents() {
   $("btn-browse-edit-server")?.addEventListener("click", toggleServerDrawer);
   $("btn-close-server-setup")?.addEventListener("click", () => {
     if ($("drawer-server-setup")) $("drawer-server-setup").hidden = true;
+  });
+  $("btn-browser-limit-devices")?.addEventListener("click", openDownloadsModal);
+  $("btn-browser-limit-advanced")?.addEventListener("click", () => {
+    const details = $("browse-advanced-details");
+    if (details) {
+      details.open = true;
+      details.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+    if ($("drawer-server-setup")) $("drawer-server-setup").hidden = false;
   });
 
   const browseLocalDrop = $("browse-local-dropzone");
@@ -2828,9 +2881,12 @@ function bindEvents() {
   // Profile & Stealth PIN events
   $("btn-open-downloads")?.addEventListener("click", () => {
     closeAccountSheet();
-    $("modal-downloads")?.classList.add("open");
+    openDownloadsModal();
   });
   $("btn-close-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.remove("open"));
+  $("modal-downloads")?.addEventListener("click", (ev) => {
+    if (ev.target === $("modal-downloads")) $("modal-downloads").classList.remove("open");
+  });
   $("btn-open-pin-pad")?.addEventListener("click", openPinModal);
   $("btn-pin-topbar")?.addEventListener("click", () => {
     closeAccountSheet();
@@ -2953,6 +3009,12 @@ function bindEvents() {
     });
     switchView("browse");
   });
+  const openDevicesFromDetail = () => {
+    detailModal?.classList.remove("open");
+    openDownloadsModal();
+  };
+  $("btn-detail-all-devices")?.addEventListener("click", openDevicesFromDetail);
+  $("btn-detail-cors-devices")?.addEventListener("click", openDevicesFromDetail);
   $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
     if ($("detail-dropdown")) $("detail-dropdown").hidden = true;

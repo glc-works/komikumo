@@ -246,11 +246,10 @@
               <button class="lib-tab" type="button" role="tab" data-browse-tab="local" aria-selected="false">Local / CBZ</button>
             </div>
 
-            <!-- Browse Pane 1: Online Sources (BYOR Plugins + Suwayomi/Komga) -->
+            <!-- Browse Pane 1: Online Sources (BYOR Plugins + Advanced Self-Hosted/Relay) -->
             <div id="browse-pane-online" class="stack" style="gap:18px;">
               <div class="browse-action-row">
                 <button class="btn btn-primary btn-sm" id="btn-toggle-plugin-setup" type="button">+ Add Plugin Repo</button>
-                <button class="btn btn-sm" id="btn-toggle-server-setup" type="button">Connect Suwayomi / Komga</button>
                 <label class="btn btn-sm btn-ghost" for="input-local-plugin-bundle">Import .msync-src.json</label>
                 <input id="input-local-plugin-bundle" type="file" accept=".json,.msync-src.json,application/json" hidden />
                 <button class="btn btn-sm btn-ghost" id="btn-plugin-refresh-repos" type="button">Refresh Repos</button>
@@ -281,69 +280,6 @@
                 <div class="profile-list" id="plugin-repo-list"></div>
               </div>
 
-              <!-- Collapsible: Connect Suwayomi or Komga Server -->
-              <div class="panel stack" id="drawer-server-setup" hidden>
-                <div class="row-between">
-                  <div>
-                    <h2 style="font-size:17px;">Connect Suwayomi or Komga Server</h2>
-                    <p class="muted" style="margin-bottom:0;">Read directly from your self-hosted manga server via MSync Reader.</p>
-                  </div>
-                  <button class="btn btn-ghost btn-sm" id="btn-close-server-setup" type="button">Close</button>
-                </div>
-                <div class="section-grid">
-                  <div class="field">
-                    <label for="prov-type">Provider</label>
-                    <select class="select" id="prov-type">
-                      <option value="suwayomi">Suwayomi (Tachidesk)</option>
-                      <option value="komga">Komga (CBZ / EPUB)</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label for="prov-url">Server Base URL</label>
-                    <input class="input" id="prov-url" placeholder="http://127.0.0.1:4567" />
-                  </div>
-                  <div class="field" id="prov-source-wrap">
-                    <label for="prov-source-id">Suwayomi Source ID</label>
-                    <input class="input" id="prov-source-id" value="0" />
-                  </div>
-                  <div class="field">
-                    <label for="prov-auth">Authorization Header (Optional)</label>
-                    <input class="input" id="prov-auth" type="password" placeholder="Optional" />
-                  </div>
-                </div>
-                <div class="row">
-                  <button class="btn btn-primary btn-sm" id="btn-prov-save" type="button">Save Config</button>
-                  <button class="btn btn-sm" id="btn-prov-list-sources" type="button">List Sources</button>
-                </div>
-                <div id="prov-sources-list" class="row" style="flex-wrap:wrap; gap:6px;" hidden></div>
-                <hr style="border:none; border-top:1px solid var(--hairline); margin:6px 0;" />
-                <div class="stack" style="gap:8px;">
-                  <div>
-                    <h3 style="font-size:15px; margin:0;">Browser CORS Relay (Optional)</h3>
-                    <p class="muted" style="font-size:12px; margin:2px 0 0;">Route Portable Plugins &amp; hotlink-protected chapter images in Safari/Chrome through your own Cloudflare Worker (<code>deploy/cors-relay/</code>). Desktop &amp; Android connect natively.</p>
-                  </div>
-                  <div class="section-grid">
-                    <div class="field">
-                      <label for="relay-url">Worker Relay URL</label>
-                      <input class="input" id="relay-url" placeholder="https://msync-cors-relay.you.workers.dev" />
-                    </div>
-                    <div class="field">
-                      <label for="relay-token">Relay Secret Token (Optional)</label>
-                      <input class="input" id="relay-token" type="password" placeholder="RELAY_SECRET" />
-                    </div>
-                  </div>
-                  <div class="row" style="gap:10px; flex-wrap:wrap;">
-                    <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-                      <input type="checkbox" id="relay-enabled" />
-                      <span>Enable Browser CORS Relay</span>
-                    </label>
-                    <button class="btn btn-primary btn-sm" id="btn-relay-save" type="button">Save Relay</button>
-                    <button class="btn btn-sm" id="btn-relay-test" type="button">Test Relay</button>
-                  </div>
-                  <div id="relay-status" class="muted mono" style="font-size:11.5px;" hidden></div>
-                </div>
-              </div>
-
               <!-- Installed Plugins Card -->
               <div class="panel stack" id="plugin-repo-panel">
                 <div class="row-between">
@@ -359,25 +295,105 @@
                   <button class="btn btn-primary btn-sm" id="btn-plugin-search" type="button">Search Plugin</button>
                 </div>
                 <div id="plugin-error" style="color:var(--accent); font-size:13px;" hidden></div>
-              </div>
-
-              <!-- Self-Hosted Server Quick Browse -->
-              <div class="panel stack">
-                <div class="row-between">
-                  <div>
-                    <h2 style="font-size:17px; margin:0;">Self-Hosted Server</h2>
-                    <span class="muted" id="browse-server-status" style="font-size:12.5px;">Suwayomi / Komga</span>
+                <div id="browser-limit-banner" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--accent);" hidden>
+                  <div style="min-width:0; flex:1;">
+                    <strong style="display:block; color:var(--ink); margin-bottom:2px;" id="browser-limit-title">Blocked by browser security (CORS)</strong>
+                    <span class="muted" id="browser-limit-text">This source blocks web browsers directly. Use the native MSync app for unrestricted reading — your library &amp; progress sync automatically.</span>
                   </div>
-                  <button class="btn btn-ghost btn-sm" id="btn-browse-edit-server" type="button">Configure</button>
+                  <div class="row" style="gap:6px; flex-wrap:wrap;">
+                    <a class="btn btn-primary btn-sm" id="btn-browser-limit-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+                    <button class="btn btn-sm" id="btn-browser-limit-devices" type="button">All Devices</button>
+                    <button class="btn btn-sm btn-ghost" id="btn-browser-limit-advanced" type="button">Advanced</button>
+                  </div>
                 </div>
-                <div class="row">
-                  <input class="input" id="prov-query" placeholder="Browse connected Suwayomi / Komga catalog…" style="flex:1 1 220px;" />
-                  <button class="btn btn-sm" id="btn-prov-search" type="button">Browse Server</button>
-                </div>
-                <div id="prov-error" style="color:var(--accent); font-size:13px;" hidden></div>
               </div>
 
               <div class="work-grid compact-grid" id="prov-results"></div>
+
+              <!-- Advanced Power-User Settings (folded by default so normal users never see server/relay complexity) -->
+              <details class="advanced-tools" id="browse-advanced-details">
+                <summary>Advanced: Self-Hosted Server (Suwayomi / Komga) &amp; Browser CORS Relay</summary>
+                <div class="stack" style="margin-top:12px; gap:14px;">
+                  <!-- Self-Hosted Server Quick Browse -->
+                  <div class="panel stack">
+                    <div class="row-between">
+                      <div>
+                        <h2 style="font-size:16px; margin:0;">Self-Hosted Server</h2>
+                        <span class="muted" id="browse-server-status" style="font-size:12.5px;">Suwayomi / Komga</span>
+                      </div>
+                      <button class="btn btn-ghost btn-sm" id="btn-browse-edit-server" type="button">Configure</button>
+                    </div>
+                    <div class="row">
+                      <input class="input" id="prov-query" placeholder="Browse connected Suwayomi / Komga catalog…" style="flex:1 1 220px;" />
+                      <button class="btn btn-sm" id="btn-prov-search" type="button">Browse Server</button>
+                    </div>
+                    <div id="prov-error" style="color:var(--accent); font-size:13px;" hidden></div>
+                  </div>
+
+                  <!-- Collapsible: Connect Suwayomi or Komga Server + BYO CORS Relay -->
+                  <div class="panel stack" id="drawer-server-setup">
+                    <div class="row-between">
+                      <div>
+                        <h2 style="font-size:16px;">Server &amp; Relay Configuration</h2>
+                        <p class="muted" style="margin-bottom:0; font-size:12.5px;">Optional for power users. Desktop &amp; Android apps connect natively without any server or relay.</p>
+                      </div>
+                      <button class="btn btn-ghost btn-sm" id="btn-close-server-setup" type="button">Hide</button>
+                    </div>
+                    <div class="section-grid">
+                      <div class="field">
+                        <label for="prov-type">Provider</label>
+                        <select class="select" id="prov-type">
+                          <option value="suwayomi">Suwayomi (Tachidesk)</option>
+                          <option value="komga">Komga (CBZ / EPUB)</option>
+                        </select>
+                      </div>
+                      <div class="field">
+                        <label for="prov-url">Server Base URL</label>
+                        <input class="input" id="prov-url" placeholder="http://127.0.0.1:4567" />
+                      </div>
+                      <div class="field" id="prov-source-wrap">
+                        <label for="prov-source-id">Suwayomi Source ID</label>
+                        <input class="input" id="prov-source-id" value="0" />
+                      </div>
+                      <div class="field">
+                        <label for="prov-auth">Authorization Header (Optional)</label>
+                        <input class="input" id="prov-auth" type="password" placeholder="Optional" />
+                      </div>
+                    </div>
+                    <div class="row">
+                      <button class="btn btn-primary btn-sm" id="btn-prov-save" type="button">Save Config</button>
+                      <button class="btn btn-sm" id="btn-prov-list-sources" type="button">List Sources</button>
+                    </div>
+                    <div id="prov-sources-list" class="row" style="flex-wrap:wrap; gap:6px;" hidden></div>
+                    <hr style="border:none; border-top:1px solid var(--hairline); margin:6px 0;" />
+                    <div class="stack" style="gap:8px;">
+                      <div>
+                        <h3 style="font-size:15px; margin:0;">Browser CORS Relay (Optional BYO Worker)</h3>
+                        <p class="muted" style="font-size:12px; margin:2px 0 0;">Route Portable Plugins &amp; hotlink-protected chapter images in Safari/Chrome through your own Cloudflare Worker (<code>deploy/cors-relay/</code>). Desktop &amp; Android connect natively.</p>
+                      </div>
+                      <div class="section-grid">
+                        <div class="field">
+                          <label for="relay-url">Worker Relay URL</label>
+                          <input class="input" id="relay-url" placeholder="https://msync-cors-relay.you.workers.dev" />
+                        </div>
+                        <div class="field">
+                          <label for="relay-token">Relay Secret Token (Optional)</label>
+                          <input class="input" id="relay-token" type="password" placeholder="RELAY_SECRET" />
+                        </div>
+                      </div>
+                      <div class="row" style="gap:10px; flex-wrap:wrap;">
+                        <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+                          <input type="checkbox" id="relay-enabled" />
+                          <span>Enable Browser CORS Relay</span>
+                        </label>
+                        <button class="btn btn-primary btn-sm" id="btn-relay-save" type="button">Save Relay</button>
+                        <button class="btn btn-sm" id="btn-relay-test" type="button">Test Relay</button>
+                      </div>
+                      <div id="relay-status" class="muted mono" style="font-size:11.5px;" hidden></div>
+                    </div>
+                  </div>
+                </div>
+              </details>
             </div>
 
             <!-- Browse Pane 2: Local / Offline CBZ -->
@@ -930,12 +946,26 @@
             <strong style="font-size:13.5px; color:var(--ink);">Chapters</strong>
             <button class="btn btn-sm btn-ghost" id="btn-detail-load-chapters" type="button" hidden>Load Online Chapters</button>
           </div>
-          <div id="detail-apk-notice" class="panel" style="padding:10px 12px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;" hidden>
+          <div id="detail-apk-notice" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;" hidden>
             <div style="min-width:0; flex:1;">
-              <strong style="display:block; color:var(--ink); margin-bottom:2px;">Synced from Android Mihon Sync</strong>
-              <span class="muted" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Add a Portable Plugin Repo or connect Suwayomi in Browse to stream chapters here.</span>
+              <strong style="display:block; color:var(--ink); margin-bottom:2px;" id="detail-apk-notice-title">Best read in the native app</strong>
+              <span class="muted" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Continue reading on your native MSync app — progress stays synced automatically.</span>
             </div>
-            <button class="btn btn-sm" id="btn-detail-open-browse" type="button">Open Browse</button>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <a class="btn btn-primary btn-sm" id="btn-detail-native-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+              <button class="btn btn-sm" id="btn-detail-all-devices" type="button">All Devices</button>
+              <button class="btn btn-sm btn-ghost" id="btn-detail-open-browse" type="button">Browse</button>
+            </div>
+          </div>
+          <div id="detail-cors-banner" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--accent);" hidden>
+            <div style="min-width:0; flex:1;">
+              <strong style="display:block; color:var(--ink); margin-bottom:2px;">Blocked by browser security (CORS)</strong>
+              <span class="muted" id="detail-cors-banner-text">This manga site blocks direct browser requests. Open it in the native MSync app for smooth, unrestricted reading.</span>
+            </div>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <a class="btn btn-primary btn-sm" id="btn-detail-cors-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+              <button class="btn btn-sm" id="btn-detail-cors-devices" type="button">All Devices</button>
+            </div>
           </div>
           <div id="detail-chapters-status" class="muted" style="font-size:12.5px;" hidden></div>
           <div id="detail-chapters-list" class="profile-list detail-chapters-list"></div>
@@ -1000,31 +1030,31 @@
       <div class="row-between">
         <div>
           <h3 id="downloads-title">Download MSync by Device</h3>
-          <div class="muted" style="font-size:12.5px;">All clients share Sync v1 &amp; MSE2 E2E encryption and Portable Non-APK BYOR plugins. · <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a></div>
+          <div class="muted" id="downloads-recommended-note" style="font-size:12.5px;">All clients share Sync v1 &amp; MSE2 E2E encryption and Portable Non-APK BYOR plugins. · <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a></div>
         </div>
         <button class="btn btn-ghost btn-sm" id="btn-close-downloads" type="button">Close</button>
       </div>
       <div class="profile-list">
-        <div class="profile-item">
+        <div class="profile-item" data-download-platform="android">
           <div style="min-width:0;">
-            <div style="font-weight:600; font-size:14px;">Android / Huawei EMUI — Mihon Sync (Rust Core v0.5.1)</div>
-            <div class="muted" style="font-size:12.5px;"><code>id.glcode.mihonsync</code> · Full Mihon UI + Rust <code>msync-core v0.5.1</code> + legacy <code>.apk</code> extensions + Multi-Profile Vault + No-GMS &amp; Clean APKs.</div>
+            <div style="font-weight:600; font-size:14px;">Android / Huawei EMUI — Mihon Sync <span class="tag-badge accent" data-rec-badge="android" hidden>Recommended</span></div>
+            <div class="muted" style="font-size:12.5px;"><code>id.glcode.mihonsync</code> · Zero CORS limits, native <code>.apk</code> &amp; Portable/Aidoku plugins, Multi-Profile Vault, No-GMS &amp; Clean APKs.</div>
           </div>
           <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download APK</a>
         </div>
-        <div class="profile-item">
+        <div class="profile-item" data-download-platform="desktop">
           <div style="min-width:0;">
-            <div style="font-weight:600; font-size:14px;">Web PWA (iOS, iPadOS, HarmonyOS, Browser)</div>
-            <div class="muted" style="font-size:12.5px;">You are running it now! Tap <strong>Share → Add to Home Screen</strong> for offline Rust WASM access.</div>
+            <div style="font-weight:600; font-size:14px;">Windows / macOS / Linux — MSync Desktop <span class="tag-badge accent" data-rec-badge="desktop" hidden>Recommended</span></div>
+            <div class="muted" style="font-size:12.5px;">Native HTTP (zero browser CORS/hotlink blocks) for BYOR portable plugins, offline CBZ, and instant GLC Drive cloud sync.</div>
+          </div>
+          <a class="btn btn-primary btn-sm" href="https://github.com/glc-works/msync/releases/latest" target="_blank" rel="noopener">Download Desktop</a>
+        </div>
+        <div class="profile-item" data-download-platform="web">
+          <div style="min-width:0;">
+            <div style="font-weight:600; font-size:14px;">iOS / iPadOS / Browser — Web PWA <span class="tag-badge sage" data-rec-badge="web" hidden>Active</span></div>
+            <div class="muted" style="font-size:12.5px;">Tap <strong>Share → Add to Home Screen</strong> on Safari for offline CBZ, synced library &amp; trackers. Some external manga sites block web browsers—use Android or Desktop for unrestricted reading.</div>
           </div>
           <span class="tag-badge sage">Active</span>
-        </div>
-        <div class="profile-item">
-          <div style="min-width:0;">
-            <div style="font-weight:600; font-size:14px;">Desktop Tauri v2 App (Linux / macOS / Windows)</div>
-            <div class="muted" style="font-size:12.5px;">CORS-free native HTTP (<code>msync_native_fetch</code>) with SSRF DNS pinning for BYOR plugins, Suwayomi/Komga, WebDAV, and S3.</div>
-          </div>
-          <a class="btn btn-sm" href="https://github.com/glc-works/msync/releases/latest" target="_blank" rel="noopener">Download</a>
         </div>
         <div class="profile-item">
           <div style="min-width:0;">
