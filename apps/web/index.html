@@ -26,42 +26,38 @@
         <img class="brand-mark" src="./icon.svg" alt="" />
         <div>
           <div class="brand-title">MSync</div>
-          <div class="brand-sub">Rust WASM Client</div>
+          <div class="brand-sub" data-i18n="brandSub">Cross-Platform Reader</div>
         </div>
       </div>
 
       <nav class="nav-list" id="desktop-nav">
         <button class="nav-btn" data-view="home" aria-current="page" id="nav-home">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg>
-          <span>Home</span>
+          <span data-i18n="navHome">Home</span>
         </button>
         <button class="nav-btn" data-view="library" id="nav-library">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-          <span>Library</span>
+          <span data-i18n="navLibrary">Library</span>
         </button>
         <button class="nav-btn" data-view="browse" id="nav-browse">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-          <span>Browse</span>
+          <span data-i18n="navBrowse">Browse</span>
         </button>
         <button class="nav-btn" data-view="search" id="nav-search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/></svg>
-          <span>Search</span>
+          <span data-i18n="navSearch">Search</span>
         </button>
       </nav>
 
       <div class="rail-footer">
-        <button class="profile-pill" id="btn-open-account-rail" title="Account, Cloud Sync &amp; Vault">
+        <button class="profile-pill" id="btn-open-account-rail" title="Account, Cloud Sync &amp; Settings">
           <div class="avatar-badge sm" id="rail-avatar-initial">M</div>
           <div class="profile-pill-meta">
             <span class="profile-pill-name" id="active-profile-name">Main</span>
-            <span class="profile-pill-ns mono" id="active-profile-ns">devices/</span>
+            <span class="profile-pill-ns" id="active-profile-ns">Offline</span>
           </div>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
-        <div class="wasm-status" id="wasm-status">
-          <span class="status-dot" id="wasm-dot"></span>
-          <span id="wasm-label">Loading Rust WASM…</span>
-        </div>
       </div>
     </aside>
 
@@ -73,7 +69,7 @@
           <span class="page-count-pill" id="topbar-subtitle" hidden></span>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-sm" id="btn-quick-lock" hidden>Lock Vault</button>
+          <button class="btn btn-sm" id="btn-quick-lock" hidden>Lock</button>
           <div class="library-topbar-tools" id="library-topbar-tools" hidden>
             <button class="topbar-icon-btn" id="btn-toggle-filter" type="button" aria-label="Filter, sort, and display" title="Filter, sort &amp; display">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
@@ -83,11 +79,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
             </button>
           </div>
-          <button class="sync-ring-btn" id="btn-topbar-sync" type="button" aria-label="Sync library now" title="Sync now (Cloud Sync)">
+          <button class="sync-ring-btn" id="btn-topbar-sync" type="button" aria-label="Sync library now" title="Sync now">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
             <span class="sync-ring-dot" id="topbar-sync-dot"></span>
           </button>
-          <button class="avatar-btn" id="btn-topbar-account" type="button" aria-label="Account, Sync and Settings" title="Account, Cloud Sync &amp; Settings">
+          <button class="avatar-btn" id="btn-topbar-account" type="button" aria-label="Account, Sync and Settings" title="Account &amp; Settings">
             <span id="topbar-avatar-initial">M</span>
           </button>
         </div>
@@ -100,25 +96,25 @@
             <!-- First-Run Onboarding (shown only when library is empty) -->
             <div class="home-onboarding" id="home-onboarding" hidden>
               <div class="home-onboard-head">
-                <span class="tag-badge accent">Local-First · Zero Server</span>
-                <h2>Pick up your manga on any screen.</h2>
-                <p class="muted">Sync your Mihon Sync library over GLC Drive, WebDAV, or S3/R2, import a <code>.tachibk</code> backup, or open local <code>.cbz</code> chapters right here.</p>
+                <span class="tag-badge accent" data-i18n="homeOnboardBadge">Free · Syncs Across Devices</span>
+                <h2 data-i18n="homeOnboardTitle">Pick up your comics on any screen.</h2>
+                <p class="muted" data-i18n="homeOnboardSub">Sign in to sync your library &amp; reading progress across phone and computer, add a comic source, or open local CBZ files.</p>
               </div>
               <div class="home-onboard-grid">
                 <button class="onboard-card" id="btn-home-setup-sync" type="button">
                   <div class="onboard-icon">↻</div>
-                  <strong>Connect Cloud Sync</strong>
-                  <span>Sync reading history &amp; vaults directly from Android Mihon Sync.</span>
-                </button>
-                <button class="onboard-card" id="btn-home-import-tachibk" type="button">
-                  <div class="onboard-icon">↑</div>
-                  <strong>Import .tachibk Backup</strong>
-                  <span>Restore your entire Mihon shelf &amp; chapter progress in seconds.</span>
+                  <strong data-i18n="homeCardSyncTitle">Sign in &amp; Sync Library</strong>
+                  <span data-i18n="homeCardSyncSub">Keep your comics, chapters, and reading history in sync across devices.</span>
                 </button>
                 <button class="onboard-card" id="btn-home-open-browse" type="button">
                   <div class="onboard-icon">◎</div>
-                  <strong>Browse Sources or .cbz</strong>
-                  <span>Add portable BYOR plugins, connect Suwayomi/Komga, or read local files.</span>
+                  <strong data-i18n="homeCardBrowseTitle">Add Comic Sources</strong>
+                  <span data-i18n="homeCardBrowseSub">Add a community source list or read local CBZ chapters right here.</span>
+                </button>
+                <button class="onboard-card" id="btn-home-import-tachibk" type="button">
+                  <div class="onboard-icon">↑</div>
+                  <strong data-i18n="homeCardImportTitle">Moving from Mihon?</strong>
+                  <span data-i18n="homeCardImportSub">Import your existing backup file (.tachibk) in seconds.</span>
                 </button>
               </div>
             </div>
@@ -128,8 +124,8 @@
               <!-- 1. Continue Reading Hero -->
               <section class="home-block" id="home-continue-block" aria-label="Continue Reading">
                 <div class="home-section-head">
-                  <h2>Continue Reading</h2>
-                  <button class="link-btn" id="btn-home-goto-library" type="button">Library ›</button>
+                  <h2 data-i18n="continueReading">Continue Reading</h2>
+                  <button class="link-btn" id="btn-home-goto-library" type="button"><span data-i18n="navLibrary">Library</span> ›</button>
                 </div>
                 <div class="continue-card" id="home-continue-card"></div>
               </section>
@@ -139,16 +135,16 @@
                 <div class="home-section-head">
                   <div class="home-seg" role="tablist" aria-label="Activity view">
                     <button class="home-seg-btn" type="button" role="tab" data-home-activity="updates" aria-selected="true">
-                      <span>Updates</span>
+                      <span data-i18n="updates">Updates</span>
                       <span class="home-seg-count" id="home-updates-count"></span>
                     </button>
                     <button class="home-seg-btn" type="button" role="tab" data-home-activity="history" aria-selected="false">
-                      <span>History</span>
+                      <span data-i18n="history">History</span>
                       <span class="home-seg-count" id="home-history-count"></span>
                     </button>
                   </div>
-                  <button class="link-btn" id="btn-home-check-updates" type="button">Check updates</button>
-                  <button class="link-btn" id="btn-home-clear-history" type="button" hidden>Clear history</button>
+                  <button class="link-btn" id="btn-home-check-updates" type="button" data-i18n="checkUpdates">Check updates</button>
+                  <button class="link-btn" id="btn-home-clear-history" type="button" data-i18n="clearHistory" hidden>Clear history</button>
                 </div>
                 <div class="activity-list" id="home-updates-list"></div>
                 <div class="activity-list" id="home-history-list" hidden></div>
@@ -158,8 +154,8 @@
               <section class="home-block" id="home-foryou-block" aria-label="For You">
                 <div class="home-section-head">
                   <div>
-                    <h2>For You</h2>
-                    <p class="home-sub">On-device collections &amp; picks based on your shelf — zero tracking.</p>
+                    <h2 data-i18n="forYou">For You</h2>
+                    <p class="home-sub" data-i18n="forYouSub">Collections &amp; picks built privately from your own library.</p>
                   </div>
                 </div>
                 <div class="collections-grid" id="home-collections-grid"></div>
@@ -177,16 +173,16 @@
         <section class="view" id="view-library" aria-label="Library">
           <div class="lib-tabs" id="library-tabs" role="tablist" aria-label="Library categories">
             <button class="lib-tab" data-status="all" role="tab" aria-selected="true">
-              <span>All</span><span class="lib-tab-count" data-tab-count="all"></span>
+              <span data-i18n="libAll">All</span><span class="lib-tab-count" data-tab-count="all"></span>
             </button>
             <button class="lib-tab" data-status="reading" role="tab" aria-selected="false">
-              <span>Reading</span><span class="lib-tab-count" data-tab-count="reading"></span>
+              <span data-i18n="libReading">Reading</span><span class="lib-tab-count" data-tab-count="reading"></span>
             </button>
             <button class="lib-tab" data-status="unread" role="tab" aria-selected="false">
-              <span>Unread</span><span class="lib-tab-count" data-tab-count="unread"></span>
+              <span data-i18n="libUnread">Unread</span><span class="lib-tab-count" data-tab-count="unread"></span>
             </button>
             <button class="lib-tab" data-status="completed" role="tab" aria-selected="false">
-              <span>Completed</span><span class="lib-tab-count" data-tab-count="completed"></span>
+              <span data-i18n="libCompleted">Completed</span><span class="lib-tab-count" data-tab-count="completed"></span>
             </button>
           </div>
 
@@ -197,11 +193,11 @@
             <div class="library-shelf">
               <div class="work-grid compact-grid" id="library-grid"></div>
               <div class="empty-state" id="library-empty" hidden>
-                <h3>Your library is empty</h3>
-                <p>Restore a Mihon <code>.tachibk</code> backup, connect Cloud Sync, or open a local <code>.cbz</code> archive.</p>
+                <h3 data-i18n="libEmptyTitle">Your library is empty</h3>
+                <p data-i18n="libEmptySub">Sign in to load your synced comics, add a comic source in Browse, or import a backup.</p>
                 <div class="row" style="justify-content:center;">
-                  <button class="btn btn-primary" id="btn-empty-migrate" type="button">Backup &amp; Restore</button>
-                  <button class="btn" id="btn-empty-reader" type="button">Open Local .cbz</button>
+                  <button class="btn btn-primary" id="btn-empty-migrate" type="button" data-i18n="accountBackup">Backup &amp; Import</button>
+                  <button class="btn" id="btn-empty-reader" type="button" data-i18n="browseLocal">Local Files</button>
                 </div>
               </div>
             </div>
@@ -238,61 +234,77 @@
           </div>
         </section>
 
-        <!-- VIEW 3: BROWSE (CALM 2-TAB: ONLINE SOURCES + LOCAL CBZ) -->
+        <!-- VIEW 3: BROWSE (CALM 2-TAB: SOURCES + LOCAL FILES) -->
         <section class="view" id="view-browse" aria-label="Browse Sources">
           <div class="editorial-wrap">
             <div class="lib-tabs" id="browse-tabs" role="tablist" aria-label="Browse sections">
-              <button class="lib-tab" type="button" role="tab" data-browse-tab="online" aria-selected="true">Online Sources</button>
-              <button class="lib-tab" type="button" role="tab" data-browse-tab="local" aria-selected="false">Local / CBZ</button>
+              <button class="lib-tab" type="button" role="tab" data-browse-tab="online" aria-selected="true" data-i18n="browseOnline">Sources</button>
+              <button class="lib-tab" type="button" role="tab" data-browse-tab="local" aria-selected="false" data-i18n="browseLocal">Local Files</button>
             </div>
 
-            <!-- Browse Pane 1: Online Sources (BYOR Plugins + Advanced Self-Hosted/Relay) -->
+            <!-- Browse Pane 1: Online Sources -->
             <div id="browse-pane-online" class="stack" style="gap:18px;">
               <div class="browse-action-row">
-                <button class="btn btn-primary btn-sm" id="btn-toggle-plugin-setup" type="button">+ Add Plugin Repo</button>
-                <label class="btn btn-sm btn-ghost" for="input-local-plugin-bundle">Import .msync-src.json</label>
-                <input id="input-local-plugin-bundle" type="file" accept=".json,.msync-src.json,application/json" hidden />
-                <button class="btn btn-sm btn-ghost" id="btn-plugin-refresh-repos" type="button">Refresh Repos</button>
+                <button class="btn btn-primary btn-sm" id="btn-toggle-plugin-setup" type="button" data-i18n="browseAddSource">+ Add Source</button>
+                <button class="btn btn-sm btn-ghost" id="btn-plugin-refresh-repos" type="button" data-i18n="browseRefresh">Refresh</button>
               </div>
 
-              <!-- Collapsible: Add Signed Plugin Repo -->
+              <!-- Collapsible: Add Comic Source (clean 1-field UX, Ed25519 & local JSON folded) -->
               <div class="panel stack" id="drawer-plugin-setup" hidden>
                 <div class="row-between">
                   <div>
-                    <h2 style="font-size:17px;">Add Signed Portable Plugin Repo (BYOR)</h2>
-                    <p class="muted" style="margin-bottom:0;">Zero bundled sites. Verified &amp; sandboxed inside Rust WASM (Ed25519 + SHA-256 + profile NSFW isolation).</p>
+                    <h2 style="font-size:17px;" data-i18n="browseSetupTitle">Add Comic Source</h2>
+                    <p class="muted" style="margin-bottom:0;" data-i18n="browseSetupSub">Paste a community source list URL (index.json) to start browsing comics.</p>
                   </div>
                   <button class="btn btn-ghost btn-sm" id="btn-close-plugin-setup" type="button">Close</button>
                 </div>
-                <div class="section-grid">
-                  <div class="field">
-                    <label for="plugin-repo-url">Repo Index URL (<code>https://…/index.json</code>)</label>
-                    <input class="input" id="plugin-repo-url" placeholder="https://community-repo.example.org/index.json" />
-                  </div>
-                  <div class="field">
-                    <label for="plugin-repo-key">Pinned Ed25519 Public Key Hex (Optional)</label>
-                    <input class="input mono" id="plugin-repo-key" placeholder="Auto-pinned on first verify" />
-                  </div>
+                <div class="row" style="gap:8px;">
+                  <input class="input" id="plugin-repo-url" placeholder="https://…/index.json" style="flex:1 1 260px;" />
+                  <button class="btn btn-primary btn-sm" id="btn-plugin-add-repo" type="button" data-i18n="browseSetupVerify">Add Source</button>
                 </div>
-                <div class="row">
-                  <button class="btn btn-primary btn-sm" id="btn-plugin-add-repo" type="button">Verify &amp; Add Repo</button>
-                </div>
+                <details class="advanced-tools" style="margin-top:2px;">
+                  <summary>Advanced options (signing key / local file)</summary>
+                  <div class="stack" style="margin-top:10px; gap:10px;">
+                    <div class="field">
+                      <label for="plugin-repo-key">Pinned Ed25519 Public Key Hex (Optional)</label>
+                      <input class="input mono" id="plugin-repo-key" placeholder="Auto-pinned on first verify" />
+                    </div>
+                    <div class="row">
+                      <label class="btn btn-sm" for="input-local-plugin-bundle">Import .msync-src.json file</label>
+                      <input id="input-local-plugin-bundle" type="file" accept=".json,.msync-src.json,application/json" hidden />
+                    </div>
+                  </div>
+                </details>
                 <div class="profile-list" id="plugin-repo-list"></div>
               </div>
 
-              <!-- Installed Plugins Card -->
+              <!-- Friendly Empty Guide (shown when 0 sources installed) -->
+              <div class="panel stack" id="browse-empty-guide" style="text-align:center; padding:26px 20px; gap:10px;" hidden>
+                <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">No comic sources added yet</h2>
+                <p class="muted" style="margin:0 auto; max-width:440px; font-size:13.5px;" data-i18n="browseEmptyGuideSub">MSync doesn't bundle comic websites. Paste a community source link once, and it syncs across all your devices.</p>
+                <div class="row" style="justify-content:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
+                  <button class="btn btn-primary btn-sm" id="btn-browse-empty-add" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
+                  <a class="btn btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
+                </div>
+              </div>
+
+              <!-- Installed Sources & Popular / Latest Feed Controls -->
               <div class="panel stack" id="plugin-repo-panel">
                 <div class="row-between">
-                  <h2 style="font-size:17px; margin:0;">Installed Portable Plugins</h2>
+                  <h2 style="font-size:17px; margin:0;" data-i18n="browseInstalledTitle">Your Comic Sources</h2>
                   <span class="muted" id="plugin-nsfw-badge" style="font-size:12px;"></span>
                 </div>
                 <div class="profile-list" id="plugin-installed-list"></div>
-                <div class="row">
-                  <select class="select" id="plugin-active-select" style="flex:0 1 220px;" aria-label="Active portable source plugin">
-                    <option value="">No plugin installed yet</option>
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <select class="select" id="plugin-active-select" style="flex:0 1 200px;" aria-label="Active comic source">
+                    <option value="">No source installed yet</option>
                   </select>
-                  <input class="input" id="plugin-search-query" placeholder="Browse selected plugin…" style="flex:1 1 200px;" />
-                  <button class="btn btn-primary btn-sm" id="btn-plugin-search" type="button">Search Plugin</button>
+                  <div class="mini-seg" role="group" aria-label="Browse feed">
+                    <button class="mini-seg-btn" type="button" data-plugin-feed="popular" aria-pressed="true" data-i18n="browsePopular">Popular</button>
+                    <button class="mini-seg-btn" type="button" data-plugin-feed="latest" aria-pressed="false" data-i18n="browseLatest">Latest</button>
+                  </div>
+                  <input class="input" id="plugin-search-query" placeholder="Search in this source…" style="flex:1 1 180px;" />
+                  <button class="btn btn-primary btn-sm" id="btn-plugin-search" type="button" data-i18n="browseSearchBtn">Search</button>
                 </div>
                 <div id="plugin-error" style="color:var(--accent); font-size:13px;" hidden></div>
                 <div id="browser-limit-banner" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--accent);" hidden>
@@ -302,7 +314,7 @@
                   </div>
                   <div class="row" style="gap:6px; flex-wrap:wrap;">
                     <a class="btn btn-primary btn-sm" id="btn-browser-limit-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
-                    <button class="btn btn-sm" id="btn-browser-limit-devices" type="button">All Devices</button>
+                    <button class="btn btn-sm" id="btn-browser-limit-devices" type="button" data-i18n="detailAllDevices">All Devices</button>
                     <button class="btn btn-sm btn-ghost" id="btn-browser-limit-advanced" type="button">Advanced</button>
                   </div>
                 </div>
@@ -570,10 +582,9 @@
           <span id="status-bar-sync">Local mode · Main (devices/)</span>
         </div>
         <div class="status-footer-right mono">
-          <span id="status-bar-core">msync-core v0.5.1</span>
-          <span class="status-sep">·</span>
+          <span id="status-bar-core" hidden>msync-core v0.5.1</span>
           <span id="status-bar-titles">0 titles</span>
-          <button class="status-link" id="btn-status-sync" type="button">Account &amp; Sync</button>
+          <button class="status-link" id="btn-status-sync" type="button" data-i18n="accountTitle">Account</button>
         </div>
       </footer>
     </main>
@@ -583,19 +594,19 @@
   <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile Navigation">
     <button data-view="home" aria-current="page" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"/></svg>
-      <span>Home</span>
+      <span data-i18n="navHome">Home</span>
     </button>
     <button data-view="library" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
-      <span>Library</span>
+      <span data-i18n="navLibrary">Library</span>
     </button>
     <button data-view="browse" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
-      <span>Browse</span>
+      <span data-i18n="navBrowse">Browse</span>
     </button>
     <button data-view="search" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7.5"/><line x1="20.5" y1="20.5" x2="16.4" y2="16.4"/></svg>
-      <span>Search</span>
+      <span data-i18n="navSearch">Search</span>
     </button>
   </nav>
 
@@ -605,7 +616,7 @@
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="account-header">
         <button class="btn btn-ghost btn-sm" id="btn-account-back" type="button" hidden>← Account</button>
-        <h3 id="account-sheet-title">Account</h3>
+        <h3 id="account-sheet-title" data-i18n="accountTitle">Account</h3>
         <button class="icon-close-circle" id="btn-close-account" type="button" aria-label="Close Account">×</button>
       </div>
 
@@ -615,45 +626,45 @@
           <div class="avatar-badge lg" id="account-avatar-initial">M</div>
           <div style="min-width:0; flex:1;">
             <div class="account-prof-name" id="account-profile-name">Main</div>
-            <div class="account-prof-sub" id="account-sync-subtitle">Local mode · devices/</div>
+            <div class="account-prof-sub" id="account-sync-subtitle">Offline</div>
           </div>
           <div class="row" style="gap:6px; flex-wrap:nowrap;">
-            <button class="btn btn-primary btn-sm" id="btn-account-glc-signin" type="button">Sign in</button>
+            <button class="btn btn-primary btn-sm" id="btn-account-glc-signin" type="button" data-i18n="accountSignIn">Sign in</button>
             <button class="btn btn-sm" id="btn-pin-topbar" type="button">PIN</button>
           </div>
         </div>
 
-        <div class="account-group-label">SYNC &amp; VAULT</div>
+        <div class="account-group-label">SYNC &amp; PRIVACY</div>
         <div class="account-group">
           <button class="account-row" type="button" data-account-sub="sync">
             <span class="account-row-icon">↻</span>
-            <span class="account-row-text">Cloud Sync</span>
-            <span class="account-row-meta" id="account-sync-badge">Local</span>
+            <span class="account-row-text" data-i18n="accountCloudSync">Cloud Sync</span>
+            <span class="account-row-meta" id="account-sync-badge">Offline</span>
             <span class="account-chev">›</span>
           </button>
           <button class="account-row" type="button" data-account-sub="vault">
             <span class="account-row-icon">⚿</span>
-            <span class="account-row-text">Profiles &amp; Stealth Vault</span>
+            <span class="account-row-text" data-i18n="accountProfiles">Profiles &amp; Privacy</span>
             <span class="account-row-meta" id="account-profiles-badge">1</span>
             <span class="account-chev">›</span>
           </button>
           <button class="account-row" type="button" id="btn-toggle-privacy-shield">
             <span class="account-row-icon">◌</span>
-            <span class="account-row-text">Privacy Shield Curtain</span>
+            <span class="account-row-text" data-i18n="accountHideScreen">Hide Screen (Privacy)</span>
             <span class="account-chev">›</span>
           </button>
         </div>
 
-        <div class="account-group-label">DATA &amp; BACKUP</div>
+        <div class="account-group-label">BACKUP</div>
         <div class="account-group">
           <button class="account-row" type="button" data-account-sub="backup">
             <span class="account-row-icon">↑</span>
-            <span class="account-row-text">Backup &amp; Restore (.tachibk)</span>
+            <span class="account-row-text" data-i18n="accountBackup">Backup &amp; Import</span>
             <span class="account-chev">›</span>
           </button>
           <button class="account-row" type="button" id="btn-export-tachibk">
             <span class="account-row-icon">↓</span>
-            <span class="account-row-text">Export Active Profile (.tachibk)</span>
+            <span class="account-row-text" data-i18n="accountExport">Export Backup</span>
             <span class="account-chev">›</span>
           </button>
         </div>
@@ -661,28 +672,35 @@
         <div class="account-group-label">PREFERENCES &amp; APPS</div>
         <div class="account-group">
           <div class="account-row static">
-            <span class="account-row-text">Start Screen</span>
-            <div class="mini-seg" role="group" aria-label="Default start screen">
-              <button class="mini-seg-btn" type="button" data-start-tab="home" aria-pressed="true">Home</button>
-              <button class="mini-seg-btn" type="button" data-start-tab="library" aria-pressed="false">Library</button>
+            <span class="account-row-text" data-i18n="accountLanguage">Language</span>
+            <div class="mini-seg" role="group" aria-label="Language">
+              <button class="mini-seg-btn" type="button" data-lang-pick="id" aria-pressed="false">ID</button>
+              <button class="mini-seg-btn" type="button" data-lang-pick="en" aria-pressed="true">EN</button>
             </div>
           </div>
           <div class="account-row static">
-            <span class="account-row-text">Appearance</span>
+            <span class="account-row-text" data-i18n="accountStartScreen">Start Screen</span>
+            <div class="mini-seg" role="group" aria-label="Default start screen">
+              <button class="mini-seg-btn" type="button" data-start-tab="home" aria-pressed="true" data-i18n="navHome">Home</button>
+              <button class="mini-seg-btn" type="button" data-start-tab="library" aria-pressed="false" data-i18n="navLibrary">Library</button>
+            </div>
+          </div>
+          <div class="account-row static">
+            <span class="account-row-text" data-i18n="accountAppearance">Theme</span>
             <div class="mini-seg" role="group" aria-label="Theme">
-              <button class="mini-seg-btn" type="button" data-theme-pick="charcoal" aria-pressed="true">Dark</button>
-              <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false">Light</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="charcoal" aria-pressed="true" data-i18n="accountDark">Dark</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false" data-i18n="accountLight">Light</button>
             </div>
           </div>
           <button class="account-row" type="button" id="btn-open-downloads">
             <span class="account-row-icon">⊞</span>
-            <span class="account-row-text">Get Android &amp; Desktop Apps</span>
+            <span class="account-row-text" data-i18n="accountApps">Get Android &amp; Desktop Apps</span>
             <span class="account-chev">›</span>
           </button>
         </div>
 
         <div class="account-foot-note">
-          <span class="mono" id="account-core-version">msync-core v0.5.1</span> · <a href="./privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
+          <span class="status-dot" id="wasm-dot" style="display:inline-block; vertical-align:middle; margin-right:4px;"></span><span id="wasm-label" class="mono">Engine ready</span> · <span class="mono" id="account-core-version">v0.5.1</span> · <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
         </div>
       </div>
 
@@ -694,7 +712,7 @@
             <div style="min-width:0;">
               <div class="row" style="gap:6px;">
                 <span class="status-dot ready"></span>
-                <strong style="font-size:14.5px;">GLC Drive Connected</strong>
+                <strong style="font-size:14.5px;" data-i18n="syncConnectedTitle">GLC Cloud Sync Active</strong>
               </div>
               <div class="muted" id="sync-glc-connected-email" style="font-size:13px; margin-top:2px; overflow:hidden; text-overflow:ellipsis;"></div>
             </div>
@@ -704,14 +722,14 @@
             </div>
           </div>
           <div class="row" style="gap:8px;">
-            <button class="btn btn-primary btn-sm" id="btn-sync-quick-pull" type="button" style="flex:1;">Sync Now</button>
-            <button class="btn btn-sm" id="btn-sync-quick-push" type="button" style="flex:1;">Push Backup</button>
+            <button class="btn btn-primary btn-sm" id="btn-sync-quick-pull" type="button" style="flex:1;" data-i18n="syncNowBtn">Sync Now</button>
+            <button class="btn btn-sm" id="btn-sync-quick-push" type="button" hidden>Push Backup</button>
           </div>
           <div class="row-between" style="font-size:12px; gap:8px; padding-top:4px; border-top:1px solid var(--hairline);">
-            <span class="muted">Live auto-sync active (30s head check)</span>
+            <span class="muted" data-i18n="syncLiveNote">Auto-syncs every 30s while open</span>
             <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; color:var(--ink);">
               <input type="checkbox" id="sync-update-alerts-toggle" />
-              <span>Chapter alerts</span>
+              <span data-i18n="syncChapterAlerts">New chapter alerts</span>
             </label>
           </div>
         </div>
@@ -1067,37 +1085,34 @@
     </div>
   </div>
 
-  <!-- First-Run Welcome Onboarding Sheet (Sign in GLC / Sign Up / Skip Local) -->
+  <!-- First-Run Welcome Onboarding Sheet (Clean 2-button casual onboarding) -->
   <div class="backdrop backdrop-sheet" id="modal-onboarding" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
     <div class="modal onboarding-modal stack">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="onboarding-body stack">
         <div class="onboarding-hero">
           <img class="onboarding-brand" src="./icon.svg" alt="MSync" width="52" height="52" />
-          <span class="tag-badge accent">Zero Lock-In · Cross-Device Sync</span>
-          <h3 id="onboarding-title">Welcome to MSync</h3>
-          <p class="onboarding-sub">Sign in with your GLC Account to sync your Mihon Sync library &amp; reading progress across Android, iOS, and Desktop—or skip and use 100% locally.</p>
+          <span class="tag-badge accent" data-i18n="onboardBadge">Read Anywhere · Auto-Sync</span>
+          <h3 id="onboarding-title" data-i18n="onboardTitle">Welcome to MSync</h3>
+          <p class="onboarding-sub" data-i18n="onboardSub">Sign in with your free GLC Account so your comics and reading progress stay synced across Android, Web, and Desktop.</p>
         </div>
 
         <div class="onboarding-actions stack">
-          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button">
+          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
             Sign in with GLC Account
           </button>
-          <a class="btn onboarding-btn-lg" id="btn-onboard-glc-signup" href="https://account.glcode.id/daftar" target="_blank" rel="noopener">
-            Create GLC Account ↗
+          <button class="btn onboarding-btn-lg" id="btn-onboard-skip" type="button" data-i18n="onboardSkip">
+            Continue without account
+          </button>
+        </div>
+
+        <div class="row" style="justify-content:center; gap:14px; flex-wrap:wrap; font-size:12.5px;">
+          <a class="link-btn" id="btn-onboard-glc-signup" href="https://account.glcode.id/daftar" target="_blank" rel="noopener" data-i18n="onboardCreateLink">
+            Create free GLC Account ↗
           </a>
+          <button class="link-btn" id="btn-onboard-tachibk" type="button" data-i18n="onboardMigrating">Moving from Mihon? Import backup</button>
+          <button class="link-btn" id="btn-onboard-byos" type="button" style="color:var(--ink-faint);" data-i18n="onboardCustomSync">Custom WebDAV / S3</button>
         </div>
-
-        <div class="onboarding-divider"><span>or start another way</span></div>
-
-        <div class="onboarding-alt-row">
-          <button class="btn btn-sm" id="btn-onboard-byos" type="button">Custom WebDAV / S3</button>
-          <button class="btn btn-sm" id="btn-onboard-tachibk" type="button">Import .tachibk</button>
-        </div>
-
-        <button class="onboarding-skip-btn" id="btn-onboard-skip" type="button">
-          Skip — Continue Locally
-        </button>
       </div>
     </div>
   </div>

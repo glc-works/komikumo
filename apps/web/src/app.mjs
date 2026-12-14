@@ -29,9 +29,12 @@ import {
   loadProfileTracks,
   loadUpdateAlertsConfig,
   saveUpdateAlertsConfig,
+  loadLanguage,
+  saveLanguage,
   loadProviderConfig,
   saveProviderConfig,
 } from "./store.mjs";
+import { applyTranslationsToDocument, t } from "./i18n.mjs";
 import {
   VIEW_TITLES,
   bindingKey,
@@ -109,6 +112,24 @@ function applyTheme(theme) {
   saveTheme(normalized);
 }
 
+function getLocalizedViewTitle(viewId) {
+  const lang = loadLanguage();
+  const keyMap = {
+    home: "navHome",
+    library: "navLibrary",
+    browse: "navBrowse",
+    search: "navSearch",
+  };
+  return keyMap[viewId] ? t(keyMap[viewId], lang) : VIEW_TITLES[viewId] || "MSync";
+}
+
+function applyLanguage(lang) {
+  const normalized = applyTranslationsToDocument(lang);
+  saveLanguage(normalized);
+  const titleEl = $("topbar-title");
+  if (titleEl) titleEl.textContent = getLocalizedViewTitle(state.activeView);
+}
+
 function syncStartTabControls() {
   const startTab = loadStartTab();
   document.querySelectorAll("[data-start-tab]").forEach((btn) => {
@@ -117,11 +138,12 @@ function syncStartTabControls() {
 }
 
 function setAccountSubPane(subPane = "main") {
+  const lang = loadLanguage();
   const panes = {
-    main: { el: $("account-pane-main"), title: "Account" },
-    sync: { el: $("account-pane-sync"), title: "Cloud Sync" },
-    vault: { el: $("account-pane-vault"), title: "Profiles & Vault" },
-    backup: { el: $("account-pane-backup"), title: "Backup & Restore" },
+    main: { el: $("account-pane-main"), title: t("accountTitle", lang) },
+    sync: { el: $("account-pane-sync"), title: t("accountCloudSync", lang) },
+    vault: { el: $("account-pane-vault"), title: t("accountProfiles", lang) },
+    backup: { el: $("account-pane-backup"), title: t("accountBackup", lang) },
   };
   const target = panes[subPane] ? subPane : "main";
   for (const [key, cfg] of Object.entries(panes)) {
@@ -186,6 +208,7 @@ function switchView(rawViewId) {
     document.body.classList.add("immersive-reader");
   } else {
     document.body.classList.remove("immersive-reader");
+    document.body.classList.remove("reader-chrome-hidden");
   }
 
   state.activeView = viewId;
@@ -199,14 +222,17 @@ function switchView(rawViewId) {
   });
 
   const titleEl = $("topbar-title");
-  if (titleEl) titleEl.textContent = VIEW_TITLES[viewId] || "MSync";
+  if (titleEl) titleEl.textContent = getLocalizedViewTitle(viewId);
   const tools = $("library-topbar-tools");
   if (tools) tools.hidden = viewId !== "library";
 
   renderTopbarSubtitle();
   if (viewId === "home") renderHome();
   else if (viewId === "search") renderSearchView();
-  else if (viewId === "browse") renderBrowseSummary();
+  else if (viewId === "browse") {
+    renderBrowseSummary();
+    if (typeof appCtx !== "undefined") appCtx?.plugins?.maybeAutoLoadBrowseFeed?.();
+  }
 }
 
 function getActiveProfile() {
@@ -254,9 +280,15 @@ function isSyncConfiguredForProfile(profileId) {
 function renderProfileHeader() {
   const active = getActiveProfile();
   const ns = state.session ? `${state.session.activeSyncDevicesPrefix}/` : "devices/";
+  const isConfigured = isSyncConfiguredForProfile(active.profileId);
+  const syncCfg = loadProfileSyncConfig(active.profileId);
   const initial = (active.displayName || "M").trim().charAt(0).toUpperCase() || "M";
   if ($("active-profile-name")) $("active-profile-name").textContent = active.displayName;
-  if ($("active-profile-ns")) $("active-profile-ns").textContent = ns;
+  if ($("active-profile-ns")) {
+    $("active-profile-ns").textContent = isConfigured
+      ? syncCfg.glcAccountEmail || "Cloud Sync"
+      : "Offline";
+  }
   if ($("sync-namespace-display")) $("sync-namespace-display").textContent = ns;
   if ($("btn-quick-lock")) $("btn-quick-lock").hidden = active.profileId === "default" || active.authPolicy === "NONE";
   if ($("topbar-avatar-initial")) $("topbar-avatar-initial").textContent = initial;
@@ -268,17 +300,16 @@ function renderProfileHeader() {
 
 function renderStatusFooter() {
   const active = getActiveProfile();
-  const ns = state.session ? `${state.session.activeSyncDevicesPrefix}/` : "devices/";
   const syncCfg = loadProfileSyncConfig(active.profileId);
   const backendMap = {
-    glc_drive: "GLC Drive",
-    glc: "GLC Drive",
+    glc_drive: "GLC Sync",
+    glc: "GLC Sync",
     webdav: "WebDAV",
     s3: "S3 / R2",
-    none: "Local mode",
+    none: "Offline",
   };
   const isConfigured = isSyncConfiguredForProfile(active.profileId);
-  const backendLabel = isConfigured ? backendMap[syncCfg.backend] || "Cloud Sync" : "Local mode";
+  const backendLabel = isConfigured ? backendMap[syncCfg.backend] || "Cloud Sync" : "Offline";
   const autoState = typeof appCtx !== "undefined" ? appCtx?.sync?.getAutoSyncState?.() : null;
   const syncPhaseLabel =
     autoState?.phase === "syncing"
@@ -290,8 +321,8 @@ function renderStatusFooter() {
   const syncText = $("status-bar-sync");
   if (syncText) {
     syncText.textContent = isConfigured
-      ? `${syncCfg.glcAccountEmail ? `${syncCfg.glcAccountEmail} · ` : ""}${backendLabel} · ${active.displayName}${syncPhaseLabel}`
-      : `${backendLabel} · ${active.displayName} (${ns})`;
+      ? `${syncCfg.glcAccountEmail ? `${syncCfg.glcAccountEmail} · ` : ""}${backendLabel}${syncPhaseLabel}`
+      : `${backendLabel} · ${active.displayName}`;
   }
   const syncDot = $("topbar-sync-dot");
   if (syncDot) syncDot.classList.toggle("configured", isConfigured);
@@ -299,11 +330,13 @@ function renderStatusFooter() {
   if (accSub) {
     accSub.textContent =
       isConfigured && syncCfg.glcAccountEmail
-        ? `${syncCfg.glcAccountEmail} · ${backendLabel}${syncPhaseLabel}`
-        : `${backendLabel} · ${ns}`;
+        ? `${syncCfg.glcAccountEmail}${syncPhaseLabel}`
+        : isConfigured
+          ? `${backendLabel}${syncPhaseLabel}`
+          : "Offline";
   }
   const accSyncBadge = $("account-sync-badge");
-  if (accSyncBadge) accSyncBadge.textContent = isConfigured ? backendLabel : "Local";
+  if (accSyncBadge) accSyncBadge.textContent = isConfigured ? backendLabel : "Offline";
   const accSignInBtn = $("btn-account-glc-signin");
   if (accSignInBtn) accSignInBtn.hidden = isConfigured;
   const accProfilesBadge = $("account-profiles-badge");
@@ -1935,6 +1968,10 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
         nativeCta.textContent = rec.os === "android" ? "Get Android App" : rec.ctaLabel;
         nativeCta.href = rec.downloadUrl;
       }
+      const findWebBtn = $("btn-detail-find-web");
+      if (findWebBtn) {
+        findWebBtn.hidden = loadProfileInstalledPlugins(profileId).length === 0;
+      }
     }
   }
 
@@ -2328,6 +2365,13 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll("[data-lang-pick]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyLanguage(btn.dataset.langPick === "id" ? "id" : "en");
+      showToast(btn.dataset.langPick === "id" ? "Bahasa diubah ke Indonesia" : "Language set to English");
+    });
+  });
+
   // Home Hub controls (Onboarding, Updates | History switcher, Clear history)
   $("btn-home-setup-sync")?.addEventListener("click", () => openAccountSheet("sync"));
   $("btn-home-import-tachibk")?.addEventListener("click", () => openAccountSheet("backup"));
@@ -2372,12 +2416,34 @@ function bindEvents() {
       renderBrowseSummary();
     });
   });
+  const openAddSourceDrawer = () => {
+    const el = $("drawer-plugin-setup");
+    if (el) {
+      el.hidden = false;
+      $("plugin-repo-url")?.focus();
+    }
+  };
   $("btn-toggle-plugin-setup")?.addEventListener("click", () => {
     const el = $("drawer-plugin-setup");
     if (el) el.hidden = !el.hidden;
   });
+  $("btn-browse-empty-add")?.addEventListener("click", openAddSourceDrawer);
   $("btn-close-plugin-setup")?.addEventListener("click", () => {
     if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
+  });
+  document.querySelectorAll("[data-plugin-feed]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.pluginFeed === "latest" ? "latest" : "popular";
+      document.querySelectorAll("[data-plugin-feed]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b === btn));
+      });
+      if ($("plugin-search-query")) $("plugin-search-query").value = "";
+      searchPortablePlugin({ mode });
+    });
+  });
+  $("plugin-active-select")?.addEventListener("change", () => {
+    const activeFeed = document.querySelector("[data-plugin-feed][aria-pressed='true']")?.dataset.pluginFeed || "popular";
+    searchPortablePlugin({ mode: activeFeed, silent: true });
   });
   const toggleServerDrawer = () => {
     const details = $("browse-advanced-details");
@@ -3009,6 +3075,19 @@ function bindEvents() {
     });
     switchView("browse");
   });
+  $("btn-detail-find-web")?.addEventListener("click", () => {
+    const title = state.detailWork?.canonicalTitle || "";
+    detailModal?.classList.remove("open");
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    switchView("browse");
+    if (title && $("plugin-search-query")) {
+      $("plugin-search-query").value = title;
+      searchPortablePlugin({ mode: "search" });
+    }
+  });
   const openDevicesFromDetail = () => {
     detailModal?.classList.remove("open");
     openDownloadsModal();
@@ -3076,7 +3155,7 @@ function bindEvents() {
   $("btn-glc-oauth-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
   $("btn-sync-quick-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
   $("btn-sync-quick-signout")?.addEventListener("click", signOutAndRevokeGlcOAuth);
-  $("btn-sync-quick-pull")?.addEventListener("click", () => pullSyncPeers());
+  $("btn-sync-quick-pull")?.addEventListener("click", triggerQuickSync);
   $("btn-sync-quick-push")?.addEventListener("click", pushSyncSnapshot);
   $("btn-account-glc-signin")?.addEventListener("click", () => {
     saveOnboardingSeen(true);
@@ -3177,6 +3256,7 @@ function maybeShowFirstRunOnboarding() {
 /* ---------- BOOTSTRAP ---------- */
 async function boot() {
   applyTheme(loadTheme());
+  applyLanguage(loadLanguage());
   syncStartTabControls();
   hydrateProviderForm();
   bindEvents();
@@ -3196,8 +3276,8 @@ async function boot() {
         if (!privacyEnabled) document.body.classList.remove("privacy-shield");
       },
     );
-    $("wasm-dot").classList.add("ready");
-    $("wasm-label").textContent = "Rust WASM Ready";
+    $("wasm-dot")?.classList.add("ready");
+    if ($("wasm-label")) $("wasm-label").textContent = "Engine ready";
     onActiveProfileChanged();
     renderStatusFooter();
     updateNormalizerLab();
@@ -3212,9 +3292,9 @@ async function boot() {
       checkOnlineChapterUpdates({ silent: true }).catch(() => {});
     }
   } catch (err) {
-    $("wasm-dot").classList.add("error");
-    $("wasm-label").textContent = `WASM load error`;
-    showToast(`Failed to load Rust WASM: ${err.message}`);
+    $("wasm-dot")?.classList.add("error");
+    if ($("wasm-label")) $("wasm-label").textContent = "Engine error";
+    showToast(`Failed to initialize reader engine: ${err.message}`);
   }
 }
 

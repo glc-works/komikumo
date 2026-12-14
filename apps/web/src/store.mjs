@@ -240,3 +240,17 @@ export function saveOnboardingSeen(seen = true) {
   if (seen) localStorage.setItem(ONBOARDING_SEEN_KEY, "1");
   else localStorage.removeItem(ONBOARDING_SEEN_KEY);
 }
+
+const LANG_KEY = "msync.v1.lang";
+
+export function loadLanguage() {
+  const saved = localStorage.getItem(LANG_KEY);
+  if (saved === "id" || saved === "en") return saved;
+  const navLang = typeof navigator !== "undefined" ? String(navigator.language || "").toLowerCase() : "";
+  return navLang.startsWith("id") || navLang.startsWith("in") ? "id" : "en";
+}
+
+export function saveLanguage(lang) {
+  localStorage.setItem(LANG_KEY, lang === "id" ? "id" : "en");
+}
+

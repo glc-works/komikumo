@@ -979,5 +979,39 @@ test("detectDeviceDownloadRecommendation identifies Android, iOS/iPadOS, Windows
   assert.equal(isLikelyBrowserCorsOrNetworkError(new Error("Invalid JSON manifest")), false);
 });
 
+test("i18n provides complete EN/ID key parity and covers every data-i18n attribute in apps/web/index.html", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { resolve } = await import("node:path");
+  const {
+    TRANSLATIONS,
+    detectDefaultLanguage,
+    normalizeLanguage,
+    t,
+  } = await import("../../../apps/web/src/i18n.mjs");
 
+  assert.equal(detectDefaultLanguage("id-ID"), "id");
+  assert.equal(detectDefaultLanguage("in-ID"), "id");
+  assert.equal(detectDefaultLanguage("en-US"), "en");
+  assert.equal(detectDefaultLanguage(""), "en");
+  assert.equal(normalizeLanguage("id"), "id");
+  assert.equal(normalizeLanguage("fr"), "en");
+  assert.equal(t("navLibrary", "id"), "Koleksi");
+  assert.equal(t("navLibrary", "en"), "Library");
+  assert.equal(t("unknownKey", "id"), "unknownKey");
 
+  const enKeys = Object.keys(TRANSLATIONS.en).sort();
+  const idKeys = Object.keys(TRANSLATIONS.id).sort();
+  assert.deepEqual(idKeys, enKeys, "TRANSLATIONS.id and TRANSLATIONS.en must have identical keys");
+
+  const html = readFileSync(resolve(process.cwd(), "apps/web/index.html"), "utf8");
+  const attrRe = /data-i18n(?:-placeholder)?="([^"]+)"/g;
+  const usedKeys = new Set();
+  for (const match of html.matchAll(attrRe)) {
+    usedKeys.add(match[1]);
+  }
+  assert.ok(usedKeys.size >= 30, "expected data-i18n attributes in apps/web/index.html");
+  for (const key of usedKeys) {
+    assert.ok(key in TRANSLATIONS.en, `missing EN translation for data-i18n="${key}"`);
+    assert.ok(key in TRANSLATIONS.id, `missing ID translation for data-i18n="${key}"`);
+  }
+});

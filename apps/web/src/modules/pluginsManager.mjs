@@ -693,36 +693,40 @@ export function createPluginsManager(ctx) {
       repoListEl.appendChild(apkCard);
     }
 
+    const emptyGuide = $("browse-empty-guide");
+    const repoPanel = $("plugin-repo-panel");
+    if (emptyGuide) emptyGuide.hidden = installed.length > 0;
+    if (repoPanel) repoPanel.hidden = installed.length === 0 && repos.length === 0;
+
     installedListEl.innerHTML = "";
     const prevSelected = selectEl.value;
     selectEl.innerHTML = "";
     if (!installed.length) {
-      installedListEl.innerHTML = `<div class="muted" style="font-size:13px;">No sandboxed non-APK plugins installed in this profile yet. Add a signed repo above or import a <code>.msync-src.json</code> bundle.</div>`;
+      installedListEl.innerHTML = `<div class="muted" style="font-size:13px;">Install a source from your added repo above to start browsing.</div>`;
       const opt = document.createElement("option");
       opt.value = "";
-      opt.textContent = "No plugin installed yet";
+      opt.textContent = "No source installed yet";
       selectEl.appendChild(opt);
     } else {
       for (const rec of installed) {
         const m = rec.manifest;
         const opt = document.createElement("option");
         opt.value = m.pluginId;
-        opt.textContent = `${m.name} (${String(m.lang || "all").toUpperCase()} • ${rec.kind === "wasm_sandbox" ? "WASM" : rec.kind === "declarative_html" ? "HTML" : "JSON"})`;
+        opt.textContent = `${m.name} (${String(m.lang || "all").toUpperCase()})`;
         selectEl.appendChild(opt);
 
         const row = document.createElement("div");
         row.className = "profile-item";
         row.innerHTML = `
           <div style="min-width:0;">
-            <div style="font-weight:600; font-size:13.5px;">${escapeHtml(m.name)} <span class="muted mono" style="font-weight:400; font-size:11.5px;">${escapeHtml(m.pluginId)} v${escapeHtml(m.version)}</span></div>
+            <div style="font-weight:600; font-size:13.5px;">${escapeHtml(m.name)}</div>
             <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
-              <span class="tag-badge sage">${rec.kind === "wasm_sandbox" ? "WASM Sandbox" : rec.kind === "declarative_html" ? "HTML Selectors" : "JSON API"}</span>
-              <span class="tag-badge mono">Hosts: ${escapeHtml((m.allowedHosts || []).join(", "))}</span>
-              <span class="tag-badge mono">SHA-256: ${escapeHtml(String(rec.sha256Hex || "").slice(0, 12))}…</span>
-              ${m.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">NSFW</span>` : ""}
+              <span class="tag-badge">${escapeHtml(String(m.lang || "all").toUpperCase())}</span>
+              <span class="tag-badge">v${escapeHtml(m.version)}</span>
+              ${m.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">18+</span>` : ""}
             </div>
           </div>
-          <button class="btn btn-sm btn-ghost" data-uninstall-plugin="1">Uninstall</button>
+          <button class="btn btn-sm btn-ghost" data-uninstall-plugin="1">Remove</button>
         `;
         row.querySelector("[data-uninstall-plugin]").addEventListener("click", () => {
           const next = loadProfileInstalledPlugins(profile.profileId).filter(
@@ -734,7 +738,7 @@ export function createPluginsManager(ctx) {
           saveProfileInstalledPluginTombstones(profile.profileId, tombstones);
           ctx.sync?.scheduleAutoPush?.("plugin_uninstall");
           renderPortablePluginsPanel();
-          showToast(`Uninstalled plugin "${m.name}"`);
+          showToast(`Removed "${m.name}"`);
         });
         installedListEl.appendChild(row);
       }
@@ -1093,24 +1097,36 @@ export function createPluginsManager(ctx) {
     };
   }
 
-  async function searchPortablePlugin() {
+  let autoLoadedBrowseKey = "";
+
+  async function searchPortablePlugin({ mode = "search", silent = false } = {}) {
     if (!state.bridge) return;
-    const pluginId = $("plugin-active-select").value;
-    const query = $("plugin-search-query").value.trim();
+    const pluginId = $("plugin-active-select")?.value || "";
+    const rawQuery = ($("plugin-search-query")?.value || "").trim();
+    const query = mode === "popular" || mode === "latest" ? "" : rawQuery;
     const errEl = $("plugin-error");
-    errEl.hidden = true;
+    if (errEl) errEl.hidden = true;
     hideBrowserLimitationBanner("browse");
 
     if (!pluginId) {
-      errEl.textContent = "Install or import a portable plugin first.";
-      errEl.hidden = false;
+      if (!silent && errEl) {
+        errEl.textContent = "Add and install a comic source first.";
+        errEl.hidden = false;
+      }
       return;
     }
     const pluginRec = getInstalledPluginRecord(pluginId);
     if (!pluginRec) {
-      errEl.textContent = `Plugin '${pluginId}' is not available in the active profile.`;
-      errEl.hidden = false;
+      if (!silent && errEl) {
+        errEl.textContent = `Source '${pluginId}' is not available in the active profile.`;
+        errEl.hidden = false;
+      }
       return;
+    }
+
+    const grid = $("prov-results");
+    if (grid) {
+      grid.innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:13px; padding:12px 4px;">Loading ${escapeHtml(pluginRec.manifest.name)}…</div>`;
     }
 
     try {
@@ -1118,16 +1134,23 @@ export function createPluginsManager(ctx) {
         bridge: state.bridge,
         httpFetch: getPluginFetch(),
       });
-      const res = await client.search({
-        bundle: pluginRec.bundle,
-        allowNsfw: activeProfileAllowsNsfw(),
-        query,
-        page: 1,
-      });
-      const grid = $("prov-results");
+      const res =
+        mode === "latest"
+          ? await client.latest({
+              bundle: pluginRec.bundle,
+              allowNsfw: activeProfileAllowsNsfw(),
+              page: 1,
+            })
+          : await client.search({
+              bundle: pluginRec.bundle,
+              allowNsfw: activeProfileAllowsNsfw(),
+              query,
+              page: 1,
+            });
+      if (!grid) return;
       grid.innerHTML = "";
       if (!res.items.length) {
-        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No results</h3><p>Plugin "${escapeHtml(pluginRec.manifest.name)}" returned 0 matching titles.</p></div>`;
+        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No results</h3><p>"${escapeHtml(pluginRec.manifest.name)}" returned 0 matching titles.</p></div>`;
         return;
       }
 
@@ -1144,8 +1167,8 @@ export function createPluginsManager(ctx) {
           <div class="work-title">${escapeHtml(item.title)}</div>
           <div class="work-sub">${escapeHtml(item.author || (item.canonicalTags || []).slice(0, 3).join(" • ") || pluginRec.manifest.lang.toUpperCase())}</div>
           <div class="row" style="margin-top:8px; gap:6px;">
-            <button class="btn btn-primary btn-sm" style="flex:1;" data-plugin-read="1">Chapters</button>
-            <button class="btn btn-sm" data-plugin-add="1">+ Add</button>
+            <button class="btn btn-primary btn-sm" style="flex:1;" data-plugin-read="1">Read</button>
+            <button class="btn btn-sm" data-plugin-add="1">+ Save</button>
           </div>
         `;
 
@@ -1156,11 +1179,11 @@ export function createPluginsManager(ctx) {
           setLibrary(result.works);
           renderLibrary();
           if (result.action === "linked") {
-            showToast(`Auto-linked "${item.title}" to existing "${result.target.canonicalTitle}"`);
+            showToast(`Linked "${item.title}" to "${result.target.canonicalTitle}"`);
           } else if (result.action === "suggested") {
-            showToast(`Added "${item.title}" — possible duplicate detected in Library`);
+            showToast(`Saved "${item.title}" — possible duplicate detected`);
           } else {
-            showToast(`Added "${item.title}" to ${getActiveProfile().displayName}`);
+            showToast(`Saved "${item.title}" to ${getActiveProfile().displayName}`);
           }
         });
 
@@ -1173,10 +1196,27 @@ export function createPluginsManager(ctx) {
         grid.appendChild(card);
       }
     } catch (err) {
-      errEl.textContent = `Plugin search failed: ${err.message}`;
-      errEl.hidden = false;
+      if (grid) grid.innerHTML = "";
+      if (errEl) {
+        errEl.textContent = `Could not load source: ${err.message}`;
+        errEl.hidden = false;
+      }
       showBrowserLimitationBanner("browse", err);
     }
+  }
+
+  function maybeAutoLoadBrowseFeed() {
+    if (!state.bridge) return;
+    const pluginId = $("plugin-active-select")?.value || "";
+    if (!pluginId) return;
+    const key = `${getActiveProfile().profileId}:${pluginId}`;
+    const grid = $("prov-results");
+    if (autoLoadedBrowseKey === key && grid && grid.children.length > 0) return;
+    autoLoadedBrowseKey = key;
+    document.querySelectorAll("[data-plugin-feed]").forEach((b) => {
+      b.setAttribute("aria-pressed", String(b.dataset.pluginFeed === "popular"));
+    });
+    searchPortablePlugin({ mode: "popular", silent: true }).catch(() => {});
   }
 
 
@@ -1331,6 +1371,7 @@ export function createPluginsManager(ctx) {
     importLocalPluginBundleFile,
     buildWorkFromPluginItem,
     searchPortablePlugin,
+    maybeAutoLoadBrowseFeed,
     checkOnlineChapterUpdates,
   };
 }

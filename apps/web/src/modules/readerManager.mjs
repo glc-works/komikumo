@@ -435,6 +435,7 @@ export function createReaderManager(ctx) {
     } else {
       $("reader-meta-badge").hidden = true;
     }
+    document.body.classList.remove("reader-chrome-hidden");
     updateChapterQueueButtons();
     renderReaderStage();
     maybePreloadNextChapter();
@@ -489,6 +490,45 @@ export function createReaderManager(ctx) {
         img.loading = i < 3 ? "eager" : "lazy";
         strip.appendChild(img);
       });
+
+      // Tap anywhere on the Webtoon strip (outside buttons) to toggle distraction-free chrome
+      strip.addEventListener("click", (ev) => {
+        if (ev.target.closest("button, a, .reader-next-chapter-card")) return;
+        document.body.classList.toggle("reader-chrome-hidden");
+      });
+
+      // Seamless Webtoon-style Next Chapter footer card at the end of the vertical strip
+      const q = state.reader.chapterQueue;
+      const idx = state.reader.chapterQueueIndex;
+      const nextItem = Array.isArray(q) && idx >= 0 && idx + 1 < q.length ? q[idx + 1] : null;
+      const chapterLabel = state.reader.meta?.chapterTitle || state.reader.title || "Chapter";
+      const endCard = document.createElement("div");
+      endCard.className = "reader-next-chapter-card";
+      endCard.innerHTML = nextItem
+        ? `
+          <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
+          <div class="reader-next-chapter-title">${escapeHtml(nextItem.chapter?.name || "Next Chapter")}</div>
+          <button class="btn btn-primary" data-reader-next-end="1" type="button" style="min-width:200px;">Next Chapter →</button>
+          <button class="btn btn-ghost btn-sm" data-reader-back-end="1" type="button">Back</button>
+        `
+        : `
+          <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
+          <div class="reader-next-chapter-title">You're all caught up!</div>
+          <button class="btn btn-primary" data-reader-back-end="1" type="button" style="min-width:180px;">Back to Library</button>
+        `;
+      endCard.querySelector("[data-reader-next-end]")?.addEventListener("click", () => {
+        state.reader.pageIndex = Math.max(0, urls.length - 1);
+        persistReaderProgress();
+        openQueuedChapter(idx + 1);
+      });
+      endCard.querySelector("[data-reader-back-end]")?.addEventListener("click", () => {
+        state.reader.pageIndex = Math.max(0, urls.length - 1);
+        persistReaderProgress();
+        document.body.classList.remove("reader-chrome-hidden");
+        switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "home");
+      });
+      strip.appendChild(endCard);
+
       stage.appendChild(strip);
     } else {
       const container = document.createElement("div");
@@ -515,6 +555,7 @@ export function createReaderManager(ctx) {
         });
         if (action === "next") stepReader(1);
         else if (action === "prev") stepReader(-1);
+        else document.body.classList.toggle("reader-chrome-hidden");
       });
       stage.appendChild(container);
     }
