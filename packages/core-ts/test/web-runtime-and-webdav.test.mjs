@@ -236,8 +236,119 @@ test("assembleDesktopDist bundles apps/web and packages/core-ts together for Tau
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "runtime.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "coverLoader.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "trackersManager.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "backupManager.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "migrationManager.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "index.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "migration.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "diagnostics.mjs")));
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });
   }
 });
+
+test("detectMissingChapters detects chapter gaps and ignores consecutive or fractional chapters", async () => {
+  const { detectMissingChapters } = await import("../src/index.mjs");
+  assert.equal(detectMissingChapters(12, 13), null);
+  assert.equal(detectMissingChapters(12, 12.5), null);
+  assert.equal(detectMissingChapters(12.5, 13), null);
+  assert.equal(detectMissingChapters(null, 14), null);
+  assert.deepEqual(detectMissingChapters(12, 15), {
+    missingCount: 2,
+    from: 12,
+    to: 15,
+    firstMissing: 13,
+    lastMissing: 14,
+  });
+});
+
+test("matchChaptersForMigration transfers read state, bookmarks, and infers watermark", async () => {
+  const { matchChaptersForMigration } = await import("../src/index.mjs");
+  const oldChapters = [
+    { chapterNumber: 1, chapterName: "Ch. 1 Dawn", read: true, bookmark: false, page: 18 },
+    { chapterNumber: 3, chapterName: "Ch. 3 Awakening", read: true, bookmark: true, page: 22 },
+    { chapterNumber: 4, chapterName: "Ch. 4 Horizon", read: false, bookmark: false, page: 5 },
+  ];
+  const newChapters = [
+    { chapterNumber: 1, name: "Chapter 1" },
+    { chapterNumber: 2, name: "Chapter 2" },
+    { chapterNumber: 3, name: "Chapter 3" },
+    { chapterNumber: 4, name: "Chapter 4" },
+    { chapterNumber: 5, name: "Chapter 5" },
+  ];
+  const report = matchChaptersForMigration(oldChapters, newChapters);
+  assert.equal(report.oldCount, 3);
+  assert.equal(report.newCount, 5);
+  assert.equal(report.matchedReadCount, 3);
+  assert.equal(report.matchedBookmarkCount, 1);
+  assert.equal(report.chapterDelta, 1);
+  assert.equal(report.matched[1].matchedBy, "highest_read_watermark");
+  assert.equal(report.matched[1].read, true);
+  assert.equal(report.matched[2].bookmark, true);
+  assert.equal(report.matched[3].page, 5);
+  assert.equal(report.matched[4].read, false);
+});
+
+test("filterAndSortChapters filters unread/downloaded/bookmarked and toggles sort order", async () => {
+  const { filterAndSortChapters } = await import("../src/index.mjs");
+  const list = [
+    { chapterNumber: 1, originalIndex: 2, read: true, downloaded: true, bookmark: false },
+    { chapterNumber: 2, originalIndex: 1, read: false, downloaded: true, bookmark: true },
+    { chapterNumber: 3, originalIndex: 0, read: false, downloaded: false, bookmark: false },
+  ];
+  assert.deepEqual(
+    filterAndSortChapters(list, { filter: "unread", sort: "asc" }).map((c) => c.chapterNumber),
+    [2, 3],
+  );
+  assert.deepEqual(
+    filterAndSortChapters(list, { filter: "downloaded", sort: "desc" }).map((c) => c.chapterNumber),
+    [2, 1],
+  );
+  assert.deepEqual(
+    filterAndSortChapters(list, { filter: "bookmarked", sort: "desc" }).map((c) => c.chapterNumber),
+    [2],
+  );
+});
+
+test("computeGridWindow slices large libraries cleanly into incremental batches", async () => {
+  const { computeGridWindow } = await import("../src/index.mjs");
+  assert.deepEqual(computeGridWindow({ totalItems: 250, renderedCount: 0, batchSize: 96 }), {
+    start: 0,
+    end: 96,
+    remaining: 154,
+    hasMore: true,
+  });
+  assert.deepEqual(computeGridWindow({ totalItems: 250, renderedCount: 192, batchSize: 96 }), {
+    start: 192,
+    end: 250,
+    remaining: 0,
+    hasMore: false,
+  });
+});
+
+test("formatSyncDiagnostics renders Mihon-compatible plain-text diagnostics", async () => {
+  const { formatSyncDiagnostics } = await import("../src/index.mjs");
+  const text = formatSyncDiagnostics({
+    appVersion: "0.9.0",
+    platform: "android",
+    flavor: "full",
+    backend: "glc_drive",
+    accountEmail: "dexa@glmail.id",
+    deviceId: "web-abc123",
+    endpoint: "/apps/mihon-sync-efd3f074",
+    autoSyncEnabled: true,
+    headSeq: 42,
+    libraryCount: 120,
+    progressCount: 980,
+    offlineChaptersCount: 14,
+    autoBackupsCount: 3,
+    incognitoMode: true,
+    peers: ["mihon-pixel8"],
+  });
+  assert.match(text, /MSync Diagnostics/);
+  assert.match(text, /0\.9\.0 \(android\/full\)/);
+  assert.match(text, /Backend: GLC_DRIVE/);
+  assert.match(text, /Local headSeq: 42/);
+  assert.match(text, /Incognito mode: ON/);
+  assert.match(text, /Peers: mihon-pixel8/);
+});
+

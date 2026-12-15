@@ -3,6 +3,7 @@ import {
   KomgaProvider,
   SourcePluginClient,
   wrapFetchWithPluginAuth,
+  filterAndSortChapters,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -468,79 +469,208 @@ export function createPluginsManager(ctx) {
       };
       state.refreshDetailChapterDownloads = refreshChapterRowButtons;
 
-      chapters.forEach((ch, chIdx) => {
-        let badgeText = "";
-        if (state.bridge) {
+      const profileId = getActiveProfile().profileId;
+      const mSource = Number(binding.sourceId) || 0;
+      const mUrl = String(binding.url || binding.mangaId || binding.seriesId || "");
+      const makeChapterKey = (ch) => {
+        const chUrl = String(ch.url || ch.id || ch.bookId || ch.chapterIndex || "");
+        const chName = String(ch.name || `Ch. ${ch.chapterNumber ?? "?"}`);
+        return mUrl ? `${mSource}|${mUrl}|${chUrl || chName}` : `${work.canonicalTitle} — ${chName}`;
+      };
+
+      const normalizedEntries = chapters.map((ch, originalIndex) => {
+        let parsedNum = typeof ch.chapterNumber === "number" && Number.isFinite(ch.chapterNumber) ? ch.chapterNumber : null;
+        if (parsedNum === null && state.bridge) {
           try {
             const parsed = unwrapEnvelope(state.bridge.parseChapterNumber(ch.name, ch.chapterNumber));
             if (typeof parsed?.number === "number" && Number.isFinite(parsed.number)) {
-              badgeText = `Ch. ${parsed.number}`;
+              parsedNum = parsed.number;
             }
           } catch {
             // ignore
           }
         }
-        if (!badgeText && typeof ch.chapterNumber === "number" && Number.isFinite(ch.chapterNumber)) {
-          badgeText = `Ch. ${ch.chapterNumber}`;
+        return { ch, originalIndex, key: makeChapterKey(ch), chapterNumber: parsedNum };
+      });
+
+      let chapterFilter = state.detailChapterFilter || "all";
+      let chapterSort = state.detailChapterSort || "desc";
+
+      const renderFilteredChapters = () => {
+        const progressMap = loadProfileProgress(profileId);
+        chapterButtons.length = 0;
+        listEl.innerHTML = "";
+
+        const toolbar = document.createElement("div");
+        toolbar.className = "detail-chapter-toolbar";
+        toolbar.innerHTML = `
+          <div class="row" style="gap:4px; flex-wrap:wrap;">
+            ${[
+              ["all", "All"],
+              ["unread", "Unread"],
+              ["downloaded", "Offline"],
+              ["bookmarked", "★ Saved"],
+            ]
+              .map(
+                ([val, label]) =>
+                  `<button class="chip-tab${chapterFilter === val ? " active" : ""}" type="button" data-ch-filter="${val}" style="padding:4px 10px; font-size:11.5px;">${label}</button>`,
+              )
+              .join("")}
+          </div>
+          <button class="btn btn-sm btn-ghost" type="button" data-ch-sort="1" title="Toggle chapter sort order">${chapterSort === "asc" ? "Oldest ↑" : "Newest ↓"}</button>
+        `;
+        toolbar.querySelectorAll("[data-ch-filter]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            chapterFilter = btn.dataset.chFilter || "all";
+            state.detailChapterFilter = chapterFilter;
+            renderFilteredChapters();
+          });
+        });
+        toolbar.querySelector("[data-ch-sort]")?.addEventListener("click", () => {
+          chapterSort = chapterSort === "asc" ? "desc" : "asc";
+          state.detailChapterSort = chapterSort;
+          renderFilteredChapters();
+        });
+        listEl.appendChild(toolbar);
+
+        const enriched = normalizedEntries.map((item) => {
+          const p = progressMap[item.key] || progressMap[`${work.canonicalTitle} — ${item.ch.name}`] || {};
+          const dlState = ctx.downloads?.getChapterDownloadState?.(work.canonicalTitle, item.ch);
+          return {
+            ...item,
+            read: Boolean(p.read || item.ch.read),
+            bookmark: Boolean(p.bookmark),
+            downloaded: Boolean(dlState?.downloaded),
+          };
+        });
+
+        const visible = filterAndSortChapters(enriched, { filter: chapterFilter, sort: chapterSort });
+        if (!visible.length) {
+          const emptyNote = document.createElement("div");
+          emptyNote.className = "muted";
+          emptyNote.style.cssText = "font-size:12.5px; padding:10px 4px;";
+          emptyNote.textContent = "No chapters match this filter.";
+          listEl.appendChild(emptyNote);
+          return;
         }
 
-        const row = document.createElement("div");
-        row.className = "profile-item";
-        row.innerHTML = `
-          <div style="min-width:0; flex:1;">
-            <div style="font-weight:600; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</div>
-            <div class="row" style="margin-top:4px; gap:6px;">
-              ${badgeText ? `<span class="tag-badge">${escapeHtml(badgeText)}</span>` : ""}
-              ${ch.scanlator ? `<span class="tag-badge">${escapeHtml(ch.scanlator)}</span>` : ""}
-              ${ch.pageCount ? `<span class="tag-badge">${ch.pageCount} pages</span>` : ""}
-              ${ch.read ? `<span class="tag-badge sage">Read</span>` : ""}
+        for (const entry of visible) {
+          const { ch, originalIndex: chIdx, key, chapterNumber, read, bookmark } = entry;
+          const badgeText = chapterNumber !== null ? `Ch. ${chapterNumber}` : "";
+          const row = document.createElement("div");
+          row.className = `profile-item${read ? " chapter-is-read" : ""}`;
+          row.innerHTML = `
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:600; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${bookmark ? "★ " : ""}${escapeHtml(ch.name)}</div>
+              <div class="row" style="margin-top:4px; gap:6px;">
+                ${badgeText ? `<span class="tag-badge">${escapeHtml(badgeText)}</span>` : ""}
+                ${ch.scanlator ? `<span class="tag-badge">${escapeHtml(ch.scanlator)}</span>` : ""}
+                ${ch.pageCount ? `<span class="tag-badge">${ch.pageCount} pages</span>` : ""}
+                ${read ? `<span class="tag-badge sage">Read</span>` : ""}
+              </div>
             </div>
-          </div>
-          <div class="row" style="gap:6px; flex-shrink:0;">
-            <button class="btn btn-sm btn-ghost" data-dl-ch="1" type="button" title="Download chapter for offline reading">⬇</button>
-            <button class="btn btn-primary btn-sm" data-read-ch="1" type="button">Read</button>
-          </div>
-        `;
-        const dlBtn = row.querySelector("[data-dl-ch]");
-        chapterButtons.push({ ch, btn: dlBtn });
-        dlBtn.addEventListener("click", async () => {
-          const dlState = ctx.downloads?.getChapterDownloadState?.(work.canonicalTitle, ch);
-          if (dlState?.downloaded) {
-            if (window.confirm(`Delete offline copy of "${ch.name}"?`)) {
-              await ctx.downloads.deleteDownloadedChapter(work.canonicalTitle, ch);
+            <div class="row" style="gap:4px; flex-shrink:0;">
+              <button class="btn btn-sm btn-ghost" data-bm-ch="1" type="button" title="${bookmark ? "Remove bookmark" : "Bookmark chapter"}">${bookmark ? "★" : "☆"}</button>
+              <button class="btn btn-sm btn-ghost" data-mark-prev="1" type="button" title="Mark this &amp; previous chapters as read">«✓</button>
+              <button class="btn btn-sm btn-ghost" data-dl-ch="1" type="button" title="Download chapter for offline reading">⬇</button>
+              <button class="btn btn-primary btn-sm" data-read-ch="1" type="button">Read</button>
+            </div>
+          `;
+          row.querySelector("[data-bm-ch]").addEventListener("click", () => {
+            const nextMap = loadProfileProgress(profileId);
+            const prev = nextMap[key] && typeof nextMap[key] === "object" ? nextMap[key] : {};
+            nextMap[key] = {
+              ...prev,
+              bookmark: !bookmark,
+              workId: work.workId,
+              mangaUrl: mUrl,
+              mangaSource: mSource,
+              mangaTitle: work.canonicalTitle,
+              chapterName: ch.name,
+              chapterNumber: chapterNumber ?? undefined,
+              updatedAt: Date.now(),
+            };
+            saveProfileProgress(profileId, nextMap);
+            ctx.sync?.scheduleAutoPush?.("chapter_bookmark");
+            renderFilteredChapters();
+          });
+          row.querySelector("[data-mark-prev]").addEventListener("click", () => {
+            const nextMap = loadProfileProgress(profileId);
+            const now = Date.now();
+            let marked = 0;
+            for (const other of normalizedEntries) {
+              const isOlderOrSame =
+                chapterNumber !== null && other.chapterNumber !== null
+                  ? other.chapterNumber <= chapterNumber
+                  : other.originalIndex >= chIdx;
+              if (!isOlderOrSame) continue;
+              const prev = nextMap[other.key] && typeof nextMap[other.key] === "object" ? nextMap[other.key] : {};
+              if (!prev.read) {
+                nextMap[other.key] = {
+                  ...prev,
+                  read: true,
+                  workId: work.workId,
+                  mangaUrl: mUrl,
+                  mangaSource: mSource,
+                  mangaTitle: work.canonicalTitle,
+                  chapterName: other.ch.name,
+                  chapterNumber: other.chapterNumber ?? undefined,
+                  readAtMs: now,
+                  updatedAt: now,
+                };
+                marked += 1;
+              }
             }
-            return;
-          }
-          if (dlState?.item?.status === "queued" || dlState?.item?.status === "downloading") {
-            $("modal-download-queue")?.classList.add("open");
-            return;
-          }
-          ctx.downloads?.enqueueChapter?.({
-            providerType: type,
-            baseUrl,
-            authHeader,
-            pluginBundle: pluginRecord ? pluginRecord.bundle : null,
-            sourceId: type === "android_apk" ? String(binding.sourceId) : null,
-            seriesTitle: work.canonicalTitle,
-            chapter: ch,
+            saveProfileProgress(profileId, nextMap);
+            ctx.sync?.scheduleAutoPush?.("chapter_mark_prev");
+            renderLibrary();
+            ctx.renderHome?.();
+            renderFilteredChapters();
+            showToast(marked > 0 ? `Marked ${marked} chapter(s) as read` : "Chapters already marked read");
           });
-        });
-        row.querySelector("[data-read-ch]").addEventListener("click", () => {
-          openOnlineChapter({
-            providerType: type,
-            baseUrl,
-            authHeader,
-            pluginBundle: pluginRecord ? pluginRecord.bundle : null,
-            sourceId: type === "android_apk" ? String(binding.sourceId) : null,
-            seriesTitle: work.canonicalTitle,
-            chapter: ch,
-            chapterQueue: queue,
-            chapterQueueIndex: chIdx,
+          const dlBtn = row.querySelector("[data-dl-ch]");
+          chapterButtons.push({ ch, btn: dlBtn });
+          dlBtn.addEventListener("click", async () => {
+            const dlState = ctx.downloads?.getChapterDownloadState?.(work.canonicalTitle, ch);
+            if (dlState?.downloaded) {
+              if (window.confirm(`Delete offline copy of "${ch.name}"?`)) {
+                await ctx.downloads.deleteDownloadedChapter(work.canonicalTitle, ch);
+              }
+              return;
+            }
+            if (dlState?.item?.status === "queued" || dlState?.item?.status === "downloading") {
+              $("modal-download-queue")?.classList.add("open");
+              return;
+            }
+            ctx.downloads?.enqueueChapter?.({
+              providerType: type,
+              baseUrl,
+              authHeader,
+              pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+              sourceId: type === "android_apk" ? String(binding.sourceId) : null,
+              seriesTitle: work.canonicalTitle,
+              chapter: ch,
+            });
           });
-        });
-        listEl.appendChild(row);
-      });
-      refreshChapterRowButtons();
+          row.querySelector("[data-read-ch]").addEventListener("click", () => {
+            openOnlineChapter({
+              providerType: type,
+              baseUrl,
+              authHeader,
+              pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+              sourceId: type === "android_apk" ? String(binding.sourceId) : null,
+              seriesTitle: work.canonicalTitle,
+              chapter: ch,
+              chapterQueue: queue,
+              chapterQueueIndex: chIdx,
+            });
+          });
+          listEl.appendChild(row);
+        }
+        refreshChapterRowButtons();
+      };
+
+      renderFilteredChapters();
     } catch (err) {
       statusEl.textContent = `Could not load chapters: ${err.message}`;
       showBrowserLimitationBanner("detail", err);
@@ -1405,7 +1535,12 @@ export function createPluginsManager(ctx) {
     const candidates = works
       .map((w) => {
         const binding = (w.sourceBindings || []).find(
-          (b) => b.provider === "msync_plugin" || b.provider === "suwayomi" || b.provider === "komga",
+          (b) =>
+            b.provider === "msync_plugin" ||
+            b.provider === "suwayomi" ||
+            b.provider === "komga" ||
+            b.provider === "msync_creator" ||
+            b.provider === "android_apk",
         );
         return binding ? { work: w, binding } : null;
       })
@@ -1413,24 +1548,35 @@ export function createPluginsManager(ctx) {
       .slice(0, maxWorks);
 
     if (candidates.length === 0) {
-      if (!silent) showToast("No online-linked titles (Portable Plugin / Suwayomi / Komga) to check yet.");
+      if (!silent) showToast("No online-linked titles to check yet.");
       return { checked: 0, newChapters: 0, updatedTitles: [] };
     }
     if (!silent) showToast(`Checking ${candidates.length} online title(s) for new chapters…`);
 
     const progressMap = loadProfileProgress(profileId);
-    const pluginHttp = getPluginFetch();
+    const dlPrefs = ctx.downloads?.getDownloadPrefs?.(profileId);
+    const autoDownload = Boolean(dlPrefs?.autoDownloadNewChapters);
     const rawHttp = getRuntimeHttpFetch();
     let checked = 0;
     let newChapters = 0;
+    const autoDownloadQueue = [];
     const updatedTitles = [];
 
     for (const { work, binding } of candidates) {
       try {
         const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
+        let pluginRec = null;
         let chapters = [];
-        if (type === "msync_plugin") {
-          const pluginRec = getInstalledPluginRecord(binding.pluginId);
+        if (type === "msync_creator") {
+          const slugOrId = binding.slug || binding.seriesId || binding.mangaId || binding.url;
+          if (!slugOrId) continue;
+          chapters = await ctx.creators.fetchCreatorChapters(slugOrId, binding.baseUrl || baseUrl);
+        } else if (type === "android_apk") {
+          const mangaUrl = binding.mangaId || binding.url;
+          if (!mangaUrl || !binding.sourceId || !ctx.apkExt?.fetchApkChapters) continue;
+          chapters = await ctx.apkExt.fetchApkChapters(binding.sourceId, mangaUrl, work.canonicalTitle);
+        } else if (type === "msync_plugin") {
+          pluginRec = getInstalledPluginRecord(binding.pluginId);
           if (!pluginRec) continue;
           const mangaId = binding.mangaId || binding.url;
           if (!mangaId) continue;
@@ -1484,6 +1630,17 @@ export function createPluginsManager(ctx) {
           };
           addedForWork += 1;
           newChapters += 1;
+          if (autoDownload && !ch.read && autoDownloadQueue.length < 30) {
+            autoDownloadQueue.push({
+              providerType: type,
+              baseUrl,
+              authHeader,
+              pluginBundle: pluginRec ? pluginRec.bundle : null,
+              sourceId: type === "android_apk" ? String(binding.sourceId) : null,
+              seriesTitle: work.canonicalTitle,
+              chapter: ch,
+            });
+          }
         }
         if (addedForWork > 0) {
           updatedTitles.push({ title: work.canonicalTitle, count: addedForWork });
@@ -1500,7 +1657,12 @@ export function createPluginsManager(ctx) {
       saveProfileProgress(profileId, progressMap);
       renderLibrary();
       ctx.renderHome?.();
-      const summary = `${newChapters} new chapter(s) across ${updatedTitles.length} title(s)`;
+      if (autoDownloadQueue.length > 0) {
+        ctx.downloads?.enqueueBulkChapters?.(autoDownloadQueue);
+      }
+      const summary = `${newChapters} new chapter(s) across ${updatedTitles.length} title(s)${
+        autoDownloadQueue.length > 0 ? ` · auto-downloading ${autoDownloadQueue.length}` : ""
+      }`;
       showToast(summary);
       if (alertCfg.enabled) {
         const body = updatedTitles
@@ -1532,6 +1694,88 @@ export function createPluginsManager(ctx) {
       showToast(`Checked ${checked} title(s) — up to date`);
     }
     return { checked, newChapters, updatedTitles };
+  }
+
+  async function bulkDownloadWorksUnread(selectedWorks = [], { maxPerWork = 5 } = {}) {
+    if (!state.bridge || !Array.isArray(selectedWorks) || !selectedWorks.length) return 0;
+    const profileId = getActiveProfile().profileId;
+    const progressMap = loadProfileProgress(profileId);
+    const rawHttp = getRuntimeHttpFetch();
+    const toQueue = [];
+
+    for (const work of selectedWorks.slice(0, 10)) {
+      const binding = (work.sourceBindings || []).find(
+        (b) =>
+          b.provider === "msync_plugin" ||
+          b.provider === "suwayomi" ||
+          b.provider === "komga" ||
+          b.provider === "msync_creator" ||
+          b.provider === "android_apk",
+      );
+      if (!binding) continue;
+      try {
+        const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
+        let pluginRec = null;
+        let chapters = [];
+        if (type === "msync_creator") {
+          const slugOrId = binding.slug || binding.seriesId || binding.mangaId || binding.url;
+          if (!slugOrId) continue;
+          chapters = await ctx.creators.fetchCreatorChapters(slugOrId, binding.baseUrl || baseUrl);
+        } else if (type === "android_apk" && binding.sourceId) {
+          chapters = await ctx.apkExt.fetchApkChapters(binding.sourceId, binding.mangaId || binding.url, work.canonicalTitle);
+        } else if (type === "msync_plugin") {
+          pluginRec = getInstalledPluginRecord(binding.pluginId);
+          if (!pluginRec) continue;
+          chapters = await new SourcePluginClient({
+            bridge: state.bridge,
+            httpFetch: getPluginFetchFor(pluginRec),
+          }).chapters({
+            bundle: pluginRec.bundle,
+            allowNsfw: activeProfileAllowsNsfw(),
+            mangaId: binding.mangaId || binding.url,
+          });
+        } else if (type === "komga" && baseUrl) {
+          chapters = await new KomgaProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listBooks(binding.seriesId || binding.url);
+        } else if (type === "suwayomi" && baseUrl) {
+          const mangaId = binding.mangaId || (typeof binding.url === "string" && binding.url.match(/\/manga\/(\d+)/)?.[1]) || null;
+          if (!mangaId) continue;
+          chapters = await new SuwayomiProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listChapters(mangaId);
+        }
+        const mSource = Number(binding.sourceId) || 0;
+        const mUrl = String(binding.url || binding.mangaId || binding.seriesId || "");
+        const unread = chapters.filter((ch) => {
+          const chUrl = String(ch.url || ch.id || ch.bookId || ch.chapterIndex || "");
+          const chName = String(ch.name || `Ch. ${ch.chapterNumber ?? "?"}`);
+          const key = mUrl ? `${mSource}|${mUrl}|${chUrl || chName}` : `${work.canonicalTitle} — ${chName}`;
+          const saved = progressMap[key];
+          return !(saved?.read || ch.read);
+        });
+        for (const ch of unread.slice(0, maxPerWork)) {
+          toQueue.push({
+            providerType: type,
+            baseUrl,
+            authHeader,
+            pluginBundle: pluginRec ? pluginRec.bundle : null,
+            sourceId: type === "android_apk" ? String(binding.sourceId) : null,
+            seriesTitle: work.canonicalTitle,
+            chapter: ch,
+          });
+        }
+      } catch {
+        // skip unreachable source during bulk download
+      }
+    }
+
+    if (toQueue.length > 0) {
+      ctx.downloads?.enqueueBulkChapters?.(toQueue);
+    } else {
+      showToast("No unread online chapters found to download for selected titles.");
+    }
+    return toQueue.length;
+  }
+
+  function getInstalledPluginsList(profileId = getActiveProfile().profileId) {
+    return loadProfileInstalledPlugins(profileId);
   }
 
   let activeAuthPluginRec = null;
@@ -1677,6 +1921,9 @@ export function createPluginsManager(ctx) {
     searchPortablePlugin,
     maybeAutoLoadBrowseFeed,
     checkOnlineChapterUpdates,
+    bulkDownloadWorksUnread,
+    getInstalledPluginsList,
+    getPluginFetchFor,
     openPluginAuthModal,
     bindPluginAuthEvents,
     handleAddRepoDeepLink,

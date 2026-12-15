@@ -3,11 +3,15 @@ package id.glcode.msync
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Color
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -643,10 +647,111 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun isBiometricAvailable(): Boolean {
+            return checkBiometricAvailable()
+        }
+
+        @JavascriptInterface
+        fun authenticateBiometric(reqId: String, title: String, subtitle: String) {
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                showBiometricPrompt(
+                    reqId = reqId,
+                    title = title.ifBlank { "Unlock MSync" },
+                    subtitle = subtitle.ifBlank { "Confirm your identity to continue" },
+                )
+            }
+        }
+
+        @JavascriptInterface
         fun openExternalUrl(url: String) {
             runOnUiThread {
                 openExternalUri(url)
             }
+        }
+    }
+
+    private fun checkBiometricAvailable(): Boolean {
+        return try {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
+                    val bm = getSystemService(BiometricManager::class.java) ?: return false
+                    val res = bm.canAuthenticate(
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                            BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                    )
+                    res == BiometricManager.BIOMETRIC_SUCCESS
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    val bm = getSystemService(BiometricManager::class.java) ?: return false
+                    @Suppress("DEPRECATION")
+                    bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> {
+                    val km = getSystemService(KeyguardManager::class.java)
+                    km?.isDeviceSecure == true
+                }
+                else -> false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun resolveBiometricResult(reqId: String, ok: Boolean, message: String) {
+        if (isDestroyed || isFinishing || !::webView.isInitialized) return
+        val jsCall = "window.__MSYNC_ANDROID_BIO_RESOLVE__ && window.__MSYNC_ANDROID_BIO_RESOLVE__(${
+            JSONObject.quote(reqId)
+        }, $ok, ${JSONObject.quote(message)});"
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+                webView.evaluateJavascript(jsCall, null)
+            }
+        }
+    }
+
+    private fun showBiometricPrompt(reqId: String, title: String, subtitle: String) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            resolveBiometricResult(reqId, false, "BiometricPrompt requires Android 9+")
+            return
+        }
+        try {
+            val builder = BiometricPrompt.Builder(this)
+                .setTitle(title)
+                .setSubtitle(subtitle)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL,
+                )
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                @Suppress("DEPRECATION")
+                builder.setDeviceCredentialAllowed(true)
+            } else {
+                builder.setNegativeButton(getString(android.R.string.cancel), mainExecutor) { _, _ ->
+                    resolveBiometricResult(reqId, false, "Cancelled")
+                }
+            }
+            val prompt = builder.build()
+            prompt.authenticate(
+                CancellationSignal(),
+                mainExecutor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        resolveBiometricResult(reqId, true, "Authenticated")
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        resolveBiometricResult(reqId, false, errString?.toString() ?: "Cancelled")
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // Framework handles retry feedback automatically
+                    }
+                },
+            )
+        } catch (e: Exception) {
+            resolveBiometricResult(reqId, false, e.message ?: "Biometric prompt unavailable")
         }
     }
 

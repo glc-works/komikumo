@@ -2,6 +2,7 @@ import {
   SuwayomiProvider,
   KomgaProvider,
   SourcePluginClient,
+  detectMissingChapters,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -626,6 +627,7 @@ export function createReaderManager(ctx) {
 
   function persistReaderProgress() {
     if (!state.reader.title) return;
+    if (state.incognitoMode) return;
     const profileId = getActiveProfile().profileId;
     const progress = loadProfileProgress(profileId);
     const prev = progress[state.reader.title] && typeof progress[state.reader.title] === "object"
@@ -650,10 +652,20 @@ export function createReaderManager(ctx) {
     };
     saveProfileProgress(profileId, progress);
     ctx.sync?.scheduleAutoPush?.("reader");
-    if (isRead && !prev.read && typeof chNum === "number" && Number.isFinite(chNum) && chNum > 0) {
-      const workId = state.reader.meta?.workId || prev.workId || state.detailWorkId;
-      if (workId) {
-        ctx.trackers?.autoSyncChapterProgress?.(workId, chNum);
+    if (isRead && !prev.read) {
+      if (typeof chNum === "number" && Number.isFinite(chNum) && chNum > 0) {
+        const workId = state.reader.meta?.workId || prev.workId || state.detailWorkId;
+        if (workId) {
+          ctx.trackers?.autoSyncChapterProgress?.(workId, chNum);
+        }
+      }
+      const dlPrefs = ctx.downloads?.getDownloadPrefs?.(profileId);
+      const offlineFile = state.reader.meta?.offlineFileName;
+      if (dlPrefs?.autoDeleteReadDownloads && offlineFile) {
+        void ctx.downloads?.deleteDownloadedChapterByFileName?.(offlineFile, {
+          profileId,
+          silent: true,
+        });
       }
     }
   }
@@ -664,12 +676,24 @@ export function createReaderManager(ctx) {
     const targetIdx = direction === "prev" ? idx - 1 : idx + 1;
     const targetItem = Array.isArray(q) && targetIdx >= 0 && targetIdx < q.length ? q[targetIdx] : null;
     const chapterLabel = state.reader.meta?.chapterTitle || state.reader.title || "Chapter";
+    const curNum = state.reader.meta?.chapterNumber;
+    const tgtNum = targetItem?.chapter?.chapterNumber;
+    const gap =
+      direction === "next" && targetItem
+        ? detectMissingChapters(curNum, tgtNum)
+        : direction === "prev" && targetItem
+          ? detectMissingChapters(tgtNum, curNum)
+          : null;
+    const gapHtml = gap
+      ? `<div class="reader-gap-warning">⚠ ${gap.missingCount} missing ${gap.missingCount === 1 ? "chapter" : "chapters"} (Ch. ${escapeHtml(String(gap.from))} → Ch. ${escapeHtml(String(gap.to))})</div>`
+      : "";
     const card = document.createElement("div");
     card.className = "reader-next-chapter-card";
     if (direction === "prev" && targetItem) {
       card.innerHTML = `
         <span class="reader-next-chapter-kicker">Previous Chapter</span>
         <div class="reader-next-chapter-title">${escapeHtml(targetItem.chapter?.name || "Previous Chapter")}</div>
+        ${gapHtml}
         <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
           <button class="btn btn-primary" data-reader-go-target="1" type="button">← Open Previous</button>
           <button class="btn btn-ghost btn-sm" data-reader-return-pages="1" type="button">Stay Here</button>
@@ -679,6 +703,7 @@ export function createReaderManager(ctx) {
       card.innerHTML = `
         <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
         <div class="reader-next-chapter-title">${escapeHtml(targetItem.chapter?.name || "Next Chapter")}</div>
+        ${gapHtml}
         <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
           <button class="btn btn-primary" data-reader-go-target="1" type="button" style="min-width:180px;">Next Chapter →</button>
           <button class="btn btn-ghost btn-sm" data-reader-return-pages="1" type="button">Back to Page</button>

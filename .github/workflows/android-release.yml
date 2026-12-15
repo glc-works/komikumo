@@ -86,7 +86,9 @@ jobs:
               "id.glcode.msync.MainActivity <init>()" \
               "void nativeFetch(java.lang.String,java.lang.String)" \
               "void openCloudflareSolver(java.lang.String,java.lang.String)" \
-              "void configureBackgroundSync(java.lang.String)"; do
+              "void configureBackgroundSync(java.lang.String)" \
+              "boolean isBiometricAvailable()" \
+              "void authenticateBiometric(java.lang.String,java.lang.String,java.lang.String)"; do
               if ! grep -Fq "$NEED" "$DEX_FILE"; then
                 echo "::error::Missing R8-required symbol in $APK_SRC: $NEED"
                 rm -f "$DEX_FILE"

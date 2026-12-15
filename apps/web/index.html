@@ -69,6 +69,7 @@
           <span class="page-count-pill" id="topbar-subtitle" hidden></span>
         </div>
         <div class="topbar-actions">
+          <button class="incognito-pill" id="btn-incognito-pill" type="button" title="Incognito Mode active — tap to disable" hidden>Incognito</button>
           <button class="btn btn-sm" id="btn-quick-lock" hidden>Lock</button>
           <div class="library-topbar-tools" id="library-topbar-tools" hidden>
             <button class="topbar-icon-btn" id="btn-toggle-select" type="button" aria-label="Select multiple titles" title="Select titles">
@@ -678,6 +679,7 @@
     <span class="mono bulk-count" id="bulk-selected-count">0</span>
     <div class="bulk-actions-group">
       <button class="btn btn-sm btn-ghost" id="btn-bulk-select-all" type="button">All</button>
+      <button class="btn btn-sm" id="btn-bulk-download" type="button">Download</button>
       <button class="btn btn-sm" id="btn-bulk-category" type="button">Category</button>
       <button class="btn btn-sm" id="btn-bulk-mark-read" type="button">Mark Read</button>
       <button class="btn btn-sm" id="btn-bulk-delete" type="button" style="color:var(--danger);">Remove</button>
@@ -743,6 +745,11 @@
             <span class="account-row-meta" id="account-profiles-badge">1</span>
             <span class="account-chev">›</span>
           </button>
+          <button class="account-row" type="button" id="btn-toggle-incognito">
+            <span class="account-row-icon">🕶</span>
+            <span class="account-row-text">Incognito Mode</span>
+            <span class="account-row-meta" id="account-incognito-badge">Off</span>
+          </button>
           <button class="account-row" type="button" id="btn-toggle-privacy-shield">
             <span class="account-row-icon">◌</span>
             <span class="account-row-text" data-i18n="accountHideScreen">Hide Screen (Privacy)</span>
@@ -780,11 +787,15 @@
               <button class="mini-seg-btn" type="button" data-start-tab="library" aria-pressed="false" data-i18n="navLibrary">Library</button>
             </div>
           </div>
-          <div class="account-row static">
+          <div class="account-row static" style="flex-direction:column; align-items:stretch; gap:8px;">
             <span class="account-row-text" data-i18n="accountAppearance">Theme</span>
-            <div class="mini-seg" role="group" aria-label="Theme">
+            <div class="theme-chip-grid" role="group" aria-label="Theme">
               <button class="mini-seg-btn" type="button" data-theme-pick="charcoal" aria-pressed="true" data-i18n="accountDark">Dark</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="amoled" aria-pressed="false">AMOLED</button>
               <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false" data-i18n="accountLight">Light</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="catppuccin" aria-pressed="false">Catppuccin</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="nord" aria-pressed="false">Nord</button>
+              <button class="mini-seg-btn" type="button" data-theme-pick="tokyonight" aria-pressed="false">Tokyo Night</button>
             </div>
           </div>
           <button class="account-row" type="button" id="btn-open-download-queue">
@@ -935,6 +946,17 @@
           </div>
         </details>
         <pre class="code-box" id="sync-output" hidden></pre>
+
+        <details class="advanced-tools" id="sync-diagnostics-details">
+          <summary>Sync Diagnostics</summary>
+          <div class="stack" style="margin-top:10px; gap:8px;">
+            <div class="row" style="gap:8px;">
+              <button class="btn btn-sm" id="btn-refresh-sync-diagnostics" type="button">Refresh</button>
+              <button class="btn btn-primary btn-sm" id="btn-copy-sync-diagnostics" type="button">Copy Diagnostics</button>
+            </div>
+            <pre class="code-box" id="sync-diagnostics-text" style="white-space:pre-wrap;">Loading diagnostics…</pre>
+          </div>
+        </details>
       </div>
 
       <!-- Account Sub-Pane: Profiles & Stealth Vault -->
@@ -944,8 +966,17 @@
           <button class="btn btn-primary btn-sm" id="btn-open-create-profile" type="button">+ New Profile</button>
         </div>
         <div class="profile-list" id="vault-profile-list"></div>
-        <div class="row">
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
           <button class="btn btn-sm" id="btn-vault-pin-pad" type="button">Enter PIN / Stealth Unlock</button>
+        </div>
+        <div class="panel stack" id="vault-biometric-card" style="padding:12px; gap:6px;" hidden>
+          <label class="row-between" style="cursor:pointer; gap:10px;">
+            <div>
+              <div style="font-weight:600; font-size:13.5px;">Biometric / Device App Lock</div>
+              <div class="muted" style="font-size:12px;">Require fingerprint, face, or device PIN when opening MSync Android.</div>
+            </div>
+            <input type="checkbox" id="biometric-lock-toggle" />
+          </label>
         </div>
       </div>
 
@@ -966,6 +997,24 @@
             <button class="btn btn-primary btn-sm" id="btn-commit-tachibk" type="button">Import into Profile</button>
           </div>
           <pre class="code-box" id="tachibk-preview-json"></pre>
+        </div>
+
+        <div class="panel stack" style="padding:12px; gap:10px;">
+          <div class="row-between" style="gap:8px; flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:600; font-size:13.5px;">Scheduled Local Auto-Backup</div>
+              <div class="muted" style="font-size:12px;">Keeps up to 5 rolling <code>.tachibk</code> snapshots locally per profile.</div>
+            </div>
+            <div class="row" style="gap:6px;">
+              <select class="select" id="auto-backup-interval" aria-label="Auto-backup frequency" style="padding:5px 8px; font-size:12.5px;">
+                <option value="daily">Daily</option>
+                <option value="weekly">Weekly</option>
+                <option value="off">Off</option>
+              </select>
+              <button class="btn btn-sm btn-primary" id="btn-auto-backup-now" type="button">Backup Now</button>
+            </div>
+          </div>
+          <div class="profile-list" id="auto-backup-list"></div>
         </div>
 
         <details class="advanced-tools">
@@ -1017,6 +1066,7 @@
         <button class="pin-key" data-digit="0" type="button">0</button>
         <button class="pin-key" id="pin-submit" type="button" style="background:var(--accent); color:#fff; border-color:var(--accent);">OK</button>
       </div>
+      <button class="btn" id="btn-pin-biometric" type="button" style="width:100%; margin-top:10px;" hidden>Unlock with Fingerprint / Face</button>
     </div>
   </div>
 
@@ -1125,6 +1175,7 @@
           <div class="topbar-menu-wrap" id="detail-menu-wrap">
             <button class="icon-close-circle" id="btn-detail-more" type="button" aria-label="Title options" aria-expanded="false">⋮</button>
             <div class="topbar-dropdown" id="detail-dropdown" role="menu" hidden>
+              <button class="dropdown-item" id="btn-detail-migrate-source" type="button" role="menuitem">Migrate Source…</button>
               <button class="dropdown-item" id="btn-detail-toggle-tech" type="button" role="menuitem">Source Bindings (JSON)</button>
               <button class="dropdown-item" id="btn-detail-split" type="button" role="menuitem" hidden>Split Merged Sources</button>
               <div class="dropdown-sep"></div>
@@ -1266,6 +1317,14 @@
       </div>
 
       <div class="sheet-section">
+        <div class="row-between">
+          <div class="sheet-label" style="margin:0;">Grid Columns</div>
+          <span class="mono" id="library-cols-val" style="font-size:12px; color:var(--accent);">Auto</span>
+        </div>
+        <input type="range" id="library-cols-range" min="1" max="8" step="1" value="1" aria-label="Custom grid columns (1 means Auto)" style="width:100%; accent-color:var(--accent);" />
+      </div>
+
+      <div class="sheet-section">
         <div class="sheet-label">Sort By</div>
         <div class="sheet-seg" role="group" aria-label="Sort library">
           <button class="sheet-seg-btn" type="button" data-sort="title" aria-pressed="true">Title (A–Z)</button>
@@ -1402,7 +1461,35 @@
         <button class="btn btn-sm btn-ghost" id="btn-dl-queue-clear" type="button">Clear Finished</button>
         <button class="btn btn-sm btn-ghost" id="btn-dl-queue-cancel-all" type="button">Cancel Active</button>
       </div>
+      <div class="panel stack" style="padding:10px 12px; gap:8px; font-size:12.5px;">
+        <label class="row-between" style="cursor:pointer; gap:10px;">
+          <span>Auto-download new chapters on update check</span>
+          <input type="checkbox" id="dl-auto-new-chapters" />
+        </label>
+        <label class="row-between" style="cursor:pointer; gap:10px;">
+          <span>Auto-delete offline chapter after reading</span>
+          <input type="checkbox" id="dl-auto-delete-read" />
+        </label>
+      </div>
       <div class="profile-list" id="download-queue-list" style="max-height:360px; overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- Source Migration Sheet (Cross-Source Search + Chapter Match Transfer) -->
+  <div class="backdrop backdrop-sheet" id="modal-migrate-source" role="dialog" aria-modal="true" aria-labelledby="migrate-source-title">
+    <div class="modal modal-wide stack">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="row-between">
+        <h3 id="migrate-source-title">Migrate Source</h3>
+        <button class="btn btn-ghost btn-sm" id="btn-close-migrate-source" type="button">Close</button>
+      </div>
+      <p class="muted" style="margin:0; font-size:12.5px;">Find this title on another installed plugin or Android APK source and transfer read chapters, bookmarks, categories, and trackers in 1 tap.</p>
+      <div class="row" style="gap:8px;">
+        <input class="input" id="migrate-source-query" placeholder="Search title on other sources…" style="flex:1;" />
+        <button class="btn btn-primary btn-sm" id="btn-migrate-source-search" type="button">Search</button>
+      </div>
+      <div id="migrate-source-status" class="muted" style="font-size:12.5px;" hidden></div>
+      <div class="profile-list" id="migrate-source-list" style="max-height:380px; overflow-y:auto;"></div>
     </div>
   </div>
 

@@ -628,6 +628,29 @@ export function createApkExtensionsManager(ctx) {
     }
   }
 
+  function getInstalledApkSources() {
+    if (!isApkExtensionsOptedIn()) return [];
+    const allowNsfw = activeProfileAllowsNsfw();
+    const allowedPkgSet = new Set(
+      installedExtensions.filter((ext) => allowNsfw || !ext.nsfw).map((ext) => ext.pkgName),
+    );
+    return installedSources
+      .filter((s) => allowedPkgSet.has(s.pkgName))
+      .map((s) => ({ sourceId: s.id, name: s.name, lang: s.lang, pkgName: s.pkgName }));
+  }
+
+  async function searchApkSource(sourceId, query, page = 1) {
+    const res = await invokeAndroidApkExt("search", {
+      sourceId: String(sourceId),
+      query: String(query || ""),
+      page: Number(page) || 1,
+    });
+    return {
+      items: Array.isArray(res?.mangas) ? res.mangas : [],
+      hasNextPage: Boolean(res?.hasNextPage),
+    };
+  }
+
   return {
     bindEvents,
     refreshInstalled,
@@ -635,5 +658,8 @@ export function createApkExtensionsManager(ctx) {
     fetchApkChapters,
     fetchApkPages,
     fetchApkImageBlob,
+    getInstalledApkSources,
+    searchApkSource,
   };
 }
+

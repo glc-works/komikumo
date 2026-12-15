@@ -22,3 +22,11 @@ export {
   AniListTrackerClient,
   MyAnimeListTrackerClient,
 } from "./trackers.mjs";
+export {
+  detectMissingChapters,
+  matchChaptersForMigration,
+  filterAndSortChapters,
+  computeGridWindow,
+} from "./migration.mjs";
+export { formatSyncDiagnostics } from "./diagnostics.mjs";
+

@@ -1,4 +1,7 @@
-import { ProfileSessionController } from "../../../packages/core-ts/src/index.mjs";
+import {
+  ProfileSessionController,
+  computeGridWindow,
+} from "../../../packages/core-ts/src/index.mjs";
 import { loadMsyncWasm, unwrapEnvelope } from "./wasmBridge.mjs";
 import {
   normalizeReaderPrefs,
@@ -33,6 +36,10 @@ import {
   saveLanguage,
   loadProviderConfig,
   saveProviderConfig,
+  loadGridColumns,
+  saveGridColumns,
+  loadBiometricLockEnabled,
+  saveBiometricLockEnabled,
 } from "./store.mjs";
 import { applyTranslationsToDocument, t } from "./i18n.mjs";
 import {
@@ -41,10 +48,13 @@ import {
   bytesToBase64,
   detectDeviceDownloadRecommendation,
   escapeHtml,
+  getAndroidDistributionFlavor,
   getOnlineProviderBinding,
+  isAndroidBiometricAvailable,
   isApkExtensionsSupported,
   isNativeAndroidRuntime,
   isNativeAppRuntime,
+  requestAndroidBiometricAuth,
   sanitizeSafeImageUrl,
   setApkExtensionsOptedIn,
 } from "./modules/runtime.mjs";
@@ -57,8 +67,19 @@ import { createSocialManager } from "./modules/socialManager.mjs";
 import { createTrackersManager } from "./modules/trackersManager.mjs";
 import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
+import { createBackupManager } from "./modules/backupManager.mjs";
+import { createMigrationManager } from "./modules/migrationManager.mjs";
 
 const initialStartTab = loadStartTab();
+
+const VALID_THEMES = {
+  charcoal: { meta: "#0f1116", light: false },
+  amoled: { meta: "#000000", light: false },
+  paper: { meta: "#f5f6f8", light: true },
+  catppuccin: { meta: "#1e1e2e", light: false },
+  nord: { meta: "#2e3440", light: false },
+  tokyonight: { meta: "#1a1b26", light: false },
+};
 
 const state = {
   bridge: null,
@@ -73,7 +94,9 @@ const state = {
   statusFilter: "all",
   selectedCategory: "",
   libraryLayout: "compact",
+  gridColumns: loadGridColumns(),
   sortBy: "title",
+  incognitoMode: false,
   selectedWorkId: null,
   selectionMode: false,
   selectedWorkIds: new Set(),
@@ -109,25 +132,65 @@ function showToast(message) {
 }
 
 function applyTheme(theme) {
-  const normalized = theme === "paper" ? "paper" : "charcoal";
-  if (normalized === "paper") {
-    document.documentElement.setAttribute("data-theme", "paper");
-  } else {
+  const normalized = VALID_THEMES[theme] ? theme : "charcoal";
+  const cfg = VALID_THEMES[normalized];
+  if (normalized === "charcoal") {
     document.documentElement.removeAttribute("data-theme");
+  } else {
+    document.documentElement.setAttribute("data-theme", normalized);
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute("content", normalized === "paper" ? "#f5f6f8" : "#0f1116");
+    metaTheme.setAttribute("content", cfg.meta);
   }
   document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.themePick === normalized));
   });
   try {
-    window.__MSYNC_ANDROID_BRIDGE__?.setThemeMode?.(normalized === "paper");
+    window.__MSYNC_ANDROID_BRIDGE__?.setThemeMode?.(cfg.light);
   } catch {
     // ignore outside native Android
   }
   saveTheme(normalized);
+}
+
+function applyGridColumns(cols) {
+  const n = Number(cols);
+  state.gridColumns = Number.isFinite(n) && n >= 2 && n <= 8 ? Math.trunc(n) : 0;
+  saveGridColumns(state.gridColumns);
+  const grid = $("library-grid");
+  if (grid) {
+    if (state.gridColumns >= 2) {
+      grid.classList.add("custom-cols");
+      grid.style.setProperty("--lib-cols", String(state.gridColumns));
+    } else {
+      grid.classList.remove("custom-cols");
+      grid.style.removeProperty("--lib-cols");
+    }
+  }
+  if ($("library-cols-range")) {
+    $("library-cols-range").value = String(state.gridColumns >= 2 ? state.gridColumns : 1);
+  }
+  if ($("library-cols-val")) {
+    $("library-cols-val").textContent = state.gridColumns >= 2 ? `${state.gridColumns} cols` : "Auto";
+  }
+}
+
+function setIncognitoMode(enabled) {
+  state.incognitoMode = Boolean(enabled);
+  if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
+  if ($("account-incognito-badge")) {
+    $("account-incognito-badge").textContent = state.incognitoMode ? "On" : "Off";
+  }
+  try {
+    if (state.incognitoMode) {
+      window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(true);
+    } else if (!state.session?.getActiveProfile?.()?.isPrivate) {
+      window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(false);
+    }
+  } catch {
+    // ignore outside native Android
+  }
 }
 
 function getLocalizedViewTitle(viewId) {
@@ -171,6 +234,15 @@ function setAccountSubPane(subPane = "main") {
   if (titleEl) titleEl.textContent = panes[target].title;
   const backBtn = $("btn-account-back");
   if (backBtn) backBtn.hidden = target === "main";
+  if (target === "sync") {
+    void appCtx.sync?.renderDiagnosticsPanel?.();
+  } else if (target === "backup") {
+    void appCtx.backups?.renderAutoBackupPanel?.();
+  } else if (target === "vault") {
+    const bioAvailable = isAndroidBiometricAvailable();
+    if ($("vault-biometric-card")) $("vault-biometric-card").hidden = !bioAvailable;
+    if ($("biometric-lock-toggle")) $("biometric-lock-toggle").checked = loadBiometricLockEnabled();
+  }
 }
 
 function openAccountSheet(subPane = "main") {
@@ -856,109 +928,174 @@ function renderLibrary() {
   const empty = $("library-empty");
   grid.classList.toggle("compact-grid", state.libraryLayout === "compact");
   grid.classList.toggle("list-mode", state.libraryLayout === "list");
+  if (state.gridColumns >= 2) {
+    grid.classList.add("custom-cols");
+    grid.style.setProperty("--lib-cols", String(state.gridColumns));
+  } else {
+    grid.classList.remove("custom-cols");
+    grid.style.removeProperty("--lib-cols");
+  }
+  if (renderLibrary._sentinelObserver) {
+    renderLibrary._sentinelObserver.disconnect();
+    renderLibrary._sentinelObserver = null;
+  }
   grid.innerHTML = "";
   empty.hidden = works.length > 0;
 
   const isCompactScreen = window.matchMedia("(max-width: 1120px)").matches;
 
-  if (works.length > 0 && filtered.length === 0) {
-    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No matching titles</h3><p>Try switching category tabs, clearing filters, or searching with an EN/ID/romaji synonym.</p></div>`;
-  } else {
-    const frag = document.createDocumentFragment();
-    for (const work of filtered) {
-      const summary = summaries.get(work.workId) || getWorkProgressSummary(work, progressList);
-      const isBulkChecked = state.selectionMode && state.selectedWorkIds.has(work.workId);
-      const card = document.createElement("button");
-      card.type = "button";
-      card.className = `work-card${work.workId === state.selectedWorkId && !state.selectionMode ? " selected" : ""}${isBulkChecked ? " bulk-selected" : ""}`;
-      card.setAttribute("aria-selected", String(isBulkChecked || work.workId === state.selectedWorkId));
-      const bindingsCount = (work.sourceBindings || []).length;
-      const safeCoverUrl = sanitizeSafeImageUrl(work.coverUrl);
-      const coverHtml = buildCoverInnerHtml({
-        coverUrl: safeCoverUrl,
-        title: work.canonicalTitle,
-        kicker: (work.canonicalTags || [])[0] || "MSync",
-        footer: `${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}`,
-      });
-      const topBadge =
-        summary.unreadCount > 0
-          ? `<span class="work-unread-badge">${summary.unreadCount}</span>`
-          : summary.status === "completed"
-            ? `<span class="work-done-badge" title="Completed">✓</span>`
-            : "";
-      const selectBadge = state.selectionMode
-        ? `<span class="work-select-check${isBulkChecked ? " checked" : ""}" aria-hidden="true">${isBulkChecked ? "✓" : ""}</span>`
-        : "";
-      const subLine =
-        summary.latestNum > 0
-          ? `Ch. ${summary.latestNum} · ${summary.status.charAt(0).toUpperCase() + summary.status.slice(1)}`
-          : work.author || (work.canonicalTags || []).slice(0, 3).join(" · ") || work.workId;
-      card.innerHTML = `
-        <div class="work-cover${safeCoverUrl ? " is-loading" : ""}" data-cover-host>
-          ${coverHtml}
-          ${topBadge}
-          ${selectBadge}
-          ${bindingsCount > 1 ? `<span class="work-badge">${bindingsCount} merged</span>` : ""}
-          ${safeCoverUrl ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
-        </div>
-        <div class="work-meta-below" style="min-width:0; flex:1;">
-          <div class="work-title">${escapeHtml(work.canonicalTitle)}</div>
-          <div class="work-sub">${escapeHtml(subLine)}</div>
-        </div>
-      `;
-      let longPressTimer = null;
-      let longPressed = false;
-      const startLongPress = () => {
-        if (state.selectionMode) return;
-        longPressed = false;
-        longPressTimer = setTimeout(() => {
-          longPressed = true;
-          state.selectionMode = true;
-          state.selectedWorkIds.add(work.workId);
-          renderLibrary();
-        }, 450);
-      };
-      const cancelLongPress = () => {
-        if (longPressTimer) {
-          clearTimeout(longPressTimer);
-          longPressTimer = null;
-        }
-      };
-      card.addEventListener("touchstart", startLongPress, { passive: true });
-      card.addEventListener("touchend", cancelLongPress, { passive: true });
-      card.addEventListener("touchmove", cancelLongPress, { passive: true });
-      card.addEventListener("touchcancel", cancelLongPress, { passive: true });
-      card.addEventListener("contextmenu", (ev) => {
-        ev.preventDefault();
+  const buildWorkCard = (work) => {
+    const summary = summaries.get(work.workId) || getWorkProgressSummary(work, progressList);
+    const isBulkChecked = state.selectionMode && state.selectedWorkIds.has(work.workId);
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = `work-card${work.workId === state.selectedWorkId && !state.selectionMode ? " selected" : ""}${isBulkChecked ? " bulk-selected" : ""}`;
+    card.setAttribute("aria-selected", String(isBulkChecked || work.workId === state.selectedWorkId));
+    const bindingsCount = (work.sourceBindings || []).length;
+    const safeCoverUrl = sanitizeSafeImageUrl(work.coverUrl);
+    const coverHtml = buildCoverInnerHtml({
+      coverUrl: safeCoverUrl,
+      title: work.canonicalTitle,
+      kicker: (work.canonicalTags || [])[0] || "MSync",
+      footer: `${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}`,
+    });
+    const topBadge =
+      summary.unreadCount > 0
+        ? `<span class="work-unread-badge">${summary.unreadCount}</span>`
+        : summary.status === "completed"
+          ? `<span class="work-done-badge" title="Completed">✓</span>`
+          : "";
+    const selectBadge = state.selectionMode
+      ? `<span class="work-select-check${isBulkChecked ? " checked" : ""}" aria-hidden="true">${isBulkChecked ? "✓" : ""}</span>`
+      : "";
+    const subLine =
+      summary.latestNum > 0
+        ? `Ch. ${summary.latestNum} · ${summary.status.charAt(0).toUpperCase() + summary.status.slice(1)}`
+        : work.author || (work.canonicalTags || []).slice(0, 3).join(" · ") || work.workId;
+    card.innerHTML = `
+      <div class="work-cover${safeCoverUrl ? " is-loading" : ""}" data-cover-host>
+        ${coverHtml}
+        ${topBadge}
+        ${selectBadge}
+        ${bindingsCount > 1 ? `<span class="work-badge">${bindingsCount} merged</span>` : ""}
+        ${safeCoverUrl ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
+      </div>
+      <div class="work-meta-below" style="min-width:0; flex:1;">
+        <div class="work-title">${escapeHtml(work.canonicalTitle)}</div>
+        <div class="work-sub">${escapeHtml(subLine)}</div>
+      </div>
+    `;
+    let longPressTimer = null;
+    let longPressed = false;
+    const startLongPress = () => {
+      if (state.selectionMode) return;
+      longPressed = false;
+      longPressTimer = setTimeout(() => {
+        longPressed = true;
         state.selectionMode = true;
         state.selectedWorkIds.add(work.workId);
         renderLibrary();
+      }, 450);
+    };
+    const cancelLongPress = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+    };
+    card.addEventListener("touchstart", startLongPress, { passive: true });
+    card.addEventListener("touchend", cancelLongPress, { passive: true });
+    card.addEventListener("touchmove", cancelLongPress, { passive: true });
+    card.addEventListener("touchcancel", cancelLongPress, { passive: true });
+    card.addEventListener("contextmenu", (ev) => {
+      ev.preventDefault();
+      state.selectionMode = true;
+      state.selectedWorkIds.add(work.workId);
+      renderLibrary();
+    });
+    card.addEventListener("click", () => {
+      if (longPressed) {
+        longPressed = false;
+        return;
+      }
+      if (state.selectionMode) {
+        if (state.selectedWorkIds.has(work.workId)) state.selectedWorkIds.delete(work.workId);
+        else state.selectedWorkIds.add(work.workId);
+        renderLibrary();
+        return;
+      }
+      state.selectedWorkId = work.workId;
+      if (isCompactScreen) {
+        openWorkDetail(work, { autoLoadChapters: true });
+      } else {
+        renderLibrary();
+      }
+    });
+    card.addEventListener("dblclick", () => {
+      if (!state.selectionMode) openWorkDetail(work, { autoLoadChapters: true });
+    });
+    return card;
+  };
+
+  if (works.length > 0 && filtered.length === 0) {
+    grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No matching titles</h3><p>Try switching category tabs, clearing filters, or searching with an EN/ID/romaji synonym.</p></div>`;
+  } else if (filtered.length > 0) {
+    let renderedCount = 0;
+    let sentinelEl = null;
+
+    const appendNextBatch = () => {
+      const win = computeGridWindow({
+        totalItems: filtered.length,
+        renderedCount,
+        batchSize: 96,
       });
-      card.addEventListener("click", () => {
-        if (longPressed) {
-          longPressed = false;
-          return;
+      if (win.end <= win.start) return;
+      const frag = document.createDocumentFragment();
+      for (let i = win.start; i < win.end; i += 1) {
+        frag.appendChild(buildWorkCard(filtered[i]));
+      }
+      renderedCount = win.end;
+      if (sentinelEl) {
+        grid.insertBefore(frag, sentinelEl);
+      } else {
+        grid.appendChild(frag);
+      }
+      observeLazyCovers(grid);
+
+      if (win.hasMore) {
+        if (!sentinelEl) {
+          sentinelEl = document.createElement("div");
+          sentinelEl.className = "grid-window-sentinel";
+          const loadMoreBtn = document.createElement("button");
+          loadMoreBtn.type = "button";
+          loadMoreBtn.className = "btn btn-sm";
+          loadMoreBtn.addEventListener("click", appendNextBatch);
+          sentinelEl.appendChild(loadMoreBtn);
+          grid.appendChild(sentinelEl);
+          if (typeof IntersectionObserver !== "undefined") {
+            const io = new IntersectionObserver(
+              (entries) => {
+                if (entries.some((e) => e.isIntersecting)) {
+                  appendNextBatch();
+                }
+              },
+              { rootMargin: "420px 0px" },
+            );
+            io.observe(sentinelEl);
+            renderLibrary._sentinelObserver = io;
+          }
         }
-        if (state.selectionMode) {
-          if (state.selectedWorkIds.has(work.workId)) state.selectedWorkIds.delete(work.workId);
-          else state.selectedWorkIds.add(work.workId);
-          renderLibrary();
-          return;
-        }
-        state.selectedWorkId = work.workId;
-        if (isCompactScreen) {
-          openWorkDetail(work, { autoLoadChapters: true });
-        } else {
-          renderLibrary();
-        }
-      });
-      card.addEventListener("dblclick", () => {
-        if (!state.selectionMode) openWorkDetail(work, { autoLoadChapters: true });
-      });
-      frag.appendChild(card);
-    }
-    grid.appendChild(frag);
-    observeLazyCovers(grid);
+        const btn = sentinelEl.querySelector("button");
+        if (btn) btn.textContent = `Showing ${renderedCount} / ${filtered.length} · Load more`;
+      } else if (sentinelEl) {
+        renderLibrary._sentinelObserver?.disconnect();
+        renderLibrary._sentinelObserver = null;
+        sentinelEl.remove();
+        sentinelEl = null;
+      }
+    };
+
+    appendNextBatch();
   }
 
   const bulkBar = $("library-bulk-bar");
@@ -2122,12 +2259,16 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
 
 /* ---------- MIGRATE (.tachibk) + NORMALIZER LAB ---------- */
 async function handleTachibkFile(file) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  return handleTachibkBytes(bytes);
+}
+
+async function handleTachibkBytes(bytes) {
   if (!state.bridge) {
     showToast("Rust WASM is still loading…");
     return;
   }
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
     const data = unwrapEnvelope(state.bridge.importTachibkBytes(bytes, state.deviceId, Date.now()));
     const coverByWorkId = new Map();
     const coverByUrl = new Map();
@@ -2478,6 +2619,7 @@ const appCtx = {
   getActiveProfile,
   getLibrary,
   setLibrary,
+  getWorkProgressSummary,
   renderLibrary,
   renderHome,
   renderStatusFooter,
@@ -2487,6 +2629,8 @@ const appCtx = {
   mergeWorksIntoPrimary,
   upsertWorkWithCanonicalMatch,
   openWorkDetail,
+  handleTachibkBytes,
+  getAndroidDistributionFlavor,
   showNativeNotification,
   updateNativeDownloadProgress,
   requestNativeNotificationPermission,
@@ -2514,12 +2658,19 @@ const social = createSocialManager({
   startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
 });
 const trackers = createTrackersManager(appCtx);
+const backups = createBackupManager(appCtx);
+const migration = createMigrationManager({
+  ...appCtx,
+  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+});
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
 appCtx.downloads = downloads;
 appCtx.social = social;
 appCtx.trackers = trackers;
+appCtx.backups = backups;
+appCtx.migration = migration;
 
 const {
   openCbzBytes,
@@ -2571,6 +2722,12 @@ function syncFilterSheetControls() {
   document.querySelectorAll(".sheet-seg-btn[data-sort]").forEach((b) => {
     b.setAttribute("aria-pressed", String(b.dataset.sort === state.sortBy));
   });
+  if ($("library-cols-range")) {
+    $("library-cols-range").value = String(state.gridColumns >= 2 ? state.gridColumns : 1);
+  }
+  if ($("library-cols-val")) {
+    $("library-cols-val").textContent = state.gridColumns >= 2 ? `${state.gridColumns} cols` : "Auto";
+  }
 }
 
 /* ---------- EVENT WIRING ---------- */
@@ -2592,7 +2749,7 @@ function bindEvents() {
     btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
 
-  // Preferences inside Account Sheet: Start Screen (Home / Library) & Theme (Charcoal / Paper)
+  // Preferences inside Account Sheet: Start Screen, Theme (6 presets), Incognito, Diagnostics, Biometric
   document.querySelectorAll("[data-start-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.startTab === "library" ? "library" : "home";
@@ -2604,9 +2761,71 @@ function bindEvents() {
 
   document.querySelectorAll("[data-theme-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      applyTheme(btn.dataset.themePick === "paper" ? "paper" : "charcoal");
+      applyTheme(btn.dataset.themePick || "charcoal");
     });
   });
+
+  $("btn-toggle-incognito")?.addEventListener("click", () => {
+    setIncognitoMode(!state.incognitoMode);
+    showToast(
+      state.incognitoMode
+        ? "Incognito Mode ON — reading history & auto-sync paused"
+        : "Incognito Mode OFF",
+    );
+  });
+  $("btn-incognito-pill")?.addEventListener("click", () => {
+    setIncognitoMode(false);
+    showToast("Incognito Mode OFF");
+  });
+
+  $("library-cols-range")?.addEventListener("input", (ev) => {
+    const val = Number(ev.target.value);
+    applyGridColumns(val <= 1 ? 0 : val);
+  });
+
+  $("btn-refresh-sync-diagnostics")?.addEventListener("click", () => {
+    void sync.renderDiagnosticsPanel();
+    showToast("Diagnostics refreshed");
+  });
+  $("btn-copy-sync-diagnostics")?.addEventListener("click", async () => {
+    const text = await sync.buildDiagnosticsText();
+    if ($("sync-diagnostics-text")) $("sync-diagnostics-text").textContent = text;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("Sync diagnostics copied");
+    } catch {
+      showToast("Diagnostics refreshed — select text to copy");
+    }
+  });
+
+  $("biometric-lock-toggle")?.addEventListener("change", async (ev) => {
+    const wantsEnable = Boolean(ev.target.checked);
+    if (wantsEnable) {
+      const res = await requestAndroidBiometricAuth("Enable Biometric Lock", "Verify to lock MSync with biometrics");
+      if (!res.ok) {
+        ev.target.checked = false;
+        showToast(res.message || "Biometric verification cancelled");
+        return;
+      }
+    }
+    saveBiometricLockEnabled(wantsEnable);
+    showToast(wantsEnable ? "Biometric App Lock enabled" : "Biometric App Lock disabled");
+  });
+
+  $("btn-pin-biometric")?.addEventListener("click", async () => {
+    const res = await requestAndroidBiometricAuth("Unlock MSync", "Use fingerprint, face, or device PIN");
+    if (res.ok) {
+      $("modal-pin")?.classList.remove("open");
+      document.body.classList.remove("privacy-shield");
+      showToast("Unlocked via biometrics");
+    } else if (res.message) {
+      showToast(res.message);
+    }
+  });
+
+  downloads.wireDownloadPrefEvents();
+  backups.wireBackupEvents();
+  migration.wireMigrationEvents();
 
   document.querySelectorAll("[data-lang-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -3362,6 +3581,11 @@ function bindEvents() {
   };
   $("btn-detail-all-devices")?.addEventListener("click", openDevicesFromDetail);
   $("btn-detail-cors-devices")?.addEventListener("click", openDevicesFromDetail);
+  $("btn-detail-migrate-source")?.addEventListener("click", () => {
+    if (!state.detailWork) return;
+    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
+    migration.openMigrateSourceModal(state.detailWork);
+  });
   $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
     if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
@@ -3389,9 +3613,16 @@ function bindEvents() {
     document.body.classList.add("privacy-shield");
     setNativePrivacyMode(true);
   });
-  $("btn-dismiss-curtain")?.addEventListener("click", () => {
+  $("btn-dismiss-curtain")?.addEventListener("click", async () => {
+    if (loadBiometricLockEnabled() && isAndroidBiometricAvailable()) {
+      const res = await requestAndroidBiometricAuth("Unlock MSync", "Verify your identity to resume");
+      if (!res.ok) {
+        showToast(res.message || "Authentication required");
+        return;
+      }
+    }
     document.body.classList.remove("privacy-shield");
-    setNativePrivacyMode(Boolean(state.session?.activeProfile?.flagSecure));
+    setNativePrivacyMode(Boolean(state.session?.activeProfile?.flagSecure || state.incognitoMode));
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && state.session) {
@@ -3452,6 +3683,14 @@ function bindEvents() {
       for (const w of works) state.selectedWorkIds.add(w.workId);
     }
     renderLibrary();
+  });
+  $("btn-bulk-download")?.addEventListener("click", async () => {
+    const ids = new Set(state.selectedWorkIds);
+    const selected = getLibrary().filter((w) => ids.has(w.workId));
+    if (!selected.length) return;
+    showToast(`Checking unread chapters for ${selected.length} title(s)…`);
+    await plugins.bulkDownloadWorksUnread(selected);
+    exitSelectionMode();
   });
   $("btn-bulk-category")?.addEventListener("click", () => {
     const ids = Array.from(state.selectedWorkIds);
@@ -3761,11 +4000,22 @@ function maybeShowFirstRunOnboarding() {
 async function boot() {
   applyTheme(loadTheme());
   applyLanguage(loadLanguage());
+  applyGridColumns(state.gridColumns);
   syncStartTabControls();
   hydrateProviderForm();
   bindEvents();
   switchView(loadStartTab());
   loadAnchorCatalogOnce();
+
+  if (isAndroidBiometricAvailable()) {
+    if ($("btn-pin-biometric")) $("btn-pin-biometric").hidden = false;
+    if (loadBiometricLockEnabled()) {
+      document.body.classList.add("privacy-shield");
+      requestAndroidBiometricAuth("Unlock MSync", "Use fingerprint, face, or device PIN").then((res) => {
+        if (res.ok) document.body.classList.remove("privacy-shield");
+      });
+    }
+  }
 
   if ("serviceWorker" in navigator && !isNativeAppRuntime()) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -3773,6 +4023,13 @@ async function boot() {
 
   try {
     state.bridge = await loadMsyncWasm();
+    state.coreVersion = (() => {
+      try {
+        return unwrapEnvelope(state.bridge.version()) || "0.5.1";
+      } catch {
+        return "0.5.1";
+      }
+    })();
     state.session = new ProfileSessionController(
       state.bridge,
       loadRegistry(),
@@ -3824,6 +4081,7 @@ async function boot() {
     if (alertCfg.enabled && Date.now() - alertCfg.lastCheckedAtMs > 30 * 60_000) {
       checkOnlineChapterUpdates({ silent: true }).catch(() => {});
     }
+    backups.maybeRunScheduledBackup().catch(() => {});
     if (isNativeAndroidRuntime()) {
       checkNativeAppUpdate({ silent: true });
     }

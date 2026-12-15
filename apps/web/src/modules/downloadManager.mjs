@@ -10,7 +10,7 @@ import {
   loadCbzRecord,
   deleteCbzRecord,
 } from "../cbzStore.mjs";
-import { loadCorsRelayConfig } from "../store.mjs";
+import { loadCorsRelayConfig, loadDownloadPrefs, saveDownloadPrefs } from "../store.mjs";
 import {
   bytesToBase64,
   escapeHtml,
@@ -601,12 +601,57 @@ export function createDownloadManager(ctx) {
     }
   }
 
+  async function deleteDownloadedChapterByFileName(
+    fileName,
+    { profileId = getProfileId(), silent = false } = {},
+  ) {
+    if (!fileName || !getOfflineSet(profileId).has(fileName)) return false;
+    const id = `${profileId}::${fileName}`;
+    await deleteCbzRecord(id).catch(() => {});
+    getOfflineSet(profileId).delete(fileName);
+    await renderOfflineCbzList?.();
+    updateDownloadUi();
+    onQueueUpdated?.();
+    if (!silent) showToast("Removed read offline chapter");
+    return true;
+  }
+
+  function getDownloadPrefs(profileId = getProfileId()) {
+    return loadDownloadPrefs(profileId);
+  }
+
+  function hydrateDownloadPrefs() {
+    const prefs = loadDownloadPrefs(getProfileId());
+    if ($("dl-auto-new-chapters")) $("dl-auto-new-chapters").checked = prefs.autoDownloadNewChapters;
+    if ($("dl-auto-delete-read")) $("dl-auto-delete-read").checked = prefs.autoDeleteReadDownloads;
+  }
+
+  function wireDownloadPrefEvents() {
+    $("dl-auto-new-chapters")?.addEventListener("change", (ev) => {
+      const profileId = getProfileId();
+      const prev = loadDownloadPrefs(profileId);
+      saveDownloadPrefs(profileId, { ...prev, autoDownloadNewChapters: Boolean(ev.target.checked) });
+      showToast(ev.target.checked ? "Auto-download new chapters enabled" : "Auto-download new chapters disabled");
+    });
+    $("dl-auto-delete-read")?.addEventListener("change", (ev) => {
+      const profileId = getProfileId();
+      const prev = loadDownloadPrefs(profileId);
+      saveDownloadPrefs(profileId, { ...prev, autoDeleteReadDownloads: Boolean(ev.target.checked) });
+      showToast(ev.target.checked ? "Auto-delete read downloads enabled" : "Auto-delete read downloads disabled");
+    });
+    hydrateDownloadPrefs();
+  }
+
   return {
     refreshOfflineIndex,
     isChapterDownloaded,
     getChapterDownloadState,
     openOfflineChapterIfAvailable,
     deleteDownloadedChapter,
+    deleteDownloadedChapterByFileName,
+    getDownloadPrefs,
+    hydrateDownloadPrefs,
+    wireDownloadPrefEvents,
     enqueueChapter,
     enqueueBulkChapters,
     pauseQueue,
@@ -619,3 +664,4 @@ export function createDownloadManager(ctx) {
     updateDownloadUi,
   };
 }
+

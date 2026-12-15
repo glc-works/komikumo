@@ -273,3 +273,72 @@ export function saveLanguage(lang) {
   localStorage.setItem(LANG_KEY, lang === "id" ? "id" : "en");
 }
 
+export function loadDownloadPrefs(profileId) {
+  const cfg = readJson(`msync.v1.profile.${profileId}.downloadPrefs`, {
+    autoDownloadNewChapters: false,
+    autoDeleteReadDownloads: false,
+  });
+  return {
+    autoDownloadNewChapters: Boolean(cfg?.autoDownloadNewChapters),
+    autoDeleteReadDownloads: Boolean(cfg?.autoDeleteReadDownloads),
+  };
+}
+
+export function saveDownloadPrefs(profileId, prefs) {
+  writeJson(`msync.v1.profile.${profileId}.downloadPrefs`, {
+    autoDownloadNewChapters: Boolean(prefs?.autoDownloadNewChapters),
+    autoDeleteReadDownloads: Boolean(prefs?.autoDeleteReadDownloads),
+  });
+}
+
+export function loadAutoBackupConfig(profileId) {
+  const cfg = readJson(`msync.v1.profile.${profileId}.autoBackup`, {
+    interval: "daily", // "off" | "daily" | "weekly"
+    maxKeep: 5,
+    lastBackupAtMs: 0,
+  });
+  const validIntervals = new Set(["off", "daily", "weekly"]);
+  return {
+    interval: validIntervals.has(cfg?.interval) ? cfg.interval : "daily",
+    maxKeep: Math.max(1, Math.min(10, Number(cfg?.maxKeep) || 5)),
+    lastBackupAtMs: Number(cfg?.lastBackupAtMs) || 0,
+  };
+}
+
+export function saveAutoBackupConfig(profileId, cfg) {
+  const validIntervals = new Set(["off", "daily", "weekly"]);
+  writeJson(`msync.v1.profile.${profileId}.autoBackup`, {
+    interval: validIntervals.has(cfg?.interval) ? cfg.interval : "daily",
+    maxKeep: Math.max(1, Math.min(10, Number(cfg?.maxKeep) || 5)),
+    lastBackupAtMs: Number(cfg?.lastBackupAtMs) || 0,
+  });
+}
+
+const GRID_COLUMNS_KEY = "msync.v1.gridColumns";
+
+export function loadGridColumns() {
+  const n = Number(localStorage.getItem(GRID_COLUMNS_KEY));
+  return Number.isFinite(n) && n >= 2 && n <= 8 ? Math.trunc(n) : 0; // 0 = Auto
+}
+
+export function saveGridColumns(cols) {
+  const n = Number(cols);
+  if (Number.isFinite(n) && n >= 2 && n <= 8) {
+    localStorage.setItem(GRID_COLUMNS_KEY, String(Math.trunc(n)));
+  } else {
+    localStorage.removeItem(GRID_COLUMNS_KEY);
+  }
+}
+
+const BIOMETRIC_LOCK_KEY = "msync.v1.biometricLock";
+
+export function loadBiometricLockEnabled() {
+  return localStorage.getItem(BIOMETRIC_LOCK_KEY) === "1";
+}
+
+export function saveBiometricLockEnabled(enabled) {
+  if (enabled) localStorage.setItem(BIOMETRIC_LOCK_KEY, "1");
+  else localStorage.removeItem(BIOMETRIC_LOCK_KEY);
+}
+
+

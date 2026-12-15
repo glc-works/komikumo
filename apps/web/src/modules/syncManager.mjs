@@ -2,6 +2,7 @@ import {
   MsyncSyncClient,
   GlcOAuthPkceClient,
   DEFAULT_GLC_OAUTH_CONFIG,
+  formatSyncDiagnostics,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -853,7 +854,7 @@ export function createSyncManager(ctx) {
   }
 
   function scheduleAutoPush(_reason = "change", { immediate = false, delayMs = AUTO_PUSH_DEBOUNCE_MS } = {}) {
-    if (isApplyingRemoteSync) return false;
+    if (isApplyingRemoteSync || state.incognitoMode) return false;
     const active = getActiveProfile();
     const cfg = loadProfileSyncConfig(active.profileId);
     if (!canAutoSync(active, cfg)) return false;
@@ -1523,6 +1524,66 @@ export function createSyncManager(ctx) {
   }
 
 
+  async function buildDiagnosticsText() {
+    const active = getActiveProfile();
+    const cfg = loadProfileSyncConfig(active.profileId);
+    const works = getLibrary();
+    const progressMap = loadProfileProgress(active.profileId);
+    const categories = loadProfileCategories(active.profileId);
+    const tracks = loadProfileTracks(active.profileId);
+    const repos = loadProfilePluginRepos(active.profileId);
+    const plugins = loadProfileInstalledPlugins(active.profileId);
+    const autoState = getAutoSyncState();
+    const dlSummary = ctx.downloads?.getSummary?.() || { offlineCount: 0 };
+    const autoBackupsCount = (await ctx.backups?.getAutoBackupCount?.(active.profileId)) || 0;
+    const apkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
+    const platform = detectDriveDevicePlatform();
+    const flavor = ctx.getAndroidDistributionFlavor?.() || "";
+    const endpoint =
+      cfg.backend === "glc_drive"
+        ? cfg.glcDrivePrefix || "/apps/mihon-sync-efd3f074"
+        : cfg.backend === "s3"
+          ? `${cfg.baseUrl || ""} (${cfg.s3Bucket || ""})`
+          : cfg.baseUrl || "not configured";
+
+    return formatSyncDiagnostics({
+      appVersion: "0.9.0",
+      platform,
+      flavor,
+      coreVersion: state.coreVersion || "unknown",
+      profileName: active.displayName,
+      profileId: active.profileId,
+      isStealth: Boolean(active.isStealth),
+      backend: cfg.backend || "none",
+      accountEmail: cfg.glcEmail || cfg.username || "not signed in",
+      deviceId: state.deviceId,
+      endpoint,
+      autoSyncEnabled: canAutoSync(active, cfg),
+      syncPhase: autoState.phase,
+      headSeq: Number(cfg.headSeq) || 0,
+      libraryCount: works.length,
+      progressCount: Object.keys(progressMap || {}).length,
+      categoriesCount: categories.length,
+      tracksCount: Object.values(tracks || {}).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0),
+      installedPluginsCount: plugins.length,
+      pluginReposCount: repos.length,
+      apkModeEnabled: apkSources.length > 0,
+      apkSourcesCount: apkSources.length,
+      offlineChaptersCount: dlSummary.offlineCount || 0,
+      autoBackupsCount,
+      incognitoMode: Boolean(state.incognitoMode),
+      lastSyncMs: Number(cfg.lastSyncMs || autoState.lastSyncMs) || 0,
+      peers: Array.isArray(cfg.lastPeers) ? cfg.lastPeers : [],
+      lastError: autoState.lastError || "",
+    });
+  }
+
+  async function renderDiagnosticsPanel() {
+    const out = $("sync-diagnostics-text");
+    if (!out) return;
+    out.textContent = await buildDiagnosticsText();
+  }
+
   return {
     getGlcOAuthRedirectUri,
     updateGlcOAuthStatusUi,
@@ -1544,5 +1605,8 @@ export function createSyncManager(ctx) {
     startLiveSyncPolling,
     stopLiveSyncPolling,
     getAutoSyncState,
+    buildDiagnosticsText,
+    renderDiagnosticsPanel,
   };
 }
+

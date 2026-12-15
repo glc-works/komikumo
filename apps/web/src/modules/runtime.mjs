@@ -529,3 +529,70 @@ export function isLikelyBrowserCorsOrNetworkError(err) {
   );
 }
 
+export function isAndroidBiometricAvailable() {
+  try {
+    const b = getAndroidBridge();
+    return Boolean(b && typeof b.isBiometricAvailable === "function" && b.isBiometricAvailable());
+  } catch {
+    return false;
+  }
+}
+
+export function getAndroidDistributionFlavor() {
+  try {
+    const b = getAndroidBridge();
+    return b && typeof b.getDistributionFlavor === "function" ? String(b.getDistributionFlavor() || "") : "";
+  } catch {
+    return "";
+  }
+}
+
+const pendingBiometricResolvers = new Map();
+let biometricReqSeq = 0;
+
+if (typeof window !== "undefined") {
+  window.__MSYNC_ANDROID_BIO_RESOLVE__ = (reqId, ok, message) => {
+    const entry = pendingBiometricResolvers.get(reqId);
+    if (!entry) return;
+    pendingBiometricResolvers.delete(reqId);
+    entry.resolve({ ok: Boolean(ok), message: String(message || "") });
+  };
+}
+
+export function requestAndroidBiometricAuth(title = "Unlock MSync", subtitle = "Confirm your identity to continue") {
+  const b = getAndroidBridge();
+  if (!b || typeof b.authenticateBiometric !== "function") {
+    return Promise.resolve({ ok: false, message: "Biometric lock is only available on MSync Android." });
+  }
+  return new Promise((resolve) => {
+    const reqId = `bio_${++biometricReqSeq}_${Date.now().toString(36)}`;
+    pendingBiometricResolvers.set(reqId, { resolve });
+    try {
+      b.authenticateBiometric(reqId, String(title), String(subtitle));
+    } catch (err) {
+      pendingBiometricResolvers.delete(reqId);
+      resolve({ ok: false, message: err?.message || "Biometric prompt failed" });
+    }
+  });
+}
+
+export function triggerDownloadBytes(bytes, filename = "msync-export.bin", mimeType = "application/octet-stream") {
+  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const b = getAndroidBridge();
+  if (b && typeof b.saveExportFile === "function") {
+    b.saveExportFile(filename, mimeType, bytesToBase64(arr));
+    return;
+  }
+  const blob = new Blob([arr], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+
+
