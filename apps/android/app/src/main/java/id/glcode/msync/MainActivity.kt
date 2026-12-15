@@ -1,11 +1,14 @@
 package id.glcode.msync
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
@@ -30,8 +33,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeHttpClient
+import id.glcode.msync.bridge.NotificationHelper
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -47,6 +52,23 @@ class MainActivity : ComponentActivity() {
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportBytes: ByteArray? = null
+    @Volatile
+    private var volumeKeysEnabled: Boolean = false
+    @Volatile
+    private var immersiveActive: Boolean = false
+    @Volatile
+    private var notifPermAsked: Boolean = false
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__MSYNC_ANDROID_NOTIF_PERM__ && window.__MSYNC_ANDROID_NOTIF_PERM__($granted);",
+                null,
+            )
+        }
+    }
 
     private val openDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -104,6 +126,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        NotificationHelper.ensureChannels(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applySystemBarAppearance(isLight = false)
 
@@ -116,12 +139,16 @@ class MainActivity : ComponentActivity() {
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            if (immersiveActive) {
+                view.setPadding(0, 0, 0, 0)
+            } else {
+                val bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime(),
+                )
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
             insets
         }
 
@@ -320,6 +347,24 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (volumeKeysEnabled && ::webView.isInitialized) {
+            val dir = when (keyCode) {
+                KeyEvent.KEYCODE_VOLUME_UP -> "up"
+                KeyEvent.KEYCODE_VOLUME_DOWN -> "down"
+                else -> null
+            }
+            if (dir != null) {
+                webView.evaluateJavascript(
+                    "window.__MSYNC_ANDROID_VOLUME__ && window.__MSYNC_ANDROID_VOLUME__(${JSONObject.quote(dir)});",
+                    null,
+                )
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
     private fun applySystemBarAppearance(isLight: Boolean) {
         val bg = if (isLight) LIGHT_BG else DARK_BG
         @Suppress("DEPRECATION")
@@ -334,6 +379,21 @@ class MainActivity : ComponentActivity() {
         }
         if (::webView.isInitialized) {
             webView.setBackgroundColor(bg)
+        }
+    }
+
+    private fun applyImmersiveMode(enabled: Boolean) {
+        immersiveActive = enabled
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        if (::rootContainer.isInitialized) {
+            ViewCompat.requestApplyInsets(rootContainer)
         }
     }
 
@@ -359,6 +419,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        DownloadForegroundService.stop(this)
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = null
         if (::webView.isInitialized) {
@@ -384,6 +445,101 @@ class MainActivity : ComponentActivity() {
                     JSONObject.quote(reqId)
                 }, $ok, ${JSONObject.quote(payload)});"
                 webView.evaluateJavascript(jsCall, null)
+            }
+        }
+
+        @JavascriptInterface
+        fun requestNotificationPermission() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+            if (NotificationHelper.hasNotificationPermission(this@MainActivity)) return
+            if (notifPermAsked) return
+            notifPermAsked = true
+            runOnUiThread {
+                runCatching {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun showNotification(channel: String, notifId: Int, title: String, body: String) {
+            NotificationHelper.showNotification(
+                context = this@MainActivity,
+                channelKey = channel,
+                notifId = notifId,
+                title = title,
+                body = body,
+            )
+        }
+
+        @JavascriptInterface
+        fun updateDownloadProgress(
+            active: Boolean,
+            title: String,
+            body: String,
+            progress: Int,
+            max: Int,
+        ) {
+            if (active) {
+                DownloadForegroundService.update(
+                    context = this@MainActivity,
+                    title = title,
+                    body = body,
+                    progress = progress,
+                    max = max,
+                )
+            } else {
+                DownloadForegroundService.stop(this@MainActivity)
+            }
+        }
+
+        @JavascriptInterface
+        fun setKeepScreenOn(enabled: Boolean) {
+            runOnUiThread {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun setImmersiveMode(enabled: Boolean) {
+            runOnUiThread {
+                applyImmersiveMode(enabled)
+            }
+        }
+
+        @JavascriptInterface
+        fun setVolumeKeysEnabled(enabled: Boolean) {
+            volumeKeysEnabled = enabled
+        }
+
+        @JavascriptInterface
+        fun checkAppUpdate(silent: Boolean) {
+            lifecycleScope.launch {
+                val result = AppUpdateChecker.checkForUpdate(
+                    httpClient = nativeHttp,
+                    currentVersion = BuildConfig.VERSION_NAME,
+                )
+                if (result.hasUpdate && result.latestTag != null) {
+                    NotificationHelper.showNotification(
+                        context = this@MainActivity,
+                        channelKey = "app_update",
+                        notifId = 2005,
+                        title = getString(R.string.notif_app_update_title, result.latestTag),
+                        body = getString(R.string.notif_app_update_body, result.currentVersion),
+                    )
+                }
+                if (isDestroyed || isFinishing) return@launch
+                val payload = AppUpdateChecker.toJson(result)
+                webView.evaluateJavascript(
+                    "window.__MSYNC_ANDROID_UPDATE_RESULT__ && window.__MSYNC_ANDROID_UPDATE_RESULT__(${
+                        JSONObject.quote(payload)
+                    });",
+                    null,
+                )
             }
         }
 

@@ -1,9 +1,11 @@
 package id.glcode.msync
 
 import com.sun.net.httpserver.HttpServer
+import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeFetchRequest
 import id.glcode.msync.bridge.NativeHttpClient
+import id.glcode.msync.bridge.NotificationHelper
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -141,4 +143,61 @@ class MsyncAndroidBridgeTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `AppUpdateChecker compares semver, ignores desktop tags and drafts, and resolves APK download URL`() {
+        AppUpdateChecker.parseAndroidTagVersion("android-v0.5.1") shouldBe "0.5.1"
+        AppUpdateChecker.parseAndroidTagVersion("desktop-v0.3.0") shouldBe null
+        AppUpdateChecker.compareSemver("0.5.1", "0.5.0") shouldBe 1
+        AppUpdateChecker.compareSemver("0.10.0", "0.5.9") shouldBe 1
+        AppUpdateChecker.compareSemver("0.5.0", "0.5.0") shouldBe 0
+
+        val releasesJson = """
+            [
+              {
+                "tag_name": "desktop-v0.9.0",
+                "draft": false,
+                "html_url": "https://github.com/glc-works/msync/releases/tag/desktop-v0.9.0",
+                "assets": []
+              },
+              {
+                "tag_name": "android-v0.9.9",
+                "draft": true,
+                "html_url": "https://github.com/glc-works/msync/releases/tag/android-v0.9.9",
+                "assets": []
+              },
+              {
+                "tag_name": "android-v0.5.1",
+                "draft": false,
+                "html_url": "https://github.com/glc-works/msync/releases/tag/android-v0.5.1",
+                "assets": [
+                  {
+                    "name": "msync-android-v0.5.1.apk",
+                    "browser_download_url": "https://github.com/glc-works/msync/releases/download/android-v0.5.1/msync-android-v0.5.1.apk"
+                  }
+                ]
+              },
+              {
+                "tag_name": "android-v0.4.1",
+                "draft": false,
+                "html_url": "https://github.com/glc-works/msync/releases/tag/android-v0.4.1",
+                "assets": []
+              }
+            ]
+        """.trimIndent()
+
+        val found = AppUpdateChecker.findLatestAndroidRelease(releasesJson, currentVersion = "0.5.0")
+        found.hasUpdate shouldBe true
+        found.latestTag shouldBe "android-v0.5.1"
+        found.latestVersion shouldBe "0.5.1"
+        found.downloadUrl shouldBe "https://github.com/glc-works/msync/releases/download/android-v0.5.1/msync-android-v0.5.1.apk"
+
+        val upToDate = AppUpdateChecker.findLatestAndroidRelease(releasesJson, currentVersion = "0.5.1")
+        upToDate.hasUpdate shouldBe false
+
+        NotificationHelper.resolveChannelId("downloads") shouldBe NotificationHelper.CHANNEL_DOWNLOADS
+        NotificationHelper.resolveChannelId("app_update") shouldBe NotificationHelper.CHANNEL_SYNC
+        NotificationHelper.resolveChannelId("updates") shouldBe NotificationHelper.CHANNEL_UPDATES
+    }
 }
+

@@ -552,6 +552,10 @@
               <input type="checkbox" id="reader-preload" checked />
               <span>Preload Next</span>
             </label>
+            <label class="row" style="gap:6px; cursor:pointer;">
+              <input type="checkbox" id="reader-volume-keys" />
+              <span data-i18n="readerVolumeKeys">Volume keys turn pages</span>
+            </label>
           </div>
 
           <div class="reader-stage" id="reader-stage">
@@ -692,6 +696,18 @@
               <button class="mini-seg-btn" type="button" data-theme-pick="paper" aria-pressed="false" data-i18n="accountLight">Light</button>
             </div>
           </div>
+          <button class="account-row" type="button" id="btn-open-download-queue">
+            <span class="account-row-icon">⬇</span>
+            <span class="account-row-text" data-i18n="accountDownloads">Downloads &amp; Offline</span>
+            <span class="tag-badge" id="account-downloads-badge">0 offline</span>
+            <span class="account-chev">›</span>
+          </button>
+          <button class="account-row" type="button" id="btn-check-app-update" hidden>
+            <span class="account-row-icon">↻</span>
+            <span class="account-row-text" data-i18n="accountAppUpdates">Check App Updates</span>
+            <span class="tag-badge" id="account-update-badge" hidden></span>
+            <span class="account-chev">›</span>
+          </button>
           <button class="account-row" type="button" id="btn-open-downloads">
             <span class="account-row-icon">⊞</span>
             <span class="account-row-text" data-i18n="accountApps">Get Android &amp; Desktop Apps</span>
@@ -962,7 +978,10 @@
         <div id="detail-chapters-wrap" class="stack" style="gap:8px;">
           <div class="row-between">
             <strong style="font-size:13.5px; color:var(--ink);">Chapters</strong>
-            <button class="btn btn-sm btn-ghost" id="btn-detail-load-chapters" type="button" hidden>Load Online Chapters</button>
+            <div class="row" style="gap:6px;">
+              <button class="btn btn-sm btn-ghost" id="btn-detail-download-unread" type="button" data-i18n="detailDownloadUnread" hidden>Download Unread</button>
+              <button class="btn btn-sm btn-ghost" id="btn-detail-load-chapters" type="button" hidden>Load Online Chapters</button>
+            </div>
           </div>
           <div id="detail-apk-notice" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;" hidden>
             <div style="min-width:0; flex:1;">
@@ -1065,7 +1084,7 @@
             <div style="font-weight:600; font-size:14px;">Android — MSync Experimental <span class="tag-badge">New UI</span></div>
             <div class="muted" style="font-size:12.5px;">Our experimental Webtoon-style app matching Web &amp; Desktop (2 MB universal APK, no browser blocks, installs side-by-side with Mihon Sync).</div>
           </div>
-          <a class="btn btn-sm" href="https://github.com/glc-works/msync/releases/tag/android-v0.4.1" target="_blank" rel="noopener">Try Experimental</a>
+          <a class="btn btn-sm" href="https://github.com/glc-works/msync/releases/tag/android-v0.5.0" target="_blank" rel="noopener">Try Experimental</a>
         </div>
         <div class="profile-item" data-download-platform="desktop">
           <div style="min-width:0;">
@@ -1123,6 +1142,40 @@
     <h2 style="margin:0; font-family:var(--font-serif);">Privacy Shield Active</h2>
     <p style="margin:0; color:var(--ink-muted); max-width:360px;">Private vault content is hidden while switching tabs or when privacy mode is engaged.</p>
     <button class="btn btn-primary" id="btn-dismiss-curtain" type="button">Resume Session</button>
+  </div>
+
+  <div class="download-status-bar" id="download-status-bar" hidden>
+    <div class="dl-bar-row">
+      <div class="dl-bar-info">
+        <div class="dl-bar-title" id="dl-bar-title">Downloading…</div>
+        <div class="dl-bar-meta" id="dl-bar-meta">0/0</div>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-sm btn-ghost" id="btn-dl-bar-pause" type="button">Pause</button>
+        <button class="btn btn-sm" id="btn-dl-bar-open" type="button">Queue</button>
+      </div>
+    </div>
+    <div class="dl-bar-progress">
+      <div class="dl-bar-fill" id="dl-bar-fill"></div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="modal-download-queue" role="dialog" aria-modal="true" aria-labelledby="download-queue-title">
+    <div class="modal modal-wide stack">
+      <div class="row-between">
+        <div>
+          <h3 id="download-queue-title" data-i18n="downloadsQueueTitle">Download Queue</h3>
+          <div class="muted" id="download-queue-summary" style="font-size:12.5px;">0 chapter(s) saved offline</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-close-download-queue" type="button">Close</button>
+      </div>
+      <div class="row" style="gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-sm" id="btn-dl-queue-pause" type="button" hidden>Pause All</button>
+        <button class="btn btn-sm btn-ghost" id="btn-dl-queue-clear" type="button">Clear Finished</button>
+        <button class="btn btn-sm btn-ghost" id="btn-dl-queue-cancel-all" type="button">Cancel Active</button>
+      </div>
+      <div class="profile-list" id="download-queue-list" style="max-height:360px; overflow-y:auto;"></div>
+    </div>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>

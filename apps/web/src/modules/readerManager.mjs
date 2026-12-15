@@ -295,6 +295,8 @@ export function createReaderManager(ctx) {
     if ($("reader-tap-zone")) $("reader-tap-zone").value = prefs.tapZone;
     if ($("reader-crop")) $("reader-crop").checked = prefs.autoCropMargins;
     if ($("reader-preload")) $("reader-preload").checked = prefs.preloadNextChapter;
+    if ($("reader-volume-keys")) $("reader-volume-keys").checked = Boolean(prefs.volumeKeysTurnPages);
+    ctx.setNativeVolumeKeysEnabled?.(state.activeView === "reader" && Boolean(prefs.volumeKeysTurnPages));
     applyReaderVisualPrefs();
   }
 
@@ -303,6 +305,7 @@ export function createReaderManager(ctx) {
     state.reader.prefs = next;
     saveProfileReaderPrefs(getActiveProfile().profileId, next);
     if ($("reader-dim-val")) $("reader-dim-val").textContent = `${next.dimPercent}%`;
+    ctx.setNativeVolumeKeysEnabled?.(state.activeView === "reader" && Boolean(next.volumeKeysTurnPages));
     applyReaderVisualPrefs();
   }
 
@@ -495,7 +498,8 @@ export function createReaderManager(ctx) {
       // Tap anywhere on the Webtoon strip (outside buttons) to toggle distraction-free chrome
       strip.addEventListener("click", (ev) => {
         if (ev.target.closest("button, a, .reader-next-chapter-card")) return;
-        document.body.classList.toggle("reader-chrome-hidden");
+        const hidden = document.body.classList.toggle("reader-chrome-hidden");
+        ctx.setNativeImmersiveMode?.(hidden);
       });
 
       // Seamless Webtoon-style Next Chapter footer card at the end of the vertical strip
@@ -526,6 +530,7 @@ export function createReaderManager(ctx) {
         state.reader.pageIndex = Math.max(0, urls.length - 1);
         persistReaderProgress();
         document.body.classList.remove("reader-chrome-hidden");
+        ctx.setNativeImmersiveMode?.(false);
         switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "home");
       });
       strip.appendChild(endCard);
@@ -557,7 +562,10 @@ export function createReaderManager(ctx) {
         });
         if (action === "next") stepReader(1);
         else if (action === "prev") stepReader(-1);
-        else document.body.classList.toggle("reader-chrome-hidden");
+        else {
+          const hidden = document.body.classList.toggle("reader-chrome-hidden");
+          ctx.setNativeImmersiveMode?.(hidden);
+        }
       });
       stage.appendChild(container);
     }
@@ -577,6 +585,23 @@ export function createReaderManager(ctx) {
     }
   }
 
+  function handleVolumeKey(direction) {
+    if (state.activeView !== "reader") return false;
+    if (!state.reader.prefs?.volumeKeysTurnPages) return false;
+    const delta = direction === "up" ? -1 : 1;
+    if (state.reader.mode === "webtoon") {
+      const stage = $("reader-stage");
+      const scrollEl =
+        stage && stage.scrollHeight > stage.clientHeight + 20 ? stage : document.scrollingElement || window;
+      const amount = Math.round((window.innerHeight || 640) * 0.78) * delta;
+      if (scrollEl && typeof scrollEl.scrollBy === "function") {
+        scrollEl.scrollBy({ top: amount, behavior: "smooth" });
+      }
+      return true;
+    }
+    stepReader(delta);
+    return true;
+  }
 
   return {
     revokeReaderUrls,
@@ -596,5 +621,6 @@ export function createReaderManager(ctx) {
     persistReaderProgress,
     renderReaderStage,
     stepReader,
+    handleVolumeKey,
   };
 }

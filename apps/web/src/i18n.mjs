@@ -82,8 +82,13 @@ export const TRANSLATIONS = {
     readerNextPrefix: "Next:",
     readerBackToTitle: "Back to Title",
     readerTapHint: "Tap center to hide/show controls",
+    readerVolumeKeys: "Volume keys turn pages",
     detailFindWeb: "Find in Web Sources",
     detailAllDevices: "All Devices",
+    detailDownloadUnread: "Download Unread",
+    accountDownloads: "Downloads & Offline",
+    accountAppUpdates: "Check App Updates",
+    downloadsQueueTitle: "Download Queue",
   },
   id: {
     brandSub: "Pembaca Komik Lintas Perangkat",
@@ -163,8 +168,13 @@ export const TRANSLATIONS = {
     readerNextPrefix: "Lanjut:",
     readerBackToTitle: "Kembali ke Detail",
     readerTapHint: "Ketuk tengah layar untuk sembunyikan/tampilkan menu",
+    readerVolumeKeys: "Tombol volume untuk ganti halaman",
     detailFindWeb: "Cari di Sumber Web",
     detailAllDevices: "Semua Perangkat",
+    detailDownloadUnread: "Unduh Belum Dibaca",
+    accountDownloads: "Unduhan & Offline",
+    accountAppUpdates: "Cek Update Aplikasi",
+    downloadsQueueTitle: "Antrean Unduhan",
   },
 };
 

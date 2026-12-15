@@ -42,12 +42,14 @@ import {
   detectDeviceDownloadRecommendation,
   escapeHtml,
   getOnlineProviderBinding,
+  isNativeAndroidRuntime,
   isNativeAppRuntime,
   sanitizeSafeImageUrl,
 } from "./modules/runtime.mjs";
 import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
+import { createDownloadManager } from "./modules/downloadManager.mjs";
 
 const initialStartTab = loadStartTab();
 
@@ -213,9 +215,14 @@ function switchView(rawViewId) {
       state.previousView = state.activeView;
     }
     document.body.classList.add("immersive-reader");
+    setNativeKeepScreenOn(true);
+    setNativeVolumeKeysEnabled(Boolean(state.reader?.prefs?.volumeKeysTurnPages));
   } else {
     document.body.classList.remove("immersive-reader");
     document.body.classList.remove("reader-chrome-hidden");
+    setNativeKeepScreenOn(false);
+    setNativeImmersiveMode(false);
+    setNativeVolumeKeysEnabled(false);
   }
 
   state.activeView = viewId;
@@ -1948,6 +1955,7 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   const onlineBinding = getOnlineProviderBinding(work);
   const loadBtn = $("btn-detail-load-chapters");
   if (loadBtn) loadBtn.hidden = !onlineBinding;
+  if ($("btn-detail-download-unread")) $("btn-detail-download-unread").hidden = true;
 
   if ($("detail-cors-banner")) $("detail-cors-banner").hidden = true;
 
@@ -2206,6 +2214,7 @@ function onActiveProfileChanged() {
   hydrateSyncForm();
   renderOfflineCbzShelf();
   renderPortablePluginsPanel();
+  if (typeof downloads !== "undefined") downloads.refreshOfflineIndex();
 }
 
 function lockToSafeProfile() {
@@ -2261,6 +2270,120 @@ function submitPinUnlock() {
 
 
 
+function showNativeNotification(channel, id, title, body) {
+  try {
+    if (typeof window.__MSYNC_ANDROID_BRIDGE__?.showNotification === "function") {
+      window.__MSYNC_ANDROID_BRIDGE__.showNotification(
+        String(channel || "updates"),
+        Number(id) || 2001,
+        String(title || "MSync"),
+        String(body || ""),
+      );
+      return true;
+    }
+  } catch {
+    // ignore outside native Android
+  }
+  return false;
+}
+
+function updateNativeDownloadProgress(active, title, body, progress, max) {
+  try {
+    window.__MSYNC_ANDROID_BRIDGE__?.updateDownloadProgress?.(
+      Boolean(active),
+      String(title || ""),
+      String(body || ""),
+      Number(progress) || 0,
+      Number(max) || 0,
+    );
+  } catch {
+    // ignore outside native Android
+  }
+}
+
+function requestNativeNotificationPermission() {
+  try {
+    if (typeof window.__MSYNC_ANDROID_BRIDGE__?.requestNotificationPermission === "function") {
+      window.__MSYNC_ANDROID_BRIDGE__.requestNotificationPermission();
+      return true;
+    }
+  } catch {
+    // ignore outside native Android
+  }
+  return false;
+}
+
+function setNativeKeepScreenOn(enabled) {
+  try {
+    window.__MSYNC_ANDROID_BRIDGE__?.setKeepScreenOn?.(Boolean(enabled));
+  } catch {
+    // ignore outside native Android
+  }
+}
+
+function setNativeImmersiveMode(enabled) {
+  try {
+    window.__MSYNC_ANDROID_BRIDGE__?.setImmersiveMode?.(Boolean(enabled));
+  } catch {
+    // ignore outside native Android
+  }
+}
+
+function setNativeVolumeKeysEnabled(enabled) {
+  try {
+    window.__MSYNC_ANDROID_BRIDGE__?.setVolumeKeysEnabled?.(Boolean(enabled));
+  } catch {
+    // ignore outside native Android
+  }
+}
+
+let pendingUpdateInfo = null;
+function checkNativeAppUpdate({ silent = false } = {}) {
+  try {
+    if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
+      if (!silent) showToast("App update checker is available in MSync Android.");
+      return;
+    }
+    if (!silent) showToast("Checking for MSync Android updates…");
+    window.__MSYNC_ANDROID_UPDATE_RESULT__ = (jsonStr) => {
+      try {
+        const res = JSON.parse(jsonStr);
+        const badge = $("account-update-badge");
+        if (res?.hasUpdate && res?.latestTag) {
+          pendingUpdateInfo = res;
+          if (badge) {
+            badge.textContent = res.latestTag;
+            badge.className = "tag-badge accent";
+            badge.hidden = false;
+          }
+          showToast(`Update available: ${res.latestTag}`);
+          if (!silent && res.downloadUrl) {
+            if (
+              window.confirm(
+                `MSync Android ${res.latestTag} is available (current: v${res.currentVersion}). Download APK now?`,
+              )
+            ) {
+              window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(res.downloadUrl);
+            }
+          }
+        } else {
+          if (badge) {
+            badge.textContent = res?.currentVersion ? `v${res.currentVersion}` : "Up to date";
+            badge.className = "tag-badge";
+            badge.hidden = false;
+          }
+          if (!silent) showToast(`MSync Android v${res?.currentVersion || ""} is up to date`);
+        }
+      } catch {
+        if (!silent) showToast("Could not check for app updates right now.");
+      }
+    };
+    window.__MSYNC_ANDROID_BRIDGE__.checkAppUpdate(Boolean(silent));
+  } catch {
+    if (!silent) showToast("Could not check for app updates right now.");
+  }
+}
+
 const appCtx = {
   state,
   $,
@@ -2277,14 +2400,28 @@ const appCtx = {
   mergeWorksIntoPrimary,
   upsertWorkWithCanonicalMatch,
   openWorkDetail,
+  showNativeNotification,
+  updateNativeDownloadProgress,
+  requestNativeNotificationPermission,
+  setNativeImmersiveMode,
+  setNativeVolumeKeysEnabled,
 };
 
 const reader = createReaderManager(appCtx);
 const sync = createSyncManager(appCtx);
 const plugins = createPluginsManager(appCtx);
+const downloads = createDownloadManager({
+  ...appCtx,
+  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+  loadReaderChapter: (...args) => reader.loadReaderChapter(...args),
+  revokeReaderUrls: (...args) => reader.revokeReaderUrls(...args),
+  renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
+  onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
+});
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
+appCtx.downloads = downloads;
 
 const {
   openCbzBytes,
@@ -3169,12 +3306,50 @@ function bindEvents() {
   $("reader-preload")?.addEventListener("change", (ev) => {
     saveAndApplyReaderPrefs({ preloadNextChapter: Boolean(ev.target.checked) });
   });
+  $("reader-volume-keys")?.addEventListener("change", (ev) => {
+    saveAndApplyReaderPrefs({ volumeKeysTurnPages: Boolean(ev.target.checked) });
+  });
   $("btn-reader-prev-ch")?.addEventListener("click", () => {
     openQueuedChapter(state.reader.chapterQueueIndex - 1);
   });
   $("btn-reader-next-ch")?.addEventListener("click", () => {
     openQueuedChapter(state.reader.chapterQueueIndex + 1);
   });
+
+  // Download Queue & floating status bar events
+  const dlQueueModal = $("modal-download-queue");
+  const openDownloadQueueModal = () => {
+    closeAccountSheet();
+    downloads.updateDownloadUi();
+    dlQueueModal?.classList.add("open");
+  };
+  $("btn-open-download-queue")?.addEventListener("click", openDownloadQueueModal);
+  $("btn-dl-bar-open")?.addEventListener("click", openDownloadQueueModal);
+  $("btn-close-download-queue")?.addEventListener("click", () => dlQueueModal?.classList.remove("open"));
+  dlQueueModal?.addEventListener("click", (ev) => {
+    if (ev.target === dlQueueModal) dlQueueModal.classList.remove("open");
+  });
+  const toggleDownloadPause = () => {
+    if (downloads.getSummary().paused) downloads.resumeQueue();
+    else downloads.pauseQueue();
+  };
+  $("btn-dl-bar-pause")?.addEventListener("click", toggleDownloadPause);
+  $("btn-dl-queue-pause")?.addEventListener("click", toggleDownloadPause);
+  $("btn-dl-queue-clear")?.addEventListener("click", () => downloads.clearCompleted());
+  $("btn-dl-queue-cancel-all")?.addEventListener("click", () => downloads.cancelAll());
+
+  // Native Android in-app update checker row
+  const appUpdateBtn = $("btn-check-app-update");
+  if (appUpdateBtn && isNativeAndroidRuntime()) {
+    appUpdateBtn.hidden = false;
+    appUpdateBtn.addEventListener("click", () => {
+      if (pendingUpdateInfo?.hasUpdate && pendingUpdateInfo.downloadUrl) {
+        window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(pendingUpdateInfo.downloadUrl);
+        return;
+      }
+      checkNativeAppUpdate({ silent: false });
+    });
+  }
 
   // Sync & GLC Drive OAuth2 / PKCE events
   $("sync-backend")?.addEventListener("change", updateSyncBackendFields);
@@ -3199,24 +3374,28 @@ function bindEvents() {
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
 
-  // Opt-in browser chapter update alerts toggle
+  // Opt-in chapter update alerts toggle (Android native POST_NOTIFICATIONS or browser Notification API)
   const alertsToggle = $("sync-update-alerts-toggle");
   if (alertsToggle) {
     alertsToggle.checked = loadUpdateAlertsConfig().enabled;
     alertsToggle.addEventListener("change", async () => {
       const enabled = Boolean(alertsToggle.checked);
       const prev = loadUpdateAlertsConfig();
-      if (enabled && typeof Notification !== "undefined" && Notification.permission === "default") {
-        try {
-          const perm = await Notification.requestPermission();
-          if (perm !== "granted") {
-            alertsToggle.checked = false;
-            saveUpdateAlertsConfig({ ...prev, enabled: false });
-            showToast("Browser notification permission was not granted");
-            return;
+      if (enabled) {
+        if (isNativeAndroidRuntime()) {
+          requestNativeNotificationPermission();
+        } else if (typeof Notification !== "undefined" && Notification.permission === "default") {
+          try {
+            const perm = await Notification.requestPermission();
+            if (perm !== "granted") {
+              alertsToggle.checked = false;
+              saveUpdateAlertsConfig({ ...prev, enabled: false });
+              showToast("Browser notification permission was not granted");
+              return;
+            }
+          } catch {
+            // keep enabled for in-app toast fallback
           }
-        } catch {
-          // keep enabled for in-app toast fallback
         }
       }
       saveUpdateAlertsConfig({ ...prev, enabled });
@@ -3271,6 +3450,9 @@ function bindEvents() {
     }
   });
 
+  // Native Android volume-key reader handler
+  window.__MSYNC_ANDROID_VOLUME__ = (direction) => reader.handleVolumeKey(direction);
+
   // Native Android back gesture / hardware back handler (returns true if consumed in-app)
   window.__MSYNC_ANDROID_BACK__ = () => {
     if (document.body.classList.contains("privacy-shield")) {
@@ -3280,6 +3462,7 @@ function bindEvents() {
     }
     const openModals = [
       "modal-onboarding",
+      "modal-download-queue",
       "modal-downloads",
       "modal-work-detail",
       "modal-profile",
@@ -3303,6 +3486,7 @@ function bindEvents() {
     }
     if (state.activeView === "reader") {
       document.body.classList.remove("reader-chrome-hidden");
+      setNativeImmersiveMode(false);
       switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "library");
       return true;
     }
@@ -3365,6 +3549,9 @@ async function boot() {
     const alertCfg = loadUpdateAlertsConfig();
     if (alertCfg.enabled && Date.now() - alertCfg.lastCheckedAtMs > 30 * 60_000) {
       checkOnlineChapterUpdates({ silent: true }).catch(() => {});
+    }
+    if (isNativeAndroidRuntime()) {
+      checkNativeAppUpdate({ silent: true });
     }
   } catch (err) {
     $("wasm-dot")?.classList.add("error");

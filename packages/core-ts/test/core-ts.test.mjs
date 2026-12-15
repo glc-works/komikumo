@@ -1046,3 +1046,24 @@ test("detectDeviceDownloadRecommendation recognizes native Android runtime and a
   }
 });
 
+test("downloadManager helpers build stable CBZ filenames and readerPrefs normalizes volumeKeysTurnPages", async () => {
+  const { buildOfflineChapterFileName, guessExtensionFromContentType } = await import(
+    "../../../apps/web/src/modules/downloadManager.mjs"
+  );
+  const { normalizeReaderPrefs } = await import("../../../apps/web/src/readerPrefs.mjs");
+
+  const f1 = buildOfflineChapterFileName("Solo Leveling!", { id: "ch-12", name: "Chapter 12", chapterNumber: 12 });
+  const f2 = buildOfflineChapterFileName("Solo Leveling!", { id: "ch-12", name: "Chapter 12", chapterNumber: 12 });
+  const f3 = buildOfflineChapterFileName("Solo Leveling!", { id: "ch-13", name: "Chapter 13", chapterNumber: 13 });
+  assert.equal(f1, f2);
+  assert.notEqual(f1, f3);
+  assert.match(f1, /^solo-leveling__ch-12__[a-z0-9]+\.cbz$/);
+
+  assert.equal(guessExtensionFromContentType("image/webp", "https://cdn.example.com/1"), "webp");
+  assert.equal(guessExtensionFromContentType("application/octet-stream", "https://cdn.example.com/p.png?sig=1"), "png");
+  assert.equal(guessExtensionFromContentType("", "https://cdn.example.com/img"), "jpg");
+
+  assert.equal(normalizeReaderPrefs({}).volumeKeysTurnPages, false);
+  assert.equal(normalizeReaderPrefs({ volumeKeysTurnPages: true }).volumeKeysTurnPages, true);
+});
+

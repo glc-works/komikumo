@@ -9,6 +9,7 @@ export const DEFAULT_READER_PREFS = {
   autoCropMargins: false,
   tapZone: "default", // "default" | "l_shaped" | "kindle" | "edge" | "disabled"
   preloadNextChapter: true,
+  volumeKeysTurnPages: false,
 };
 
 export function normalizeReaderPrefs(raw = {}) {
@@ -23,6 +24,7 @@ export function normalizeReaderPrefs(raw = {}) {
     autoCropMargins: Boolean(raw?.autoCropMargins),
     tapZone,
     preloadNextChapter: raw?.preloadNextChapter !== false,
+    volumeKeysTurnPages: Boolean(raw?.volumeKeysTurnPages),
   };
 }
 

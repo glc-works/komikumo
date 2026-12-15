@@ -90,7 +90,7 @@ jobs:
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != android-v* ]]; then
-            TAG="android-v0.4.1"
+            TAG="android-v0.5.0"
           fi
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
@@ -119,12 +119,12 @@ jobs:
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
           NOTES="Experimental standalone **MSync Android** (**id.glcode.msync**) — installs side-by-side safely alongside **Mihon Sync** (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`).
 
-          ### Highlights
-          - Unified casual reader UI shared with MSync Web PWA & MSync Desktop (4-tab Home/Library/Browse/Search, bilingual \`ID | EN\`, 2-button onboarding, Popular/Latest auto-feed, Webtoon tap-to-hide + Next Chapter card)
-          - Native Android OkHttp CORS-free bridge with SSRF redirect protection for portable BYOR plugins, Suwayomi/Komga, and GLC Drive / WebDAV / S3 sync
-          - Built-in GLC Account OAuth2/PKCE auto-sync (\`drive.glcode.id/MihonSync\`), native Storage Access Framework file picker/export (\`.tachibk\`, \`.cbz\`), and native \`FLAG_SECURE\` privacy shield
-          - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)
-          - Minimal permissions: \`INTERNET\` and \`ACCESS_NETWORK_STATE\` only"
+          ### Highlights in ${TAG}
+          - **Offline Chapter Downloader & Queue**: 1-tap Download per chapter & Download Unread, CBZ offline storage per profile, floating Download Status Bar, Pause/Resume/Cancel/Retry queue, and instant offline-first playback
+          - **Native Android Notifications & Foreground Service**: live Android progress notification backed by a \`dataSync\` ForegroundService so downloads survive switching apps, plus native notifications for new chapters and app updates
+          - **Native Reader Ergonomics**: automatic \`FLAG_KEEP_SCREEN_ON\` while reading, true full-bleed Immersive Mode when hiding controls, and optional Volume-key page turn / Webtoon scroll
+          - **In-App Update Checker** (+ Obtainium preset at \`https://msync.glcode.id/obtainium-msync.json\`)
+          - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else

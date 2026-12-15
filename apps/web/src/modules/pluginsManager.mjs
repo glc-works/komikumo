@@ -217,6 +217,14 @@ export function createPluginsManager(ctx) {
     chapterQueue = null,
     chapterQueueIndex = -1,
   }) {
+    if (
+      await ctx.downloads?.openOfflineChapterIfAvailable?.(seriesTitle, chapter, {
+        chapterQueue,
+        chapterQueueIndex,
+      })
+    ) {
+      return;
+    }
     showToast(`Loading pages for "${chapter.name}"…`);
     try {
       const httpFetch = providerType === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
@@ -343,6 +351,44 @@ export function createPluginsManager(ctx) {
         chapter: ch,
       }));
 
+      const dlUnreadBtn = $("btn-detail-download-unread");
+      if (dlUnreadBtn) {
+        dlUnreadBtn.hidden = false;
+        dlUnreadBtn.onclick = () => {
+          const unreadItems = queue.filter((q) => !q.chapter?.read);
+          ctx.downloads?.enqueueBulkChapters?.(unreadItems.length ? unreadItems : queue.slice(0, 10));
+        };
+      }
+
+      const chapterButtons = [];
+      const refreshChapterRowButtons = () => {
+        for (const entry of chapterButtons) {
+          const dlState = ctx.downloads?.getChapterDownloadState?.(work.canonicalTitle, entry.ch);
+          if (!dlState) continue;
+          if (dlState.downloaded) {
+            entry.btn.textContent = "✓ Offline";
+            entry.btn.className = "btn btn-sm btn-ghost";
+            entry.btn.title = "Saved offline — tap to remove offline copy";
+          } else if (dlState.item?.status === "downloading") {
+            const p = dlState.item.totalPages
+              ? `${dlState.item.completedPages}/${dlState.item.totalPages}`
+              : "…";
+            entry.btn.textContent = `⏳ ${p}`;
+            entry.btn.className = "btn btn-sm btn-ghost";
+            entry.btn.title = "Downloading…";
+          } else if (dlState.item?.status === "queued") {
+            entry.btn.textContent = "Queued";
+            entry.btn.className = "btn btn-sm btn-ghost";
+            entry.btn.title = "Queued for download";
+          } else {
+            entry.btn.textContent = "⬇";
+            entry.btn.className = "btn btn-sm btn-ghost";
+            entry.btn.title = "Download chapter for offline reading";
+          }
+        }
+      };
+      state.refreshDetailChapterDownloads = refreshChapterRowButtons;
+
       chapters.forEach((ch, chIdx) => {
         let badgeText = "";
         if (state.bridge) {
@@ -362,7 +408,7 @@ export function createPluginsManager(ctx) {
         const row = document.createElement("div");
         row.className = "profile-item";
         row.innerHTML = `
-          <div style="min-width:0;">
+          <div style="min-width:0; flex:1;">
             <div style="font-weight:600; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(ch.name)}</div>
             <div class="row" style="margin-top:4px; gap:6px;">
               ${badgeText ? `<span class="tag-badge">${escapeHtml(badgeText)}</span>` : ""}
@@ -371,8 +417,34 @@ export function createPluginsManager(ctx) {
               ${ch.read ? `<span class="tag-badge sage">Read</span>` : ""}
             </div>
           </div>
-          <button class="btn btn-primary btn-sm" data-read-ch="1">Read</button>
+          <div class="row" style="gap:6px; flex-shrink:0;">
+            <button class="btn btn-sm btn-ghost" data-dl-ch="1" type="button" title="Download chapter for offline reading">⬇</button>
+            <button class="btn btn-primary btn-sm" data-read-ch="1" type="button">Read</button>
+          </div>
         `;
+        const dlBtn = row.querySelector("[data-dl-ch]");
+        chapterButtons.push({ ch, btn: dlBtn });
+        dlBtn.addEventListener("click", async () => {
+          const dlState = ctx.downloads?.getChapterDownloadState?.(work.canonicalTitle, ch);
+          if (dlState?.downloaded) {
+            if (window.confirm(`Delete offline copy of "${ch.name}"?`)) {
+              await ctx.downloads.deleteDownloadedChapter(work.canonicalTitle, ch);
+            }
+            return;
+          }
+          if (dlState?.item?.status === "queued" || dlState?.item?.status === "downloading") {
+            $("modal-download-queue")?.classList.add("open");
+            return;
+          }
+          ctx.downloads?.enqueueChapter?.({
+            providerType: type,
+            baseUrl,
+            authHeader,
+            pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+            seriesTitle: work.canonicalTitle,
+            chapter: ch,
+          });
+        });
         row.querySelector("[data-read-ch]").addEventListener("click", () => {
           openOnlineChapter({
             providerType: type,
@@ -387,6 +459,7 @@ export function createPluginsManager(ctx) {
         });
         listEl.appendChild(row);
       });
+      refreshChapterRowButtons();
     } catch (err) {
       statusEl.textContent = `Could not load chapters: ${err.message}`;
       showBrowserLimitationBanner("detail", err);
@@ -1327,21 +1400,30 @@ export function createPluginsManager(ctx) {
       ctx.renderHome?.();
       const summary = `${newChapters} new chapter(s) across ${updatedTitles.length} title(s)`;
       showToast(summary);
-      if (
-        alertCfg.enabled &&
-        typeof Notification !== "undefined" &&
-        Notification.permission === "granted"
-      ) {
-        try {
-          new Notification("MSync · New Chapters Available", {
-            body: updatedTitles
-              .slice(0, 3)
-              .map((u) => `${u.title} (+${u.count})`)
-              .join(", "),
-            icon: "./icon.svg",
-          });
-        } catch {
-          // ignore notification error
+      if (alertCfg.enabled) {
+        const body = updatedTitles
+          .slice(0, 3)
+          .map((u) => `${u.title} (+${u.count})`)
+          .join(", ");
+        const sentNative = ctx.showNativeNotification?.(
+          "updates",
+          2001,
+          "MSync · New Chapters Available",
+          body,
+        );
+        if (
+          !sentNative &&
+          typeof Notification !== "undefined" &&
+          Notification.permission === "granted"
+        ) {
+          try {
+            new Notification("MSync · New Chapters Available", {
+              body,
+              icon: "./icon.svg",
+            });
+          } catch {
+            // ignore notification error
+          }
         }
       }
     } else if (!silent) {
