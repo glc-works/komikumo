@@ -29,3 +29,14 @@ npm test
 ```
 
 > Note: HarmonyOS NEXT `.hap` compilation and Huawei AGC signing require Huawei DevEco Studio / HarmonyOS SDK (`hvigorw`).
+
+## License
+
+Copyright © 2026 **GLC Works**.
+
+This repository is dual-licensed:
+
+- **Open Source (`AGPL-3.0-only`):** Licensed under the [GNU Affero General Public License v3.0](./LICENSE). You are free to use, study, modify, and self-host MSync, provided that any distributed or network-hosted modifications are also made available under the AGPL-3.0 license.
+- **Commercial License:** If you wish to use, embed, white-label, or host MSync in a proprietary/closed-source commercial product or service without the obligations of AGPL-3.0, please contact **GLC Works** (<https://glcode.id>) to obtain a separate commercial license.
+- **Third-Party Notices:** Files in `apps/android/app/src/full/java/` adapted from [Mihon](https://github.com/mihonapp/mihon) retain their original `Apache-2.0` copyright and license headers.
+
