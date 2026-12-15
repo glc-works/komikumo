@@ -1097,9 +1097,11 @@ test("socialManager buildWorkResolvePayload matches msync-cloud WorkResolveReque
   assert.equal(payload.fingerprint.externalIds.mangadex, "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0");
   assert.deepEqual(payload.fingerprint.canonicalTags, ["action", "fantasy"]);
 
-  // Private Vault and NSFW works must never be indexed publicly
-  assert.equal(isPublicIndexableWork({ canonicalTitle: "Public", canonicalTags: ["action"] }, { isVault: false }), true);
+  // Private Vault, Stealth profile, untitled, and NSFW works must never be indexed publicly
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Public", canonicalTags: ["action"] }, { isVault: false, isStealth: false }), true);
   assert.equal(isPublicIndexableWork({ canonicalTitle: "Secret", canonicalTags: ["action"] }, { isVault: true }), false);
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Stealth Work", canonicalTags: ["action"] }, { isStealth: true }), false);
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Untitled", canonicalTags: ["action"] }, { isStealth: false }), false);
   assert.equal(isPublicIndexableWork({ canonicalTitle: "Adult", canonicalTags: ["NSFW"] }, { isVault: false }), false);
 
   // Chapter sync payload strips URLs and cleans redundant chapter prefixes
@@ -1116,6 +1118,54 @@ test("socialManager buildWorkResolvePayload matches msync-cloud WorkResolveReque
   assert.equal("url" in chs[0], false);
   assert.equal(chs[1].chapterNumber, 204.5);
   assert.equal(chs[1].chapterTitle, "Epilogue");
+});
+
+test("socialManager buildBatchContributeItems filters NSFW/Stealth, extracts progress chapters, and skips unchanged digests", async () => {
+  const { buildBatchContributeItems } = await import("../../../apps/web/src/modules/socialManager.mjs");
+
+  const works = [
+    {
+      workId: "w_1",
+      canonicalTitle: "Omniscient Reader",
+      author: "singNsong",
+      canonicalTags: ["manhwa", "action"],
+      sourceBindings: [{ sourceId: 1, url: "/series/orv" }],
+    },
+    {
+      workId: "w_nsfw",
+      canonicalTitle: "Secret Adult Manga",
+      canonicalTags: ["hentai"],
+      isNsfw: true,
+    },
+  ];
+  const progressMap = {
+    "ch_1": { workId: "w_1", chapterNumber: 1, chapterName: "Chapter 1 - Prologue", read: true },
+    "ch_2": { workId: "w_1", chapterNumber: 2, chapterName: "Ch. 2: Three Ways to Survive", read: false },
+  };
+
+  // Stealth profile yields zero items
+  assert.equal(buildBatchContributeItems(works, progressMap, { isStealth: true }, {}).length, 0);
+
+  // Standard profile extracts only public work + its progress chapters
+  const first = buildBatchContributeItems(works, progressMap, { isStealth: false }, {});
+  assert.equal(first.length, 1);
+  assert.equal(first[0].item.title, "Omniscient Reader");
+  assert.equal(first[0].item.chapters.length, 2);
+  assert.equal(first[0].item.chapters[0].chapterNumber, 2);
+  assert.equal(first[0].item.chapters[0].chapterTitle, "Three Ways to Survive");
+
+  // Re-running with stored digest skips already contributed work
+  const sent = { [first[0].key]: first[0].digest };
+  assert.equal(buildBatchContributeItems(works, progressMap, { isStealth: false }, sent).length, 0);
+
+  // Adding a new chapter changes the digest so the update is queued
+  const updatedProgress = {
+    ...progressMap,
+    "ch_3": { workId: "w_1", chapterNumber: 3, chapterName: "Ch. 3 - Contract", read: false },
+  };
+  const second = buildBatchContributeItems(works, updatedProgress, { isStealth: false }, sent);
+  assert.equal(second.length, 1);
+  assert.equal(second[0].item.chapters.length, 3);
 });
 
 test("creatorsManager builds msync_creator work bindings and resolves media URLs", async () => {

@@ -1,8 +1,19 @@
 import { GlcOAuthPkceClient } from "../../../../packages/core-ts/src/index.mjs";
-import { loadProfileSyncConfig, saveProfileSyncConfig } from "../store.mjs";
+import {
+  loadProfileLibrary,
+  loadProfileProgress,
+  loadProfileSyncConfig,
+  saveProfileSyncConfig,
+} from "../store.mjs";
+import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://msync-api.glcode.id";
+const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
+const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
+const BATCH_CONTRIBUTE_CHUNK_SIZE = 25;
+const FALLBACK_CONTRIBUTE_MAX_PER_PASS = 25;
+const FALLBACK_CONTRIBUTE_DELAY_MS = 220;
 
 export function normalizeFingerprintText(raw) {
   return String(raw || "")
@@ -21,12 +32,66 @@ const PRIVATE_INDEX_TAGS = new Set([
   "r18",
   "smut",
   "pornographic",
+  "doujinshi-18",
 ]);
+
+export function isCatalogAutoContributeEnabled() {
+  try {
+    if (typeof localStorage === "undefined") return true;
+    const raw = localStorage.getItem(CATALOG_CONTRIB_ENABLED_KEY);
+    if (raw === null) return true;
+    return raw !== "false" && raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setCatalogAutoContributeEnabled(enabled) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(CATALOG_CONTRIB_ENABLED_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadSentContribDigests() {
+  try {
+    if (typeof localStorage === "undefined") return {};
+    const raw = localStorage.getItem(CATALOG_CONTRIB_DIGESTS_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveSentContribDigests(map) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    // Cap stored digest entries to keep localStorage lean
+    const entries = Object.entries(map || {});
+    const trimmed = entries.length > 4000 ? Object.fromEntries(entries.slice(-4000)) : map;
+    localStorage.setItem(CATALOG_CONTRIB_DIGESTS_KEY, JSON.stringify(trimmed));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function isPublicIndexableWork(work, profile) {
   if (!work) return false;
-  if (profile?.isVault || profile?.nsfw || profile?.kind === "vault") return false;
+  if (
+    profile?.isStealth ||
+    profile?.isVault ||
+    profile?.nsfw ||
+    profile?.kind === "vault" ||
+    profile?.kind === "stealth"
+  ) {
+    return false;
+  }
   if (work.isNsfw || work.nsfw) return false;
+  const title = String(work.canonicalTitle || work.title || "").trim();
+  if (!title || title.toLowerCase() === "untitled") return false;
   const tags = Array.isArray(work.canonicalTags) ? work.canonicalTags : [];
   for (const tag of tags) {
     if (PRIVATE_INDEX_TAGS.has(String(tag || "").trim().toLowerCase())) {
@@ -40,7 +105,7 @@ export function buildWorkResolvePayload(work) {
   const title = String(work?.canonicalTitle || work?.title || "").trim() || "Untitled";
   const author = String(work?.author || "").trim() || null;
   const synopsis = String(work?.synopsis || work?.description || "").trim().slice(0, 2000) || null;
-  const status = String(work?.status || "").trim().toLowerCase() || null;
+  const status = String(work?.status || work?.publicationStatus || "").trim().toLowerCase() || null;
   const rawYear = Number(work?.releaseYear ?? work?.year);
   const releaseYear = Number.isInteger(rawYear) && rawYear >= 1900 && rawYear <= 2100 ? rawYear : null;
   const rawCover = String(work?.coverUrl || "").trim();
@@ -79,14 +144,14 @@ export function buildChapterSyncPayload(chapters) {
   if (!Array.isArray(chapters) || !chapters.length) return [];
   const seen = new Map();
   for (const ch of chapters) {
-    const rawNum = ch?.chapterNumber ?? ch?.chapter_number ?? ch?.number;
+    const rawNum = ch?.chapterNumber ?? ch?.chapter_number ?? ch?.chapter ?? ch?.number;
     const chNum = Number(rawNum);
     if (!Number.isFinite(chNum) || chNum < 0 || chNum > 100_000) continue;
     const key = Math.round(chNum * 1000);
     const rawVol = ch?.volumeNumber ?? ch?.volume ?? ch?.vol;
     const volNum = rawVol != null && rawVol !== "" ? Number(rawVol) : null;
     const volumeNumber = volNum != null && Number.isFinite(volNum) && volNum >= 0 ? volNum : null;
-    const rawTitle = String(ch?.title ?? ch?.name ?? ch?.chapterTitle ?? "").trim();
+    const rawTitle = String(ch?.title ?? ch?.name ?? ch?.chapterTitle ?? ch?.chapterName ?? "").trim();
     const cleanedTitle = rawTitle
       .replace(/^(?:ch(?:apter)?\.?\s*[\d.]+\s*[-:—–]?\s*)/i, "")
       .trim()
@@ -113,6 +178,50 @@ export function buildChapterSyncPayload(chapters) {
   return Array.from(seen.values());
 }
 
+export function computeCatalogItemDigest(payload, chapters) {
+  const maxCh = chapters.length
+    ? chapters.reduce((m, c) => Math.max(m, Number(c.chapterNumber) || 0), 0)
+    : 0;
+  return [
+    payload.fingerprint.normalizedTitle,
+    payload.fingerprint.normalizedAuthor || "",
+    payload.coverUrl ? "1" : "0",
+    payload.synopsis ? "1" : "0",
+    chapters.length,
+    maxCh,
+  ].join("|");
+}
+
+export function buildBatchContributeItems(works, progressMap, profile, sentDigests = {}) {
+  if (!Array.isArray(works) || !works.length) return [];
+  const safeProgress = progressMap && !Array.isArray(progressMap) ? progressMap : {};
+  const out = [];
+  const seenKeys = new Set();
+
+  for (const work of works) {
+    if (!isPublicIndexableWork(work, profile)) continue;
+    const payload = buildWorkResolvePayload(work);
+    const key = payload.fingerprint.normalizedTitle;
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+
+    const summary = getWorkProgressSummary(work, safeProgress);
+    const chapters = buildChapterSyncPayload(summary.chapters);
+    const digest = computeCatalogItemDigest(payload, chapters);
+    if (sentDigests[key] === digest) continue;
+
+    out.push({
+      key,
+      digest,
+      item: {
+        ...payload,
+        chapters,
+      },
+    });
+  }
+  return out;
+}
+
 function formatRelativeTime(tsMs) {
   const diffSec = Math.max(0, Math.floor((Date.now() - Number(tsMs || 0)) / 1000));
   if (diffSec < 60) return "just now";
@@ -136,7 +245,7 @@ export function createSocialManager(ctx) {
   async function obtainFreshAccessToken({ forceRefresh = false } = {}) {
     const profileId = getActiveProfile().profileId;
     const cfg = loadProfileSyncConfig(profileId);
-    if (!cfg || cfg.backend !== "glc") return null;
+    if (!cfg || (cfg.backend !== "glc" && cfg.backend !== "glc_drive")) return null;
     const now = Date.now();
     if (
       !forceRefresh &&
@@ -161,7 +270,10 @@ export function createSocialManager(ctx) {
 
   function hasSignedInGlcAccount() {
     const cfg = loadProfileSyncConfig(getActiveProfile().profileId);
-    return Boolean(cfg?.backend === "glc" && (cfg?.glcOidcAccessToken || cfg?.glcRefreshToken));
+    return Boolean(
+      (cfg?.backend === "glc" || cfg?.backend === "glc_drive") &&
+        (cfg?.glcOidcAccessToken || cfg?.glcRefreshToken),
+    );
   }
 
   async function apiFetch(path, { method = "GET", body = null, requireAuth = false } = {}) {
@@ -405,6 +517,133 @@ export function createSocialManager(ctx) {
     }
   }
 
+  let isContributingCatalog = false;
+  let contribTimer = null;
+
+  async function contributeLibraryToCatalog({ force = false, silent = true } = {}) {
+    if (isContributingCatalog) return { processed: 0, skipped: 0 };
+    if (!force && !isCatalogAutoContributeEnabled()) return { processed: 0, skipped: 0 };
+    if (state.incognitoMode) return { processed: 0, skipped: 0 };
+
+    const profile = getActiveProfile?.();
+    if (
+      !profile ||
+      profile.isStealth ||
+      profile.isVault ||
+      profile.nsfw ||
+      profile.kind === "vault" ||
+      profile.kind === "stealth"
+    ) {
+      return { processed: 0, skipped: 0 };
+    }
+
+    const works = loadProfileLibrary(profile.profileId);
+    if (!Array.isArray(works) || works.length === 0) return { processed: 0, skipped: 0 };
+    const progressMap = loadProfileProgress(profile.profileId);
+    const sentDigests = force ? {} : loadSentContribDigests();
+    const candidates = buildBatchContributeItems(works, progressMap, profile, sentDigests);
+    if (candidates.length === 0) return { processed: 0, skipped: 0 };
+
+    isContributingCatalog = true;
+    let totalProcessed = 0;
+    let totalChapters = 0;
+    let batchSupported = true;
+    const nextDigests = { ...loadSentContribDigests() };
+
+    try {
+      for (let i = 0; i < candidates.length; i += BATCH_CONTRIBUTE_CHUNK_SIZE) {
+        if (state.incognitoMode) break;
+        const activeNow = getActiveProfile?.();
+        if (!activeNow || activeNow.profileId !== profile.profileId) break;
+
+        const chunk = candidates.slice(i, i + BATCH_CONTRIBUTE_CHUNK_SIZE);
+        if (batchSupported) {
+          const resp = await apiFetch("/v1/works/contribute-batch", {
+            method: "POST",
+            body: { items: chunk.map((c) => c.item) },
+            requireAuth: false,
+          });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => ({}));
+            totalProcessed += Number(data.processed) || chunk.length;
+            totalChapters += Number(data.chaptersSynced) || 0;
+            for (const c of chunk) nextDigests[c.key] = c.digest;
+            saveSentContribDigests(nextDigests);
+            continue;
+          }
+          if (resp.status === 404 || resp.status === 405) {
+            batchSupported = false;
+          } else {
+            break;
+          }
+        }
+
+        // Backward-compatible throttled fallback when talking to an older msync-api without /contribute-batch
+        const fallbackSlice = chunk.slice(0, FALLBACK_CONTRIBUTE_MAX_PER_PASS);
+        for (const entry of fallbackSlice) {
+          if (state.incognitoMode) break;
+          const { chapters, ...resolvePayload } = entry.item;
+          const rResp = await apiFetch("/v1/works/resolve", {
+            method: "POST",
+            body: resolvePayload,
+            requireAuth: false,
+          });
+          if (!rResp.ok) {
+            if (rResp.status === 429) break;
+            continue;
+          }
+          const summary = await rResp.json().catch(() => null);
+          if (summary?.workId) {
+            totalProcessed += 1;
+            if (Array.isArray(chapters) && chapters.length > 0) {
+              const chResp = await apiFetch(
+                `/v1/works/${encodeURIComponent(summary.workId)}/chapters/sync`,
+                {
+                  method: "POST",
+                  body: { chapters },
+                  requireAuth: false,
+                },
+              );
+              if (chResp.ok) totalChapters += chapters.length;
+            }
+            nextDigests[entry.key] = entry.digest;
+            saveSentContribDigests(nextDigests);
+          }
+          await new Promise((r) => setTimeout(r, FALLBACK_CONTRIBUTE_DELAY_MS));
+        }
+        // Only run one throttled chunk per pass in fallback mode to stay gentle on the API
+        break;
+      }
+
+      if (!silent && totalProcessed > 0) {
+        showToast(
+          `Catalog updated: ${totalProcessed} work(s)${totalChapters > 0 ? ` · ${totalChapters} ch.` : ""}`,
+        );
+      }
+      return { processed: totalProcessed, chaptersSynced: totalChapters };
+    } catch {
+      return { processed: totalProcessed, chaptersSynced: totalChapters };
+    } finally {
+      isContributingCatalog = false;
+    }
+  }
+
+  function scheduleLibraryCatalogContribution(delayMs = 2500) {
+    if (!isCatalogAutoContributeEnabled() || state.incognitoMode) return;
+    if (contribTimer) clearTimeout(contribTimer);
+    contribTimer = setTimeout(() => {
+      contribTimer = null;
+      contributeLibraryToCatalog({ force: false, silent: true }).catch(() => {});
+    }, Math.max(250, Number(delayMs) || 2500));
+  }
+
+  function renderCatalogContribBadge() {
+    const badge = $("account-catalog-contrib-badge");
+    if (badge) {
+      badge.textContent = isCatalogAutoContributeEnabled() ? "On" : "Off";
+    }
+  }
+
   async function loadWorkSocialPanel(work) {
     const wrap = $("detail-social-wrap");
     const listEl = $("detail-social-comments");
@@ -414,6 +653,11 @@ export function createSocialManager(ctx) {
     if (!wrap || !listEl) return;
 
     activeDetailCloudWork = null;
+    if (!isPublicIndexableWork(work, getActiveProfile?.())) {
+      wrap.hidden = true;
+      return;
+    }
+
     wrap.hidden = false;
     if (statusEl) statusEl.textContent = "Loading community ratings & comments…";
     listEl.innerHTML = "";
@@ -476,6 +720,13 @@ export function createSocialManager(ctx) {
 
     const meta = state.reader?.meta || {};
     const seriesTitle = meta.seriesTitle || state.reader?.title || "Chapter";
+    const activeWork = state.detailWork && state.detailWork.canonicalTitle === seriesTitle
+      ? state.detailWork
+      : { canonicalTitle: seriesTitle, isNsfw: Boolean(meta.isNsfw) };
+    if (!isPublicIndexableWork(activeWork, getActiveProfile?.())) {
+      showToast("Community comments are disabled for Private Vault / NSFW entries.");
+      return;
+    }
     const chapterNum =
       meta.chapterNumber != null && Number.isFinite(Number(meta.chapterNumber))
         ? Number(meta.chapterNumber)
@@ -493,7 +744,7 @@ export function createSocialManager(ctx) {
     modal.classList.add("open");
 
     try {
-      const summary = await resolveCloudWork({ canonicalTitle: seriesTitle });
+      const summary = await resolveCloudWork(activeWork);
       activeChapterCtx = { workId: summary.workId, chapterNumber: chapterNum };
       const reload = async () => {
         const comments = await fetchComments(summary.workId, {
@@ -530,6 +781,21 @@ export function createSocialManager(ctx) {
   }
 
   function bindSocialEvents() {
+    renderCatalogContribBadge();
+    $("btn-toggle-catalog-contrib")?.addEventListener("click", () => {
+      const next = !isCatalogAutoContributeEnabled();
+      setCatalogAutoContributeEnabled(next);
+      renderCatalogContribBadge();
+      showToast(
+        next
+          ? "Community catalog indexing enabled (non-NSFW only)."
+          : "Community catalog indexing paused.",
+      );
+      if (next) {
+        scheduleLibraryCatalogContribution(500);
+      }
+    });
+
     $("btn-detail-social-post")?.addEventListener("click", submitDetailComment);
     $("btn-detail-social-signin")?.addEventListener("click", () => {
       $("modal-work-detail")?.classList.remove("open");
@@ -579,6 +845,8 @@ export function createSocialManager(ctx) {
     loadWorkSocialPanel,
     openReaderChapterComments,
     syncCloudChapters,
+    contributeLibraryToCatalog,
+    scheduleLibraryCatalogContribution,
     bindSocialEvents,
   };
 }

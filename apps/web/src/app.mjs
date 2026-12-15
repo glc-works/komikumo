@@ -2157,6 +2157,7 @@ async function boot() {
       checkOnlineChapterUpdates({ silent: true }).catch(() => {});
     }
     backups.maybeRunScheduledBackup().catch(() => {});
+    social.scheduleLibraryCatalogContribution(3000);
     if (isNativeAndroidRuntime()) {
       checkNativeAppUpdate({ silent: true });
     }

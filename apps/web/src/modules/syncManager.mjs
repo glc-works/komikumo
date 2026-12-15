@@ -808,6 +808,7 @@ export function createSyncManager(ctx) {
       activeCfg.lastSyncedAtMs = Date.now();
       saveProfileSyncConfig(active.profileId, activeCfg);
       setAutoSyncPhase("synced", activeCfg);
+      ctx.social?.scheduleLibraryCatalogContribution?.(2500);
       if (!silent) {
         if ($("sync-output")) {
           $("sync-output").textContent = JSON.stringify(head, null, 2);
@@ -1433,6 +1434,7 @@ export function createSyncManager(ctx) {
       }
       lastPullAtMs = Date.now();
       setAutoSyncPhase("synced", activeCfg);
+      ctx.social?.scheduleLibraryCatalogContribution?.(2500);
       if (
         added > 0 ||
         removedCount > 0 ||
