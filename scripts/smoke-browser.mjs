@@ -314,9 +314,17 @@ async function main() {
     cdp?.close();
     if (chromeProc) {
       chromeProc.kill("SIGKILL");
+      await new Promise((r) => {
+        chromeProc.once("exit", r);
+        setTimeout(r, 500);
+      });
     }
     server.close();
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {
+      // ignore temp cleanup race after process exit
+    }
   }
 }
 
