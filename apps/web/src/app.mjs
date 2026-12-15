@@ -448,7 +448,7 @@ function renderLibraryInspector(work, progressMap) {
   const coverEl = $("inspector-cover");
   const safeCover = sanitizeSafeImageUrl(work.coverUrl);
   if (safeCover) {
-    coverEl.innerHTML = `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" />`;
+    coverEl.innerHTML = `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" referrerpolicy="no-referrer" />`;
   } else {
     coverEl.textContent = work.canonicalTitle;
   }
@@ -829,7 +829,7 @@ function renderLibrary() {
       const bindingsCount = (work.sourceBindings || []).length;
       const safeCoverUrl = sanitizeSafeImageUrl(work.coverUrl);
       const coverHtml = safeCoverUrl
-        ? `<img src="${escapeHtml(safeCoverUrl)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" />`
+        ? `<img src="${escapeHtml(safeCoverUrl)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" referrerpolicy="no-referrer" />`
         : `<div class="work-cover-fallback">
              <span class="work-cover-fallback-meta">${escapeHtml((work.canonicalTags || [])[0] || "MSync")}</span>
              <span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span>
@@ -1327,7 +1327,7 @@ function renderHome() {
       <div class="continue-cover">
         ${
           safeCover
-            ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(continueWork.canonicalTitle)}" />`
+            ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(continueWork.canonicalTitle)}" referrerpolicy="no-referrer" />`
             : `<div class="work-cover-fallback"><span class="work-cover-fallback-title" style="font-size:13px;">${escapeHtml(continueWork.canonicalTitle)}</span></div>`
         }
       </div>
@@ -1428,7 +1428,7 @@ function renderHome() {
         row.className = "activity-row";
         const chName = item.nextUnread?.chapterName || `Ch. ${item.summary.latestNum || 1}`;
         row.innerHTML = `
-          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" />` : escapeHtml(item.work.canonicalTitle.slice(0, 2))}</div>
+          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : escapeHtml(item.work.canonicalTitle.slice(0, 2))}</div>
           <div class="activity-info">
             <div class="activity-title">${escapeHtml(item.work.canonicalTitle)}</div>
             <div class="activity-sub">${escapeHtml(chName)} · ${item.summary.unreadCount} unread</div>
@@ -1470,7 +1470,7 @@ function renderHome() {
         const row = document.createElement("div");
         row.className = "activity-row";
         row.innerHTML = `
-          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" />` : escapeHtml(item.title.slice(0, 2))}</div>
+          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : escapeHtml(item.title.slice(0, 2))}</div>
           <div class="activity-info">
             <div class="activity-title">${escapeHtml(item.title)}</div>
             <div class="activity-sub">${escapeHtml(subText)}</div>
@@ -1524,7 +1524,7 @@ function renderHome() {
           <div class="collection-count">${genre.workCount} ${genre.workCount === 1 ? "title" : "titles"} in shelf</div>
         </div>
         <div class="collection-stack">
-          ${covers.map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" />`).join("")}
+          ${covers.map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`).join("")}
         </div>
       `;
       card.addEventListener("click", () => {
@@ -1761,7 +1761,7 @@ function renderSearchView() {
           <div class="work-cover">
             ${
               safeCover
-                ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" />`
+                ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" referrerpolicy="no-referrer" />`
                 : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span></div>`
             }
             ${topBadge}
@@ -1819,7 +1819,7 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   const coverEl = $("detail-cover");
   if (coverEl) {
     coverEl.innerHTML = safeCover
-      ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" />`
+      ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" referrerpolicy="no-referrer" />`
       : escapeHtml(work.canonicalTitle);
   }
 
@@ -1971,9 +1971,10 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
         }
       }
       if (nativeCta) {
-        nativeCta.hidden = rec.isNativeApp;
-        nativeCta.textContent = rec.os === "android" ? "Get Android App" : rec.ctaLabel;
-        nativeCta.href = rec.downloadUrl;
+        const needsMihonSync = rec.os === "android" || rec.isNativeApp;
+        nativeCta.hidden = false;
+        nativeCta.textContent = needsMihonSync ? "Get Mihon Sync" : rec.ctaLabel;
+        nativeCta.href = needsMihonSync ? "https://msync.glcode.id/download" : rec.downloadUrl;
       }
       const findWebBtn = $("btn-detail-find-web");
       if (findWebBtn) {
@@ -3279,6 +3280,7 @@ function bindEvents() {
     }
     const openModals = [
       "modal-onboarding",
+      "modal-downloads",
       "modal-work-detail",
       "modal-profile",
       "modal-pin",
@@ -3299,13 +3301,13 @@ function bindEvents() {
       pluginDrawer.hidden = true;
       return true;
     }
-    if (state.view === "reader") {
+    if (state.activeView === "reader") {
       document.body.classList.remove("reader-chrome-hidden");
-      switchView(state.previousView || "library");
+      switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "library");
       return true;
     }
     const startTab = loadStartTab();
-    if (state.view !== startTab) {
+    if (state.activeView !== startTab) {
       switchView(startTab);
       return true;
     }

@@ -124,6 +124,15 @@ class MsyncAndroidBridgeTest {
             propfindResp.status shouldBe 200
             String(Base64.getDecoder().decode(propfindResp.bodyBase64)) shouldBe "PROPFIND:"
 
+            val mkcolResp = client.execute(
+                NativeFetchRequest(
+                    url = "$base/echo",
+                    method = "MKCOL",
+                ),
+            )
+            mkcolResp.status shouldBe 200
+            String(Base64.getDecoder().decode(mkcolResp.bodyBase64)) shouldBe "MKCOL:"
+
             val capErr = shouldThrow<IOException> {
                 client.execute(NativeFetchRequest(url = "$base/big", method = "GET"))
             }

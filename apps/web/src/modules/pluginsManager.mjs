@@ -509,7 +509,7 @@ export function createPluginsManager(ctx) {
         const safeThumb = sanitizeSafeImageUrl(item.thumbnailUrl);
         card.innerHTML = `
           <div class="work-cover">
-            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
+            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
             <span class="work-badge">${escapeHtml(type.toUpperCase())}</span>
           </div>
           <div class="work-title">${escapeHtml(item.title)}</div>
@@ -1162,7 +1162,7 @@ export function createPluginsManager(ctx) {
         const safeThumb = sanitizeSafeImageUrl(item.thumbnailUrl);
         card.innerHTML = `
           <div class="work-cover">
-            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
+            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
             <span class="work-badge">${escapeHtml(pluginRec.manifest.name)}</span>
           </div>
           <div class="work-title">${escapeHtml(item.title)}</div>

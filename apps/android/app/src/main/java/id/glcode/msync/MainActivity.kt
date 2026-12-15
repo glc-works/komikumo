@@ -379,6 +379,7 @@ class MainActivity : ComponentActivity() {
                 } catch (e: Exception) {
                     false to (e.message ?: e::class.simpleName ?: "Native HTTP error")
                 }
+                if (isDestroyed || isFinishing) return@launch
                 val jsCall = "window.__MSYNC_ANDROID_RESOLVE__ && window.__MSYNC_ANDROID_RESOLVE__(${
                     JSONObject.quote(reqId)
                 }, $ok, ${JSONObject.quote(payload)});"

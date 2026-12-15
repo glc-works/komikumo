@@ -328,6 +328,6 @@ class NativeHttpClient(
         }
 
         private fun requiresEmptyBody(method: String): Boolean =
-            method == "POST" || method == "PUT" || method == "PATCH" || method == "PROPFIND" || method == "MKCOL"
+            method == "POST" || method == "PUT" || method == "PATCH" || method == "PROPFIND"
     }
 }

@@ -485,6 +485,7 @@ export function createReaderManager(ctx) {
       strip.className = "reader-pages-webtoon";
       urls.forEach((u, i) => {
         const img = document.createElement("img");
+        img.referrerPolicy = "no-referrer";
         img.src = u;
         img.alt = `Page ${i + 1}`;
         img.loading = i < 3 ? "eager" : "lazy";
@@ -539,6 +540,7 @@ export function createReaderManager(ctx) {
           : [urls[pageIndex]];
       for (const u of pagesToShow) {
         const img = document.createElement("img");
+        img.referrerPolicy = "no-referrer";
         img.src = u;
         img.alt = `Page ${pageIndex + 1}`;
         container.appendChild(img);
