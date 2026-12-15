@@ -1003,6 +1003,62 @@
     </div>
   </div>
 
+  <!-- Per-Source Local Account Login Modal (Zero-Knowledge, Device-Only) -->
+  <div class="backdrop" id="modal-plugin-auth" role="dialog" aria-modal="true" aria-labelledby="plugin-auth-title">
+    <div class="modal stack">
+      <div class="row-between">
+        <div>
+          <h3 id="plugin-auth-title" style="margin:0;">Source Account Login</h3>
+          <div class="muted" id="plugin-auth-subtitle" style="font-size:12px;"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-close-plugin-auth" type="button">Close</button>
+      </div>
+      <div class="muted" style="font-size:12.5px; line-height:1.5; padding:10px 12px; border-radius:10px; border:1px solid var(--border); background:var(--surface-2);">
+        Credentials are stored <strong>100% locally on this device</strong> and sent strictly to this source's declared HTTPS hosts — never to MSync or GLC servers.
+      </div>
+      <div class="row" id="plugin-auth-login-link-row" style="gap:8px;" hidden>
+        <a class="btn btn-sm" id="btn-plugin-auth-open-site" href="#" target="_blank" rel="noopener noreferrer">Open Site Login Page ↗</a>
+      </div>
+      <div class="field">
+        <label for="plugin-auth-type">Authentication Method</label>
+        <select class="select" id="plugin-auth-type">
+          <option value="webview_cookie">Session Cookie (VIP / Site Bookmark)</option>
+          <option value="bearer_token">API Bearer Token / Header Key</option>
+          <option value="basic_auth">HTTP Basic Auth (Username &amp; Password)</option>
+        </select>
+      </div>
+      <div class="field" id="plugin-auth-cookie-wrap">
+        <label for="plugin-auth-cookie">Session Cookie Header</label>
+        <textarea class="input mono" id="plugin-auth-cookie" rows="3" placeholder="session_id=...; cf_clearance=..."></textarea>
+        <div class="muted" style="font-size:11.5px;">Tip: On MSync Desktop &amp; Android, Cookie headers are attached natively by the OS HTTP client (browsers block custom Cookie headers on Web).</div>
+      </div>
+      <div class="stack" id="plugin-auth-bearer-wrap" hidden>
+        <div class="field">
+          <label for="plugin-auth-token">Bearer Token / API Key</label>
+          <input class="input mono" id="plugin-auth-token" type="password" placeholder="Paste your API token…" />
+        </div>
+        <div class="field">
+          <label for="plugin-auth-header">Header Name (optional, default Authorization)</label>
+          <input class="input mono" id="plugin-auth-header" placeholder="Authorization or X-Api-Key" />
+        </div>
+      </div>
+      <div class="stack" id="plugin-auth-basic-wrap" hidden>
+        <div class="field">
+          <label for="plugin-auth-user">Username</label>
+          <input class="input" id="plugin-auth-user" placeholder="Username or email" />
+        </div>
+        <div class="field">
+          <label for="plugin-auth-pass">Password</label>
+          <input class="input" id="plugin-auth-pass" type="password" placeholder="Password" />
+        </div>
+      </div>
+      <div class="row-between" style="gap:8px; margin-top:4px;">
+        <button class="btn btn-ghost btn-sm" id="btn-clear-plugin-auth" type="button" style="color:var(--accent);">Sign Out Source</button>
+        <button class="btn btn-primary" id="btn-save-plugin-auth" type="button">Save Source Login</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Mihon-Style Editorial Manga Detail Sheet (replaces raw JSON modal) -->
   <div class="backdrop backdrop-sheet" id="modal-work-detail" role="dialog" aria-modal="true" aria-labelledby="detail-title">
     <div class="modal detail-modal stack">

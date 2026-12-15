@@ -1147,4 +1147,71 @@ test("creatorsManager builds msync_creator work bindings and resolves media URLs
   assert.equal(binding?.slug, "pendekar-langit-12ab");
 });
 
+test("SourcePluginClient host-scoped local auth attaches credentials strictly to allowed HTTPS hosts", async () => {
+  const {
+    extractSafePluginAuthConfig,
+    isHostAllowedForPluginAuth,
+    buildPluginAuthHeaders,
+    wrapFetchWithPluginAuth,
+  } = await import("../src/index.mjs");
+
+  const cfg = extractSafePluginAuthConfig(
+    {
+      manifest: {
+        allowedHosts: ["reader.example.org"],
+        auth: {
+          type: "bearer_token",
+          loginUrl: "https://reader.example.org/login",
+          headerName: "X-Api-Key",
+        },
+      },
+    },
+    { allowedHosts: ["reader.example.org"] },
+  );
+  assert.equal(cfg.type, "bearer_token");
+  assert.equal(cfg.loginUrl, "https://reader.example.org/login");
+  assert.equal(cfg.headerName, "X-Api-Key");
+
+  // Rejects off-host or non-HTTPS loginUrl
+  const badCfg = extractSafePluginAuthConfig(
+    {
+      manifest: {
+        auth: { type: "webview_cookie", loginUrl: "https://evil.other.org/phish" },
+      },
+    },
+    { allowedHosts: ["reader.example.org"] },
+  );
+  assert.equal(badCfg.loginUrl, undefined);
+
+  assert.equal(isHostAllowedForPluginAuth("https://api.reader.example.org/v1", ["reader.example.org"]), true);
+  assert.equal(isHostAllowedForPluginAuth("http://reader.example.org/v1", ["reader.example.org"]), false);
+  assert.equal(isHostAllowedForPluginAuth("https://msync-api.glcode.id/v1/works", ["reader.example.org"]), false);
+
+  assert.deepEqual(
+    buildPluginAuthHeaders({ type: "bearer_token", token: "secret123" }, cfg),
+    { "X-Api-Key": "secret123" },
+  );
+  assert.deepEqual(
+    buildPluginAuthHeaders({ type: "webview_cookie", cookie: "sid=abc" }),
+    { Cookie: "sid=abc" },
+  );
+
+  const seen = [];
+  const wrapped = wrapFetchWithPluginAuth(
+    async (url, init) => {
+      seen.push({ url, headers: init?.headers || {} });
+      return { ok: true };
+    },
+    {
+      allowedHosts: ["reader.example.org"],
+      authEntry: { type: "webview_cookie", cookie: "sid=vip_session" },
+    },
+  );
+
+  await wrapped("https://reader.example.org/chapter/1", { headers: { Accept: "text/html" } });
+  await wrapped("https://evil.example.net/steal", { headers: { Accept: "text/html" } });
+  assert.equal(seen[0].headers.Cookie, "sid=vip_session");
+  assert.equal(seen[1].headers.Cookie, undefined);
+});
+
 

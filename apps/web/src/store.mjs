@@ -131,6 +131,16 @@ export function saveProfileInstalledPlugins(profileId, plugins) {
   writeJson(`msync.v1.profile.${profileId}.installedPlugins`, plugins);
 }
 
+// Local device-only per-source credentials (cookie / bearer / basic). Never sent to msync-api.
+export function loadProfilePluginAuth(profileId) {
+  const map = readJson(`msync.v1.profile.${profileId}.pluginAuthLocal`, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveProfilePluginAuth(profileId, authMap) {
+  writeJson(`msync.v1.profile.${profileId}.pluginAuthLocal`, authMap || {});
+}
+
 export function loadProfilePluginRepoTombstones(profileId) {
   const map = readJson(`msync.v1.profile.${profileId}.pluginRepoTombstones`, {});
   return map && typeof map === "object" && !Array.isArray(map) ? map : {};

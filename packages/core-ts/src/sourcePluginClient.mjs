@@ -106,17 +106,29 @@ export class SourcePluginClient {
   }
 
   /**
-   * Validates a local or fetched `.msync-src.json` plugin bundle string inside Rust.
+   * Validates a local or fetched `.msync-src.json` plugin bundle string inside Rust,
+   * while preserving optional HTTPS-validated `auth` declaration for local per-source login.
    */
   verifyPluginBundleJson(bundleJson, expectedSha256Hex = null) {
-    return unwrap(
+    const rawStr = String(bundleJson);
+    const verified = unwrap(
       this.bridge.verifySourcePluginBundle(
         JSON.stringify({
-          bundleJson: String(bundleJson),
+          bundleJson: rawStr,
           expectedSha256Hex: expectedSha256Hex ? String(expectedSha256Hex).trim() : null,
         }),
       ),
     );
+    try {
+      const parsed = JSON.parse(rawStr);
+      const authConfig = extractSafePluginAuthConfig(parsed, verified?.manifest);
+      if (authConfig) {
+        verified.authConfig = authConfig;
+      }
+    } catch {
+      // Rust already validated JSON; ignore optional auth parse errors
+    }
+    return verified;
   }
 
   /**
@@ -212,4 +224,110 @@ export class SourcePluginClient {
     });
     return out.pages;
   }
+}
+
+const ALLOWED_PLUGIN_AUTH_TYPES = new Set(["webview_cookie", "bearer_token", "basic_auth"]);
+
+export function extractSafePluginAuthConfig(rawBundle, manifest = null) {
+  if (!rawBundle || typeof rawBundle !== "object") return null;
+  const rawAuth =
+    (rawBundle.manifest && typeof rawBundle.manifest === "object" && rawBundle.manifest.auth) ||
+    rawBundle.auth ||
+    null;
+  if (!rawAuth || typeof rawAuth !== "object") return null;
+  const type = String(rawAuth.type || "").trim().toLowerCase();
+  if (!ALLOWED_PLUGIN_AUTH_TYPES.has(type)) return null;
+
+  let loginUrl = null;
+  if (typeof rawAuth.loginUrl === "string" && rawAuth.loginUrl.trim()) {
+    try {
+      const parsed = new URL(rawAuth.loginUrl.trim());
+      if (parsed.protocol === "https:") {
+        const hosts = Array.isArray(manifest?.allowedHosts) ? manifest.allowedHosts : [];
+        if (!hosts.length || isHostAllowedForPluginAuth(parsed.toString(), hosts)) {
+          loginUrl = parsed.toString();
+        }
+      }
+    } catch {
+      loginUrl = null;
+    }
+  }
+
+  const rawHeader = typeof rawAuth.headerName === "string" ? rawAuth.headerName.trim() : "";
+  const headerName =
+    rawHeader && /^[A-Za-z0-9-]+$/.test(rawHeader) && rawHeader.length <= 64 ? rawHeader : null;
+
+  return {
+    type,
+    ...(loginUrl ? { loginUrl } : {}),
+    ...(headerName ? { headerName } : {}),
+  };
+}
+
+export function isHostAllowedForPluginAuth(requestUrl, allowedHosts) {
+  if (!Array.isArray(allowedHosts) || !allowedHosts.length) return false;
+  let parsed;
+  try {
+    parsed = new URL(String(requestUrl || "").trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+  return allowedHosts.some((allowed) => {
+    const clean = String(allowed || "").trim().toLowerCase().replace(/\.$/, "");
+    if (!clean) return false;
+    return host === clean || host.endsWith(`.${clean}`);
+  });
+}
+
+function encodeBase64Utf8(str) {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(str, "utf8").toString("base64");
+  }
+  const bytes = new TextEncoder().encode(str);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function buildPluginAuthHeaders(authEntry, authConfig = null) {
+  if (!authEntry || typeof authEntry !== "object") return {};
+  const type = String(authEntry.type || authConfig?.type || "").trim().toLowerCase();
+  if (type === "webview_cookie" || type === "cookie") {
+    const cookie = String(authEntry.cookie || "").trim();
+    return cookie ? { Cookie: cookie } : {};
+  }
+  if (type === "bearer_token" || type === "bearer") {
+    const token = String(authEntry.token || "").trim();
+    if (!token) return {};
+    const headerName =
+      (authEntry.headerName && /^[A-Za-z0-9-]+$/.test(authEntry.headerName) && authEntry.headerName) ||
+      authConfig?.headerName ||
+      "Authorization";
+    if (headerName.toLowerCase() === "authorization" && !/^bearer\s+/i.test(token)) {
+      return { Authorization: `Bearer ${token}` };
+    }
+    return { [headerName]: token };
+  }
+  if (type === "basic_auth" || type === "basic") {
+    const user = String(authEntry.username || "").trim();
+    const pass = String(authEntry.password || "");
+    if (!user && !pass) return {};
+    return { Authorization: `Basic ${encodeBase64Utf8(`${user}:${pass}`)}` };
+  }
+  return {};
+}
+
+export function wrapFetchWithPluginAuth(baseFetch, { allowedHosts = [], authEntry = null, authConfig = null } = {}) {
+  const extraHeaders = buildPluginAuthHeaders(authEntry, authConfig);
+  const keys = Object.keys(extraHeaders);
+  if (!keys.length) return baseFetch;
+  return async (url, init = {}) => {
+    if (!isHostAllowedForPluginAuth(url, allowedHosts)) {
+      return baseFetch(url, init);
+    }
+    const mergedHeaders = { ...(init?.headers || {}), ...extraHeaders };
+    return baseFetch(url, { ...init, headers: mergedHeaders });
+  };
 }

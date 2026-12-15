@@ -2,6 +2,7 @@ import {
   SuwayomiProvider,
   KomgaProvider,
   SourcePluginClient,
+  wrapFetchWithPluginAuth,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -22,6 +23,8 @@ import {
   loadProfileSyncedExtensionStores,
   loadProfileInstalledPlugins,
   saveProfileInstalledPlugins,
+  loadProfilePluginAuth,
+  saveProfilePluginAuth,
 } from "../store.mjs";
 import {
   detectDeviceDownloadRecommendation,
@@ -49,6 +52,22 @@ export function createPluginsManager(ctx) {
   const loadReaderChapter = (...args) => ctx.reader.loadReaderChapter(...args);
   const revokeReaderUrls = (...args) => ctx.reader.revokeReaderUrls(...args);
   const getPluginFetch = () => getPluginHttpFetch(loadCorsRelayConfig());
+
+  function getPluginFetchFor(pluginRecordOrBundle) {
+    const baseFetch = getPluginFetch();
+    const manifest = pluginRecordOrBundle?.manifest || null;
+    const pluginId = manifest?.pluginId || null;
+    if (!pluginId) return baseFetch;
+    const profileId = getActiveProfile().profileId;
+    const authMap = loadProfilePluginAuth(profileId);
+    const authEntry = authMap[pluginId] || null;
+    if (!authEntry) return baseFetch;
+    return wrapFetchWithPluginAuth(baseFetch, {
+      allowedHosts: manifest?.allowedHosts || [],
+      authEntry,
+      authConfig: pluginRecordOrBundle?.authConfig || null,
+    });
+  }
 
   function hideBrowserLimitationBanner(target = "browse") {
     const el = $(target === "detail" ? "detail-cors-banner" : "browser-limit-banner");
@@ -252,7 +271,12 @@ export function createPluginsManager(ctx) {
     }
     showToast(`Loading pages for "${chapter.name}"…`);
     try {
-      const httpFetch = providerType === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
+      const pluginRecForAuth =
+        providerType === "msync_plugin"
+          ? getInstalledPluginRecord(pluginBundle?.manifest?.pluginId) || pluginBundle
+          : null;
+      const httpFetch =
+        providerType === "msync_plugin" ? getPluginFetchFor(pluginRecForAuth) : getRuntimeHttpFetch();
       const preloaded =
         chapterQueueIndex >= 0 &&
         state.reader.preloadedNext &&
@@ -362,7 +386,10 @@ export function createPluginsManager(ctx) {
       } else if (type === "msync_plugin") {
         const mangaId = binding.mangaId || binding.url;
         if (!mangaId) throw new Error("Missing mangaId on portable plugin binding.");
-        chapters = await new SourcePluginClient({ bridge: state.bridge, httpFetch }).chapters({
+        chapters = await new SourcePluginClient({
+          bridge: state.bridge,
+          httpFetch: getPluginFetchFor(pluginRecord),
+        }).chapters({
           bundle: pluginRecord.bundle,
           allowNsfw: activeProfileAllowsNsfw(),
           mangaId,
@@ -835,6 +862,7 @@ export function createPluginsManager(ctx) {
       opt.textContent = "No source installed yet";
       selectEl.appendChild(opt);
     } else {
+      const localAuthMap = loadProfilePluginAuth(profile.profileId);
       for (const rec of installed) {
         const m = rec.manifest;
         const opt = document.createElement("option");
@@ -842,6 +870,7 @@ export function createPluginsManager(ctx) {
         opt.textContent = `${m.name} (${String(m.lang || "all").toUpperCase()})`;
         selectEl.appendChild(opt);
 
+        const hasAuth = Boolean(localAuthMap[m.pluginId]);
         const row = document.createElement("div");
         row.className = "profile-item";
         row.innerHTML = `
@@ -850,16 +879,28 @@ export function createPluginsManager(ctx) {
             <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
               <span class="tag-badge">${escapeHtml(String(m.lang || "all").toUpperCase())}</span>
               <span class="tag-badge">v${escapeHtml(m.version)}</span>
+              ${hasAuth ? `<span class="tag-badge" style="color:var(--ok);">🔑 Signed In</span>` : ""}
               ${m.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">18+</span>` : ""}
             </div>
           </div>
-          <button class="btn btn-sm btn-ghost" data-uninstall-plugin="1">Remove</button>
+          <div class="row" style="gap:6px; flex-shrink:0;">
+            <button class="btn btn-sm btn-ghost" data-plugin-auth="1" type="button">${hasAuth ? "Account" : "Login"}</button>
+            <button class="btn btn-sm btn-ghost" data-uninstall-plugin="1" type="button">Remove</button>
+          </div>
         `;
+        row.querySelector("[data-plugin-auth]").addEventListener("click", () => {
+          openPluginAuthModal(rec);
+        });
         row.querySelector("[data-uninstall-plugin]").addEventListener("click", () => {
           const next = loadProfileInstalledPlugins(profile.profileId).filter(
             (p) => p?.manifest?.pluginId !== m.pluginId,
           );
           saveProfileInstalledPlugins(profile.profileId, next);
+          const nextAuth = loadProfilePluginAuth(profile.profileId);
+          if (nextAuth[m.pluginId]) {
+            delete nextAuth[m.pluginId];
+            saveProfilePluginAuth(profile.profileId, nextAuth);
+          }
           const tombstones = loadProfileInstalledPluginTombstones(profile.profileId);
           tombstones[m.pluginId] = Date.now();
           saveProfileInstalledPluginTombstones(profile.profileId, tombstones);
@@ -1006,6 +1047,7 @@ export function createPluginsManager(ctx) {
         sha256Hex: verified.sha256Hex,
         kind: verified.kind,
         bundle: verified.bundle,
+        authConfig: verified.authConfig || null,
         repoIndexUrl: repoIndexUrl || null,
         pluginUrl: entry.pluginUrl || null,
         installedAtMs: Date.now(),
@@ -1192,6 +1234,7 @@ export function createPluginsManager(ctx) {
         sha256Hex: verified.sha256Hex,
         kind: verified.kind,
         bundle: verified.bundle,
+        authConfig: verified.authConfig || null,
         installedAtMs: Date.now(),
       });
       saveProfileInstalledPlugins(profileId, list);
@@ -1259,7 +1302,7 @@ export function createPluginsManager(ctx) {
     try {
       const client = new SourcePluginClient({
         bridge: state.bridge,
-        httpFetch: getPluginFetch(),
+        httpFetch: getPluginFetchFor(pluginRec),
       });
       const res =
         mode === "latest"
@@ -1388,7 +1431,10 @@ export function createPluginsManager(ctx) {
           if (!pluginRec) continue;
           const mangaId = binding.mangaId || binding.url;
           if (!mangaId) continue;
-          chapters = await new SourcePluginClient({ bridge: state.bridge, httpFetch: pluginHttp }).chapters({
+          chapters = await new SourcePluginClient({
+            bridge: state.bridge,
+            httpFetch: getPluginFetchFor(pluginRec),
+          }).chapters({
             bundle: pluginRec.bundle,
             allowNsfw: activeProfileAllowsNsfw(),
             mangaId,
@@ -1485,6 +1531,125 @@ export function createPluginsManager(ctx) {
     return { checked, newChapters, updatedTitles };
   }
 
+  let activeAuthPluginRec = null;
+
+  function syncPluginAuthFormFields(authType) {
+    const t = String(authType || "webview_cookie");
+    if ($("plugin-auth-cookie-wrap")) $("plugin-auth-cookie-wrap").hidden = t !== "webview_cookie";
+    if ($("plugin-auth-bearer-wrap")) $("plugin-auth-bearer-wrap").hidden = t !== "bearer_token";
+    if ($("plugin-auth-basic-wrap")) $("plugin-auth-basic-wrap").hidden = t !== "basic_auth";
+  }
+
+  function openPluginAuthModal(pluginRec) {
+    const modal = $("modal-plugin-auth");
+    if (!modal || !pluginRec?.manifest?.pluginId) return;
+    activeAuthPluginRec = pluginRec;
+    const m = pluginRec.manifest;
+    const profileId = getActiveProfile().profileId;
+    const existing = loadProfilePluginAuth(profileId)[m.pluginId] || null;
+    const authCfg = pluginRec.authConfig || null;
+
+    if ($("plugin-auth-title")) $("plugin-auth-title").textContent = `${m.name} · Source Login`;
+    if ($("plugin-auth-subtitle")) {
+      $("plugin-auth-subtitle").textContent = `Allowed hosts: ${(m.allowedHosts || []).join(", ") || "—"}`;
+    }
+
+    const loginUrl =
+      authCfg?.loginUrl ||
+      (typeof pluginRec.bundle?.baseUrl === "string" && pluginRec.bundle.baseUrl.startsWith("https://")
+        ? pluginRec.bundle.baseUrl
+        : null);
+    const linkRow = $("plugin-auth-login-link-row");
+    const linkEl = $("btn-plugin-auth-open-site");
+    if (linkRow && linkEl) {
+      if (loginUrl) {
+        linkEl.href = loginUrl;
+        linkRow.hidden = false;
+      } else {
+        linkRow.hidden = true;
+      }
+    }
+
+    const activeType = existing?.type || authCfg?.type || "webview_cookie";
+    if ($("plugin-auth-type")) $("plugin-auth-type").value = activeType;
+    if ($("plugin-auth-cookie")) $("plugin-auth-cookie").value = existing?.cookie || "";
+    if ($("plugin-auth-token")) $("plugin-auth-token").value = existing?.token || "";
+    if ($("plugin-auth-header")) {
+      $("plugin-auth-header").value = existing?.headerName || authCfg?.headerName || "";
+    }
+    if ($("plugin-auth-user")) $("plugin-auth-user").value = existing?.username || "";
+    if ($("plugin-auth-pass")) $("plugin-auth-pass").value = existing?.password || "";
+    if ($("btn-clear-plugin-auth")) $("btn-clear-plugin-auth").hidden = !existing;
+
+    syncPluginAuthFormFields(activeType);
+    modal.classList.add("open");
+  }
+
+  function bindPluginAuthEvents() {
+    $("btn-close-plugin-auth")?.addEventListener("click", () => {
+      $("modal-plugin-auth")?.classList.remove("open");
+    });
+    $("modal-plugin-auth")?.addEventListener("click", (ev) => {
+      if (ev.target === $("modal-plugin-auth")) {
+        $("modal-plugin-auth").classList.remove("open");
+      }
+    });
+    $("plugin-auth-type")?.addEventListener("change", (ev) => {
+      syncPluginAuthFormFields(ev.target.value);
+    });
+    $("btn-save-plugin-auth")?.addEventListener("click", () => {
+      if (!activeAuthPluginRec?.manifest?.pluginId) return;
+      const pluginId = activeAuthPluginRec.manifest.pluginId;
+      const type = $("plugin-auth-type")?.value || "webview_cookie";
+      const entry = {
+        type,
+        cookie: ($("plugin-auth-cookie")?.value || "").trim(),
+        token: ($("plugin-auth-token")?.value || "").trim(),
+        headerName: ($("plugin-auth-header")?.value || "").trim(),
+        username: ($("plugin-auth-user")?.value || "").trim(),
+        password: $("plugin-auth-pass")?.value || "",
+        updatedAtMs: Date.now(),
+      };
+      const hasSecret =
+        (type === "webview_cookie" && entry.cookie) ||
+        (type === "bearer_token" && entry.token) ||
+        (type === "basic_auth" && (entry.username || entry.password));
+      if (!hasSecret) {
+        showToast("Enter your session cookie, token, or credentials first.");
+        return;
+      }
+      const profileId = getActiveProfile().profileId;
+      const map = loadProfilePluginAuth(profileId);
+      map[pluginId] = entry;
+      saveProfilePluginAuth(profileId, map);
+      $("modal-plugin-auth")?.classList.remove("open");
+      renderPortablePluginsPanel();
+      showToast(`Saved local login for "${activeAuthPluginRec.manifest.name}"`);
+    });
+    $("btn-clear-plugin-auth")?.addEventListener("click", () => {
+      if (!activeAuthPluginRec?.manifest?.pluginId) return;
+      const pluginId = activeAuthPluginRec.manifest.pluginId;
+      const profileId = getActiveProfile().profileId;
+      const map = loadProfilePluginAuth(profileId);
+      delete map[pluginId];
+      saveProfilePluginAuth(profileId, map);
+      $("modal-plugin-auth")?.classList.remove("open");
+      renderPortablePluginsPanel();
+      showToast(`Signed out of "${activeAuthPluginRec.manifest.name}"`);
+    });
+  }
+
+  async function handleAddRepoDeepLink(indexUrl, signingKeyHex = null) {
+    const cleanUrl = String(indexUrl || "").trim();
+    if (!cleanUrl) return;
+    switchView("sources");
+    if ($("plugin-repo-url")) $("plugin-repo-url").value = cleanUrl;
+    if ($("plugin-repo-key") && signingKeyHex) {
+      $("plugin-repo-key").value = String(signingKeyHex).trim();
+    }
+    await addSignedPluginRepo();
+  }
+
   return {
     hydrateProviderForm,
     hydrateRelayForm,
@@ -1509,5 +1674,8 @@ export function createPluginsManager(ctx) {
     searchPortablePlugin,
     maybeAutoLoadBrowseFeed,
     checkOnlineChapterUpdates,
+    openPluginAuthModal,
+    bindPluginAuthEvents,
+    handleAddRepoDeepLink,
   };
 }

@@ -3469,6 +3469,7 @@ function bindEvents() {
   });
 
   social.bindSocialEvents();
+  plugins.bindPluginAuthEvents();
   apkExt.bindEvents();
   creators.bindEvents();
 
@@ -3566,8 +3567,17 @@ async function boot() {
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
     await creators.handleCreatorDeepLinkOnBoot();
     try {
-      const searchQ = new URLSearchParams(window.location.search).get("q")?.trim();
-      if (searchQ) {
+      const params = new URLSearchParams(window.location.search);
+      const searchQ = params.get("q")?.trim();
+      const addRepoUrl = params.get("addRepo")?.trim();
+      const addRepoKey = params.get("key")?.trim() || null;
+      if (addRepoUrl) {
+        await plugins.handleAddRepoDeepLink(addRepoUrl, addRepoKey);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("addRepo");
+        cleanUrl.searchParams.delete("key");
+        window.history.replaceState({}, "", cleanUrl.toString());
+      } else if (searchQ) {
         state.searchQuery = searchQ;
         state.searchScope = "online";
         if ($("global-search-input")) $("global-search-input").value = searchQ;
