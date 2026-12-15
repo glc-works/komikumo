@@ -20,6 +20,17 @@ export function bytesToBase64(uint8Array) {
   return btoa(binary);
 }
 
+export function base64ToBytes(base64) {
+  const clean = String(base64 || "");
+  if (!clean) return new Uint8Array(0);
+  const binary = atob(clean);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
 export function guessImageMime(name) {
   const ext = String(name).split(".").pop()?.toLowerCase();
   const map = {
@@ -234,7 +245,7 @@ function invokeAndroidNativeFetch(req) {
 }
 
 function decodeNativeFetchResponse(resp) {
-  const rawBytes = Uint8Array.from(atob(resp.bodyBase64 || ""), (c) => c.charCodeAt(0));
+  const rawBytes = base64ToBytes(resp.bodyBase64 || "");
   const text = new TextDecoder().decode(rawBytes);
   return {
     ok: resp.status >= 200 && resp.status < 300,

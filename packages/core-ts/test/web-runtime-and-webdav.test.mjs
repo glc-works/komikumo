@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { MsyncSyncClient } from "../src/index.mjs";
 import {
+  base64ToBytes,
   bindingKey,
   bytesToBase64,
   escapeHtml,
@@ -25,6 +26,8 @@ test("web runtime helpers escape HTML, sanitize image URLs, and sort naturally",
   assert.equal(guessImageMime("page_01.WEBP"), "image/webp");
   assert.equal(guessImageMime("unknown.bin"), "image/jpeg");
   assert.equal(bytesToBase64(new Uint8Array([77, 83, 121, 110, 99])), "TVN5bmM=");
+  assert.deepEqual(Array.from(base64ToBytes("TVN5bmM=")), [77, 83, 121, 110, 99]);
+  assert.deepEqual(Array.from(base64ToBytes("")), []);
   assert.deepEqual(["ch10", "ch2", "ch1"].sort(naturalCompare), ["ch1", "ch2", "ch10"]);
   assert.equal(
     bindingKey({ provider: "suwayomi", sourceId: 7, mangaId: 42, url: "/m/42" }),
