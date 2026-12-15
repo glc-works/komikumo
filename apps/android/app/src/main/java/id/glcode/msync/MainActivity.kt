@@ -33,10 +33,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import id.glcode.msync.bridge.ApkExtensionHost
 import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeHttpClient
 import id.glcode.msync.bridge.NotificationHelper
+import id.glcode.msync.bridge.PlatformApkExtensionHost
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,6 +51,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private val nativeHttp = NativeHttpClient()
+    private val apkExtHost: ApkExtensionHost by lazy { PlatformApkExtensionHost(this, nativeHttp) }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportBytes: ByteArray? = null
@@ -522,6 +525,7 @@ class MainActivity : ComponentActivity() {
                 val result = AppUpdateChecker.checkForUpdate(
                     httpClient = nativeHttp,
                     currentVersion = BuildConfig.VERSION_NAME,
+                    preferredFlavor = BuildConfig.DISTRIBUTION_FLAVOR,
                 )
                 if (result.hasUpdate && result.latestTag != null) {
                     NotificationHelper.showNotification(
@@ -540,6 +544,30 @@ class MainActivity : ComponentActivity() {
                     });",
                     null,
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun isApkExtensionsSupported(): Boolean = BuildConfig.ENABLE_APK_EXTENSIONS
+
+        @JavascriptInterface
+        fun getDistributionFlavor(): String = BuildConfig.DISTRIBUTION_FLAVOR
+
+        @JavascriptInterface
+        fun apkExtCall(reqId: String, action: String, payloadJson: String) {
+            lifecycleScope.launch {
+                val (ok, payload) = try {
+                    true to apkExtHost.handleAction(action, payloadJson)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    false to (e.message ?: e::class.simpleName ?: "APK extension error")
+                }
+                if (isDestroyed || isFinishing) return@launch
+                val jsCall = "window.__MSYNC_ANDROID_EXT_RESOLVE__ && window.__MSYNC_ANDROID_EXT_RESOLVE__(${
+                    JSONObject.quote(reqId)
+                }, $ok, ${JSONObject.quote(payload)});"
+                webView.evaluateJavascript(jsCall, null)
             }
         }
 

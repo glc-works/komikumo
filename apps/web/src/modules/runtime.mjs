@@ -63,12 +63,62 @@ export function bindingKey(b) {
   return [b.provider || "", b.sourceId ?? "", b.mangaId ?? "", b.seriesId ?? "", b.url || ""].join("|");
 }
 
+export const APK_EXT_OPT_IN_KEY = "msync_apk_ext_opt_in_v1";
+
+export function isApkExtensionsSupported() {
+  try {
+    return Boolean(
+      typeof window !== "undefined" &&
+        typeof window.__MSYNC_ANDROID_BRIDGE__?.isApkExtensionsSupported === "function" &&
+        window.__MSYNC_ANDROID_BRIDGE__.isApkExtensionsSupported() &&
+        typeof window.__MSYNC_ANDROID_BRIDGE__?.apkExtCall === "function",
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isApkExtensionsOptedIn() {
+  if (!isApkExtensionsSupported()) return false;
+  try {
+    return window.localStorage?.getItem(APK_EXT_OPT_IN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setApkExtensionsOptedIn(enabled) {
+  try {
+    if (enabled) {
+      window.localStorage?.setItem(APK_EXT_OPT_IN_KEY, "1");
+    } else {
+      window.localStorage?.removeItem(APK_EXT_OPT_IN_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function getOnlineProviderBinding(work) {
-  return (
-    (work.sourceBindings || []).find(
-      (b) => b.provider === "suwayomi" || b.provider === "komga" || b.provider === "msync_plugin",
-    ) || null
+  const bindings = Array.isArray(work?.sourceBindings) ? work.sourceBindings : [];
+  const direct = bindings.find(
+    (b) => b.provider === "suwayomi" || b.provider === "komga" || b.provider === "msync_plugin",
   );
+  if (direct) return direct;
+  if (isApkExtensionsOptedIn()) {
+    const apkExplicit = bindings.find((b) => b.provider === "android_apk" && b.sourceId);
+    if (apkExplicit) return apkExplicit;
+    const mihonLegacy = bindings.find((b) => Number(b?.sourceId) > 0 && !b?.provider && b?.url);
+    if (mihonLegacy) {
+      return {
+        ...mihonLegacy,
+        provider: "android_apk",
+        sourceId: String(mihonLegacy.sourceId),
+        mangaId: mihonLegacy.url,
+      };
+    }
+  }
+  return null;
 }
 
 const pendingAndroidFetches = new Map();
@@ -92,6 +142,53 @@ function ensureAndroidBridgeCallback() {
       entry.reject(new Error(String(payloadJson || "Native Android fetch failed")));
     }
   };
+}
+
+const pendingAndroidExtCalls = new Map();
+let androidExtSeq = 0;
+
+function ensureAndroidExtCallback() {
+  if (typeof window === "undefined") return;
+  if (typeof window.__MSYNC_ANDROID_EXT_RESOLVE__ === "function") return;
+  window.__MSYNC_ANDROID_EXT_RESOLVE__ = (reqId, ok, payloadJson) => {
+    const entry = pendingAndroidExtCalls.get(reqId);
+    if (!entry) return;
+    pendingAndroidExtCalls.delete(reqId);
+    clearTimeout(entry.timer);
+    if (ok) {
+      try {
+        entry.resolve(JSON.parse(payloadJson));
+      } catch (err) {
+        entry.reject(new Error(`Invalid APK extension response: ${err.message}`));
+      }
+    } else {
+      entry.reject(new Error(String(payloadJson || "APK extension call failed")));
+    }
+  };
+}
+
+export function invokeAndroidApkExt(action, payload = {}, timeoutMs = 60000) {
+  if (!isApkExtensionsSupported()) {
+    return Promise.reject(new Error("APK extensions are only available in MSync Android Full APK."));
+  }
+  ensureAndroidExtCallback();
+  const reqId = `ax_${++androidExtSeq}_${Date.now().toString(36)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (pendingAndroidExtCalls.delete(reqId)) {
+        reject(new Error(`APK extension timed out (${action})`));
+      }
+    }, timeoutMs);
+    pendingAndroidExtCalls.set(reqId, { resolve, reject, timer });
+    try {
+      window.__MSYNC_ANDROID_BRIDGE__.apkExtCall(reqId, String(action), JSON.stringify(payload || {}));
+    } catch (err) {
+      if (pendingAndroidExtCalls.delete(reqId)) {
+        clearTimeout(timer);
+        reject(err);
+      }
+    }
+  });
 }
 
 export function isNativeAndroidRuntime() {

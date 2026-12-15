@@ -15,10 +15,29 @@ android {
         applicationId = "id.glcode.msync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 8
+        versionName = "0.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("store") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_APK_EXTENSIONS", "false")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"store\"")
+        }
+        create("full") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_APK_EXTENSIONS", "true")
+            buildConfigField("String", "DISTRIBUTION_FLAVOR", "\"full\"")
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+                "proguard-rules-full.pro",
+            )
+        }
     }
 
     val releaseStorePath = System.getenv("MSYNC_KEYSTORE_PATH")
@@ -85,6 +104,12 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
+
+    // Opt-in Mihon/Keiyoushi APK extension ABI dependencies (full sideload flavor only)
+    "fullImplementation"("uy.kohesive.injekt:injekt-core:1.16.1")
+    "fullImplementation"("io.reactivex:rxjava:1.3.8")
+    "fullImplementation"("org.jsoup:jsoup:1.24.1")
+    "fullImplementation"("androidx.preference:preference-ktx:1.2.1")
 
     testImplementation("org.junit.jupiter:junit-jupiter:6.1.3")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")

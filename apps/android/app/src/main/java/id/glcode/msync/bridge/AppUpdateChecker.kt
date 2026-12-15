@@ -65,7 +65,11 @@ object AppUpdateChecker {
         return 0
     }
 
-    fun findLatestAndroidRelease(releasesJson: String, currentVersion: String): AppUpdateResult {
+    fun findLatestAndroidRelease(
+        releasesJson: String,
+        currentVersion: String,
+        preferredFlavor: String = "full",
+    ): AppUpdateResult {
         val releases = json.decodeFromString<List<GitHubReleaseDto>>(releasesJson)
         var best: Pair<String, GitHubReleaseDto>? = null
 
@@ -79,7 +83,9 @@ object AppUpdateChecker {
         }
 
         val (latestVersion, release) = best ?: return AppUpdateResult(currentVersion = currentVersion)
-        val apkAsset = release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
+        val flavorSuffix = "-${preferredFlavor.lowercase()}.apk"
+        val apkAsset = release.assets.firstOrNull { it.name.endsWith(flavorSuffix, ignoreCase = true) }
+            ?: release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
         val hasUpdate = compareSemver(latestVersion, currentVersion) > 0
         return AppUpdateResult(
             currentVersion = currentVersion,
@@ -94,6 +100,7 @@ object AppUpdateChecker {
     suspend fun checkForUpdate(
         httpClient: NativeHttpClient,
         currentVersion: String,
+        preferredFlavor: String = "full",
     ): AppUpdateResult {
         return try {
             val resp = httpClient.execute(
@@ -110,7 +117,7 @@ object AppUpdateChecker {
                 return AppUpdateResult(currentVersion = currentVersion)
             }
             val body = String(Base64.getDecoder().decode(resp.bodyBase64), Charsets.UTF_8)
-            findLatestAndroidRelease(body, currentVersion)
+            findLatestAndroidRelease(body, currentVersion, preferredFlavor)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {

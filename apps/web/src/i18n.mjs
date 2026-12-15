@@ -89,6 +89,9 @@ export const TRANSLATIONS = {
     accountDownloads: "Downloads & Offline",
     accountAppUpdates: "Check App Updates",
     downloadsQueueTitle: "Download Queue",
+    communityHeading: "Community Ratings & Comments",
+    readerCommentsBtn: "Comments",
+    spoilerLabel: "Spoiler",
   },
   id: {
     brandSub: "Pembaca Komik Lintas Perangkat",
@@ -175,6 +178,9 @@ export const TRANSLATIONS = {
     accountDownloads: "Unduhan & Offline",
     accountAppUpdates: "Cek Update Aplikasi",
     downloadsQueueTitle: "Antrean Unduhan",
+    communityHeading: "Rating & Komentar Komunitas",
+    readerCommentsBtn: "Komentar",
+    spoilerLabel: "Spoiler",
   },
 };
 

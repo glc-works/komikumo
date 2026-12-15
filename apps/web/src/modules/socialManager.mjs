@@ -1,0 +1,480 @@
+import { GlcOAuthPkceClient } from "../../../../packages/core-ts/src/index.mjs";
+import { loadProfileSyncConfig, saveProfileSyncConfig } from "../store.mjs";
+import { escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
+
+export const DEFAULT_MSYNC_CLOUD_API_URL = "https://msync-api.glcode.id";
+
+export function normalizeFingerprintText(raw) {
+  return String(raw || "")
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[^a-z0-9\p{L}]+/gu, " ")
+    .trim();
+}
+
+export function buildWorkResolvePayload(work) {
+  const title = String(work?.canonicalTitle || work?.title || "").trim() || "Untitled";
+  const author = String(work?.author || "").trim() || null;
+  const ext = work?.externalIds || {};
+  const externalIds = {
+    mal: Number.isFinite(Number(ext.mal)) && Number(ext.mal) > 0 ? Number(ext.mal) : null,
+    anilist: Number.isFinite(Number(ext.anilist)) && Number(ext.anilist) > 0 ? Number(ext.anilist) : null,
+    mangaupdates: ext.mangaupdates ? String(ext.mangaupdates) : null,
+    mangadex: ext.mangadex ? String(ext.mangadex) : null,
+    kitsu: Number.isFinite(Number(ext.kitsu)) && Number(ext.kitsu) > 0 ? Number(ext.kitsu) : null,
+  };
+  const hasAnyExt = Object.values(externalIds).some((v) => v != null);
+  return {
+    title,
+    author,
+    fingerprint: {
+      normalizedTitle: normalizeFingerprintText(title),
+      normalizedAuthor: author ? normalizeFingerprintText(author) : null,
+      externalIds: hasAnyExt ? externalIds : null,
+      canonicalTags: Array.isArray(work?.canonicalTags) && work.canonicalTags.length
+        ? work.canonicalTags.slice(0, 12)
+        : null,
+    },
+  };
+}
+
+function formatRelativeTime(tsMs) {
+  const diffSec = Math.max(0, Math.floor((Date.now() - Number(tsMs || 0)) / 1000));
+  if (diffSec < 60) return "just now";
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(Number(tsMs)).toLocaleDateString();
+}
+
+export function createSocialManager(ctx) {
+  const { state, $, showToast, getActiveProfile, startGlcOAuthSignIn } = ctx;
+  const resolvedCache = new Map();
+  let activeDetailCloudWork = null;
+  let detailSort = "new";
+  let activeChapterCtx = null;
+  let chapterSort = "new";
+
+  async function obtainFreshAccessToken({ forceRefresh = false } = {}) {
+    const profileId = getActiveProfile().profileId;
+    const cfg = loadProfileSyncConfig(profileId);
+    if (!cfg || cfg.backend !== "glc") return null;
+    const now = Date.now();
+    if (
+      !forceRefresh &&
+      cfg.glcOidcAccessToken &&
+      (!cfg.glcExpiresAtMs || cfg.glcExpiresAtMs - now > 60_000)
+    ) {
+      return cfg.glcOidcAccessToken;
+    }
+    if (!cfg.glcRefreshToken) return cfg.glcOidcAccessToken || null;
+    try {
+      const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
+      const rotated = await oauth.refreshTokens({ refreshToken: cfg.glcRefreshToken });
+      cfg.glcOidcAccessToken = rotated.accessToken;
+      if (rotated.refreshToken) cfg.glcRefreshToken = rotated.refreshToken;
+      cfg.glcExpiresAtMs = rotated.expiresAtMs;
+      saveProfileSyncConfig(profileId, cfg);
+      return rotated.accessToken;
+    } catch {
+      return forceRefresh ? null : cfg.glcOidcAccessToken || null;
+    }
+  }
+
+  function hasSignedInGlcAccount() {
+    const cfg = loadProfileSyncConfig(getActiveProfile().profileId);
+    return Boolean(cfg?.backend === "glc" && (cfg?.glcOidcAccessToken || cfg?.glcRefreshToken));
+  }
+
+  async function apiFetch(path, { method = "GET", body = null, requireAuth = false } = {}) {
+    const httpFetch = getRuntimeHttpFetch();
+    const url = `${DEFAULT_MSYNC_CLOUD_API_URL}${path}`;
+    const run = async (token) => {
+      const headers = { Accept: "application/json" };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      if (body != null) headers["Content-Type"] = "application/json";
+      return httpFetch(url, {
+        method,
+        headers,
+        body: body != null ? JSON.stringify(body) : undefined,
+      });
+    };
+
+    const initialToken = await obtainFreshAccessToken({ forceRefresh: false });
+    if (requireAuth && !initialToken) {
+      throw new Error("Sign in with your GLC Account to rate or comment.");
+    }
+    let resp = await run(initialToken);
+    if (resp.status === 401 && initialToken) {
+      const refreshed = await obtainFreshAccessToken({ forceRefresh: true });
+      if (refreshed) {
+        resp = await run(refreshed);
+      }
+    }
+    return resp;
+  }
+
+  async function resolveCloudWork(work) {
+    const payload = buildWorkResolvePayload(work);
+    const cacheKey = `${payload.fingerprint.normalizedTitle}|${payload.fingerprint.normalizedAuthor || ""}`;
+    if (resolvedCache.has(cacheKey)) {
+      return resolvedCache.get(cacheKey);
+    }
+    const resp = await apiFetch("/v1/works/resolve", {
+      method: "POST",
+      body: payload,
+      requireAuth: false,
+    });
+    if (!resp.ok) throw new Error(`Community API HTTP ${resp.status}`);
+    const summary = await resp.json();
+    if (summary?.workId) {
+      resolvedCache.set(cacheKey, summary);
+    }
+    return summary;
+  }
+
+  async function fetchComments(workId, { chapterNumber = null, sort = "new" } = {}) {
+    const params = new URLSearchParams();
+    if (chapterNumber != null && Number.isFinite(Number(chapterNumber))) {
+      params.set("chapter", String(Number(chapterNumber)));
+    }
+    if (sort && sort !== "new") params.set("sort", sort);
+    const qs = params.toString() ? `?${params.toString()}` : "";
+    const resp = await apiFetch(`/v1/works/${encodeURIComponent(workId)}/comments${qs}`);
+    if (!resp.ok) throw new Error(`Comments HTTP ${resp.status}`);
+    const data = await resp.json();
+    return Array.isArray(data?.comments) ? data.comments : [];
+  }
+
+  async function postComment(workId, { body, chapterNumber = null, isSpoiler = false }) {
+    const clean = String(body || "").trim();
+    if (!clean) throw new Error("Write a comment first.");
+    const resp = await apiFetch(`/v1/works/${encodeURIComponent(workId)}/comments`, {
+      method: "POST",
+      requireAuth: true,
+      body: {
+        body: clean,
+        chapterNumber:
+          chapterNumber != null && Number.isFinite(Number(chapterNumber))
+            ? Number(chapterNumber)
+            : null,
+        isSpoiler: Boolean(isSpoiler),
+      },
+    });
+    if (!resp.ok) throw new Error(`Post failed (HTTP ${resp.status})`);
+    return resp.json();
+  }
+
+  async function submitRating(workId, { stars, review = null }) {
+    const resp = await apiFetch(`/v1/works/${encodeURIComponent(workId)}/rating`, {
+      method: "PUT",
+      requireAuth: true,
+      body: {
+        stars: Math.max(1, Math.min(5, Math.round(Number(stars) || 5))),
+        review: review ? String(review).trim() || null : null,
+      },
+    });
+    if (!resp.ok) throw new Error(`Rating failed (HTTP ${resp.status})`);
+    return resp.json();
+  }
+
+  async function toggleVote(workId, commentId) {
+    const resp = await apiFetch(
+      `/v1/works/${encodeURIComponent(workId)}/comments/${encodeURIComponent(commentId)}/vote`,
+      { method: "POST", requireAuth: true, body: {} },
+    );
+    if (!resp.ok) throw new Error(`Vote failed (HTTP ${resp.status})`);
+    return resp.json();
+  }
+
+  async function deleteComment(workId, commentId) {
+    const resp = await apiFetch(
+      `/v1/works/${encodeURIComponent(workId)}/comments/${encodeURIComponent(commentId)}`,
+      { method: "DELETE", requireAuth: true },
+    );
+    if (!resp.ok) throw new Error(`Delete failed (HTTP ${resp.status})`);
+    return true;
+  }
+
+  async function reportComment(workId, commentId) {
+    const resp = await apiFetch(
+      `/v1/works/${encodeURIComponent(workId)}/comments/${encodeURIComponent(commentId)}/report`,
+      { method: "POST", requireAuth: true, body: { reason: "spam" } },
+    );
+    if (!resp.ok) throw new Error(`Report failed (HTTP ${resp.status})`);
+    return resp.json();
+  }
+
+  function renderCommentsList(container, workId, comments, onReload) {
+    if (!container) return;
+    container.innerHTML = "";
+    if (!comments.length) {
+      container.innerHTML = `<div class="muted" style="font-size:12.5px; padding:8px 0;">No comments yet — be the first to share your thoughts!</div>`;
+      return;
+    }
+    for (const c of comments) {
+      const card = document.createElement("div");
+      card.className = "social-comment-item";
+      const chBadge =
+        c.chapterNumber != null ? `<span class="tag-badge">Ch. ${escapeHtml(String(c.chapterNumber))}</span>` : "";
+      const spoilerClass = c.isSpoiler ? " social-spoiler" : "";
+      card.innerHTML = `
+        <div class="row-between" style="gap:8px;">
+          <div class="row" style="gap:6px; min-width:0;">
+            <strong style="font-size:12.5px;">@${escapeHtml(c.authorHandle || "reader")}</strong>
+            ${chBadge}
+            ${c.isSpoiler ? `<span class="tag-badge">Spoiler</span>` : ""}
+          </div>
+          <span class="muted" style="font-size:11.5px;">${escapeHtml(formatRelativeTime(c.createdAtMs))}</span>
+        </div>
+        <div class="social-comment-body${spoilerClass}" ${c.isSpoiler ? 'title="Tap to reveal spoiler"' : ""}>${escapeHtml(c.body)}</div>
+        <div class="row" style="gap:8px; margin-top:4px;">
+          <button class="btn btn-sm btn-ghost" data-social-vote="1" type="button">${c.viewerLiked ? "♥" : "♡"} ${Number(c.likeCount || 0)}</button>
+          ${c.isOwn ? `<button class="btn btn-sm btn-ghost" data-social-del="1" type="button">Delete</button>` : `<button class="btn btn-sm btn-ghost" data-social-rep="1" type="button">Report</button>`}
+        </div>
+      `;
+      if (c.isSpoiler) {
+        card.querySelector(".social-comment-body")?.addEventListener("click", (ev) => {
+          ev.currentTarget.classList.toggle("revealed");
+        });
+      }
+      card.querySelector("[data-social-vote]")?.addEventListener("click", async () => {
+        try {
+          await toggleVote(workId, c.id);
+          await onReload();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      card.querySelector("[data-social-del]")?.addEventListener("click", async () => {
+        try {
+          await deleteComment(workId, c.id);
+          showToast("Comment deleted");
+          await onReload();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      card.querySelector("[data-social-rep]")?.addEventListener("click", async () => {
+        try {
+          await reportComment(workId, c.id);
+          showToast("Comment reported");
+          await onReload();
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      container.appendChild(card);
+    }
+  }
+
+  function renderRatingStars(container, workId, currentSummary) {
+    if (!container) return;
+    const avg = Number(currentSummary?.averageRating || 0);
+    const count = Number(currentSummary?.ratingCount || 0);
+    const userRating = Number(currentSummary?.userRating || 0);
+    const summaryEl = $("detail-social-rating-summary");
+    if (summaryEl) {
+      summaryEl.textContent =
+        count > 0 ? `★ ${avg.toFixed(1)} (${count})` : "No ratings yet";
+    }
+    container.innerHTML = "";
+    for (let s = 1; s <= 5; s++) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `social-star-btn${s <= userRating ? " active" : ""}`;
+      btn.textContent = s <= userRating ? "★" : "☆";
+      btn.title = `Rate ${s}/5`;
+      btn.addEventListener("click", async () => {
+        try {
+          const updated = await submitRating(workId, { stars: s });
+          activeDetailCloudWork = updated;
+          renderRatingStars(container, workId, updated);
+          showToast(`Rated ${s}★`);
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+      container.appendChild(btn);
+    }
+  }
+
+  async function loadWorkSocialPanel(work) {
+    const wrap = $("detail-social-wrap");
+    const listEl = $("detail-social-comments");
+    const statusEl = $("detail-social-status");
+    const authHint = $("detail-social-auth-hint");
+    const composer = $("detail-social-composer");
+    if (!wrap || !listEl) return;
+
+    activeDetailCloudWork = null;
+    wrap.hidden = false;
+    if (statusEl) statusEl.textContent = "Loading community ratings & comments…";
+    listEl.innerHTML = "";
+    const signedIn = hasSignedInGlcAccount();
+    if (authHint) authHint.hidden = signedIn;
+    if (composer) composer.hidden = !signedIn;
+
+    try {
+      const summary = await resolveCloudWork(work);
+      activeDetailCloudWork = summary;
+      renderRatingStars($("detail-social-stars"), summary.workId, summary);
+      const reload = async () => {
+        const comments = await fetchComments(summary.workId, { sort: detailSort });
+        if (statusEl) {
+          statusEl.textContent = `${comments.length} comment(s)`;
+        }
+        renderCommentsList(listEl, summary.workId, comments, reload);
+      };
+      await reload();
+    } catch {
+      if (statusEl) statusEl.textContent = "Community Hub offline right now.";
+    }
+  }
+
+  async function submitDetailComment() {
+    if (!activeDetailCloudWork?.workId) {
+      showToast("Wait for community section to finish loading.");
+      return;
+    }
+    const input = $("detail-social-input");
+    const spoiler = $("detail-social-spoiler");
+    const body = input?.value?.trim() || "";
+    if (!body) return;
+    try {
+      await postComment(activeDetailCloudWork.workId, {
+        body,
+        isSpoiler: Boolean(spoiler?.checked),
+      });
+      if (input) input.value = "";
+      if (spoiler) spoiler.checked = false;
+      showToast("Comment posted!");
+      const comments = await fetchComments(activeDetailCloudWork.workId, { sort: detailSort });
+      renderCommentsList($("detail-social-comments"), activeDetailCloudWork.workId, comments, async () => {
+        const fresh = await fetchComments(activeDetailCloudWork.workId, { sort: detailSort });
+        renderCommentsList($("detail-social-comments"), activeDetailCloudWork.workId, fresh, () => {});
+      });
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function openReaderChapterComments() {
+    const modal = $("modal-chapter-comments");
+    const titleEl = $("chapter-comments-title");
+    const subEl = $("chapter-comments-sub");
+    const listEl = $("chapter-comments-list");
+    const authHint = $("chapter-comments-auth-hint");
+    const composer = $("chapter-comments-composer");
+    if (!modal || !listEl) return;
+
+    const meta = state.reader?.meta || {};
+    const seriesTitle = meta.seriesTitle || state.reader?.title || "Chapter";
+    const chapterNum =
+      meta.chapterNumber != null && Number.isFinite(Number(meta.chapterNumber))
+        ? Number(meta.chapterNumber)
+        : null;
+
+    if (titleEl) {
+      titleEl.textContent =
+        chapterNum != null ? `Chapter ${chapterNum} Comments` : "Chapter Comments";
+    }
+    if (subEl) subEl.textContent = seriesTitle;
+    listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Loading comments…</div>`;
+    const signedIn = hasSignedInGlcAccount();
+    if (authHint) authHint.hidden = signedIn;
+    if (composer) composer.hidden = !signedIn;
+    modal.classList.add("open");
+
+    try {
+      const summary = await resolveCloudWork({ canonicalTitle: seriesTitle });
+      activeChapterCtx = { workId: summary.workId, chapterNumber: chapterNum };
+      const reload = async () => {
+        const comments = await fetchComments(summary.workId, {
+          chapterNumber: chapterNum,
+          sort: chapterSort,
+        });
+        renderCommentsList(listEl, summary.workId, comments, reload);
+      };
+      await reload();
+    } catch {
+      listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">Could not load comments right now.</div>`;
+    }
+  }
+
+  async function submitChapterComment() {
+    if (!activeChapterCtx?.workId) return;
+    const input = $("chapter-comments-input");
+    const spoiler = $("chapter-comments-spoiler");
+    const body = input?.value?.trim() || "";
+    if (!body) return;
+    try {
+      await postComment(activeChapterCtx.workId, {
+        body,
+        chapterNumber: activeChapterCtx.chapterNumber,
+        isSpoiler: Boolean(spoiler?.checked),
+      });
+      if (input) input.value = "";
+      if (spoiler) spoiler.checked = false;
+      showToast("Comment posted!");
+      await openReaderChapterComments();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  function bindSocialEvents() {
+    $("btn-detail-social-post")?.addEventListener("click", submitDetailComment);
+    $("btn-detail-social-signin")?.addEventListener("click", () => {
+      $("modal-work-detail")?.classList.remove("open");
+      startGlcOAuthSignIn?.();
+    });
+    document.querySelectorAll("[data-detail-social-sort]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        detailSort = btn.dataset.detailSocialSort === "top" ? "top" : "new";
+        document.querySelectorAll("[data-detail-social-sort]").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.dataset.detailSocialSort === detailSort));
+        });
+        if (activeDetailCloudWork?.workId) {
+          const comments = await fetchComments(activeDetailCloudWork.workId, { sort: detailSort }).catch(() => []);
+          renderCommentsList($("detail-social-comments"), activeDetailCloudWork.workId, comments, () => {});
+        }
+      });
+    });
+
+    $("btn-reader-comments")?.addEventListener("click", openReaderChapterComments);
+    $("btn-close-chapter-comments")?.addEventListener("click", () => {
+      $("modal-chapter-comments")?.classList.remove("open");
+    });
+    $("modal-chapter-comments")?.addEventListener("click", (ev) => {
+      if (ev.target === $("modal-chapter-comments")) {
+        $("modal-chapter-comments").classList.remove("open");
+      }
+    });
+    $("btn-chapter-comments-post")?.addEventListener("click", submitChapterComment);
+    $("btn-chapter-comments-signin")?.addEventListener("click", () => {
+      $("modal-chapter-comments")?.classList.remove("open");
+      startGlcOAuthSignIn?.();
+    });
+    document.querySelectorAll("[data-chapter-social-sort]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        chapterSort = btn.dataset.chapterSocialSort === "top" ? "top" : "new";
+        document.querySelectorAll("[data-chapter-social-sort]").forEach((b) => {
+          b.setAttribute("aria-pressed", String(b.dataset.chapterSocialSort === chapterSort));
+        });
+        if (activeChapterCtx?.workId) {
+          await openReaderChapterComments();
+        }
+      });
+    });
+  }
+
+  return {
+    loadWorkSocialPanel,
+    openReaderChapterComments,
+    bindSocialEvents,
+  };
+}

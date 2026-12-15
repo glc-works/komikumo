@@ -1067,3 +1067,25 @@ test("downloadManager helpers build stable CBZ filenames and readerPrefs normali
   assert.equal(normalizeReaderPrefs({ volumeKeysTurnPages: true }).volumeKeysTurnPages, true);
 });
 
+test("socialManager buildWorkResolvePayload matches msync-cloud WorkResolveRequest schema", async () => {
+  const { buildWorkResolvePayload, normalizeFingerprintText } = await import(
+    "../../../apps/web/src/modules/socialManager.mjs"
+  );
+
+  assert.equal(normalizeFingerprintText("Solo Leveling: Arise!"), "solo leveling arise");
+  const payload = buildWorkResolvePayload({
+    canonicalTitle: "Solo Leveling",
+    author: "Chugong",
+    externalIds: { mal: 121496, anilist: "105398", mangadex: "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0" },
+    canonicalTags: ["action", "fantasy"],
+  });
+  assert.equal(payload.title, "Solo Leveling");
+  assert.equal(payload.author, "Chugong");
+  assert.equal(payload.fingerprint.normalizedTitle, "solo leveling");
+  assert.equal(payload.fingerprint.normalizedAuthor, "chugong");
+  assert.equal(payload.fingerprint.externalIds.mal, 121496);
+  assert.equal(payload.fingerprint.externalIds.anilist, 105398);
+  assert.equal(payload.fingerprint.externalIds.mangadex, "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0");
+  assert.deepEqual(payload.fingerprint.canonicalTags, ["action", "fantasy"]);
+});
+

@@ -49,37 +49,41 @@ jobs:
             echo "::error::MSYNC_KEYSTORE_BASE64 secret is required for tagged android-v* releases."
             exit 1
           fi
-      - name: Run JVM unit tests & assemble Release APK + AAB
+      - name: Run JVM unit tests & assemble Full + Store Release APKs & Store AAB
         working-directory: apps/android
         env:
           MSYNC_KEYSTORE_PASSWORD: ${{ secrets.MSYNC_KEYSTORE_PASSWORD }}
           MSYNC_KEY_ALIAS: ${{ secrets.MSYNC_KEY_ALIAS }}
           MSYNC_KEY_PASSWORD: ${{ secrets.MSYNC_KEY_PASSWORD }}
-        run: ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:bundleRelease --no-daemon
-      - name: Audit merged Release manifest permissions
+        run: ./gradlew :app:testFullDebugUnitTest :app:testStoreDebugUnitTest :app:assembleFullRelease :app:assembleStoreRelease :app:bundleStoreRelease --no-daemon
+      - name: Audit merged Store Release manifest permissions (must stay Play Store clean)
         working-directory: apps/android
         run: |
-          MANIFEST="app/build/intermediates/merged_manifest/release/processReleaseMainManifest/AndroidManifest.xml"
+          MANIFEST="app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml"
           PERMS="$(grep "<uses-permission" "$MANIFEST" || true)"
           echo "$PERMS"
           ! echo "$PERMS" | grep -E "REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES|WRITE_EXTERNAL_STORAGE|shizuku"
-      - name: Verify APK signature & extract public certificate SHA-256
+      - name: Verify APK signatures & extract public certificate SHA-256
         id: sig
         working-directory: apps/android
         shell: bash
         run: |
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
+          FULL_APK="app/build/outputs/apk/full/release/app-full-release.apk"
+          STORE_APK="app/build/outputs/apk/store/release/app-store-release.apk"
           APKSIGNER="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -name apksigner | sort -V | tail -n 1)"
           if [ -z "$APKSIGNER" ]; then
             echo "::error::apksigner not found in ANDROID_SDK_ROOT"
             exit 1
           fi
-          CERT_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")"
-          echo "$CERT_OUT"
-          if [[ "${GITHUB_REF}" == refs/tags/android-v* ]] && echo "$CERT_OUT" | grep -q "CN=Android Debug"; then
-            echo "::error::Refusing to publish debug-signed APK on release tag!"
-            exit 1
-          fi
+          for APK_SRC in "$FULL_APK" "$STORE_APK"; do
+            echo "=== Verifying $APK_SRC ==="
+            CERT_OUT="$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")"
+            echo "$CERT_OUT"
+            if [[ "${GITHUB_REF}" == refs/tags/android-v* ]] && echo "$CERT_OUT" | grep -q "CN=Android Debug"; then
+              echo "::error::Refusing to publish debug-signed APK ($APK_SRC) on release tag!"
+              exit 1
+            fi
+          done
           CERT_SHA256="$(echo "$CERT_OUT" | grep "certificate SHA-256 digest:" | head -n 1 | awk '{print $NF}')"
           echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
       - name: Prepare release APK & AAB assets
@@ -90,16 +94,14 @@ jobs:
           mkdir -p dist
           TAG="${GITHUB_REF_NAME}"
           if [[ "$TAG" != android-v* ]]; then
-            TAG="android-v0.5.0"
+            TAG="android-v0.6.0"
           fi
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          AAB_SRC="app/build/outputs/bundle/release/app-release.aab"
-          OUT_APK="dist/msync-${TAG}.apk"
-          OUT_AAB="dist/msync-${TAG}.aab"
-          cp "$APK_SRC" "$OUT_APK"
-          cp "$AAB_SRC" "$OUT_AAB"
-          (cd dist && sha256sum "msync-${TAG}.apk" > "msync-${TAG}.apk.sha256")
-          (cd dist && sha256sum "msync-${TAG}.aab" > "msync-${TAG}.aab.sha256")
+          cp "app/build/outputs/apk/full/release/app-full-release.apk" "dist/msync-${TAG}-full.apk"
+          cp "app/build/outputs/apk/store/release/app-store-release.apk" "dist/msync-${TAG}-store.apk"
+          cp "app/build/outputs/bundle/storeRelease/app-store-release.aab" "dist/msync-${TAG}-store.aab"
+          (cd dist && sha256sum "msync-${TAG}-full.apk" > "msync-${TAG}-full.apk.sha256")
+          (cd dist && sha256sum "msync-${TAG}-store.apk" > "msync-${TAG}-store.apk.sha256")
+          (cd dist && sha256sum "msync-${TAG}-store.aab" > "msync-${TAG}-store.aab.sha256")
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           ls -lh dist/
       - name: Upload APK & AAB artifacts
@@ -108,7 +110,6 @@ jobs:
           name: msync-android-release
           path: |
             apps/android/dist/*
-            apps/android/app/build/outputs/apk/debug/*.apk
       - name: Publish GitHub Pre-Release on android-v* tag
         if: startsWith(github.ref, 'refs/tags/android-v')
         working-directory: apps/android
@@ -119,11 +120,14 @@ jobs:
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
           NOTES="Experimental standalone **MSync Android** (**id.glcode.msync**) — installs side-by-side safely alongside **Mihon Sync** (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`).
 
+          ### Choose Your Variant
+          - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes **opt-in Mihon / Keiyoushi \`.apk\` extension support** (1-tap private install inside app storage + auto-detects already-installed shared extensions on your phone), plus MSync Portable Plugins.
+          - **\`msync-${TAG}-store.apk\` & \`.aab\` (Clean Store Edition ~2 MB)**: Portable Plugins + Offline CBZ only, zero \`QUERY_ALL_PACKAGES\` and zero dynamic DEX loader — Play Store & AppGallery policy clean.
+
           ### Highlights in ${TAG}
-          - **Offline Chapter Downloader & Queue**: 1-tap Download per chapter & Download Unread, CBZ offline storage per profile, floating Download Status Bar, Pause/Resume/Cancel/Retry queue, and instant offline-first playback
-          - **Native Android Notifications & Foreground Service**: live Android progress notification backed by a \`dataSync\` ForegroundService so downloads survive switching apps, plus native notifications for new chapters and app updates
-          - **Native Reader Ergonomics**: automatic \`FLAG_KEEP_SCREEN_ON\` while reading, true full-bleed Immersive Mode when hiding controls, and optional Volume-key page turn / Webtoon scroll
-          - **In-App Update Checker** (+ Obtainium preset at \`https://msync.glcode.id/obtainium-msync.json\`)
+          - **Opt-in Keiyoushi / Mihon \`.apk\` Extensions (Full APK)**: Toggle **APK Mode** in Browse, paste any Tachiyomi/Keiyoushi \`index.min.json\` repo URL, 1-tap private install (Android 14+ Safer DCL compliant), browse/search/read/download offline, and open synced Mihon titles directly!
+          - **Community Ratings & In-Reader Chapter Comments**: Rate titles 1–5 stars, sort New/Top comments, tap-to-reveal Spoiler tags, and open chapter-specific discussions right inside the Reader via GLC Account sign-in.
+          - **Offline Chapter Downloader, Foreground Service, Notifications, Immersive Reader & Volume Keys**
           - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber

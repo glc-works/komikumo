@@ -207,11 +207,36 @@ export function createPluginsManager(ctx) {
     }
   }
 
+  async function resolveApkPageUrlsForReader(sourceId, pageUrls) {
+    const blobUrls = new Array(pageUrls.length);
+    const concurrency = 4;
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < pageUrls.length) {
+        const idx = cursor++;
+        const blob = await ctx.apkExt.fetchApkImageBlob(sourceId, pageUrls[idx]);
+        blobUrls[idx] = URL.createObjectURL(blob);
+      }
+    }
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(concurrency, pageUrls.length) }, () => worker()));
+      return blobUrls;
+    } catch (err) {
+      for (const u of blobUrls) {
+        if (typeof u === "string" && u.startsWith("blob:")) URL.revokeObjectURL(u);
+      }
+      throw err;
+    }
+  }
+
   async function openOnlineChapter({
     providerType,
     baseUrl,
     authHeader,
     pluginBundle = null,
+    sourceId = null,
     seriesTitle,
     chapter,
     chapterQueue = null,
@@ -235,20 +260,23 @@ export function createPluginsManager(ctx) {
         !state.reader.preloadedNext.pending
           ? state.reader.preloadedNext.pageInfo
           : null;
+      const effectiveSourceId = sourceId || chapter?.sourceId;
       const pageInfo =
         preloaded ||
-        (providerType === "msync_plugin"
-          ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
-              bundle: pluginBundle,
-              allowNsfw: activeProfileAllowsNsfw(),
-              chapterId: chapter.id || chapter.url,
-            })
-          : providerType === "komga"
-            ? await new KomgaProvider({ baseUrl, authHeader, httpFetch }).listBookPages(chapter.bookId)
-            : await new SuwayomiProvider({ baseUrl, authHeader, httpFetch }).listChapterPages(
-                chapter.mangaId,
-                chapter.chapterIndex,
-              ));
+        (providerType === "android_apk"
+          ? await ctx.apkExt.fetchApkPages(effectiveSourceId, chapter.url || chapter.id, chapter.name)
+          : providerType === "msync_plugin"
+            ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
+                bundle: pluginBundle,
+                allowNsfw: activeProfileAllowsNsfw(),
+                chapterId: chapter.id || chapter.url,
+              })
+            : providerType === "komga"
+              ? await new KomgaProvider({ baseUrl, authHeader, httpFetch }).listBookPages(chapter.bookId)
+              : await new SuwayomiProvider({ baseUrl, authHeader, httpFetch }).listChapterPages(
+                  chapter.mangaId,
+                  chapter.chapterIndex,
+                ));
 
       if (!pageInfo.pageUrls.length) {
         showToast("Source returned 0 pages for this chapter.");
@@ -257,7 +285,10 @@ export function createPluginsManager(ctx) {
 
       const pluginHeaders =
         providerType === "msync_plugin" && pluginBundle?.headers ? pluginBundle.headers : null;
-      const resolvedUrls = await resolvePageUrlsForReader(pageInfo.pageUrls, authHeader, pluginHeaders);
+      const resolvedUrls =
+        providerType === "android_apk"
+          ? await resolveApkPageUrlsForReader(effectiveSourceId, pageInfo.pageUrls)
+          : await resolvePageUrlsForReader(pageInfo.pageUrls, authHeader, pluginHeaders);
       revokeReaderUrls();
       $("modal-work-detail").classList.remove("open");
       const readerTitle = `${seriesTitle} — ${chapter.name}`;
@@ -286,7 +317,7 @@ export function createPluginsManager(ctx) {
     const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
     const httpFetch = type === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
 
-    if (type !== "msync_plugin" && !baseUrl) {
+    if (type !== "msync_plugin" && type !== "android_apk" && !baseUrl) {
       statusEl.textContent = "Set your Suwayomi or Komga Server Base URL in the Sources tab first.";
       statusEl.hidden = false;
       return;
@@ -304,15 +335,21 @@ export function createPluginsManager(ctx) {
 
     loadBtn.disabled = true;
     statusEl.textContent =
-      type === "msync_plugin"
-        ? `Fetching chapters via sandboxed plugin ${pluginRecord.manifest.name}…`
-        : `Fetching chapters from ${type.toUpperCase()} (${baseUrl})…`;
+      type === "android_apk"
+        ? `Fetching chapters via APK extension ${binding.sourceName || `#${binding.sourceId}`}…`
+        : type === "msync_plugin"
+          ? `Fetching chapters via sandboxed plugin ${pluginRecord.manifest.name}…`
+          : `Fetching chapters from ${type.toUpperCase()} (${baseUrl})…`;
     statusEl.hidden = false;
     listEl.innerHTML = "";
 
     try {
       let chapters = [];
-      if (type === "msync_plugin") {
+      if (type === "android_apk") {
+        const mangaUrl = binding.mangaId || binding.url;
+        if (!mangaUrl || !binding.sourceId) throw new Error("Missing sourceId or mangaUrl on APK extension binding.");
+        chapters = await ctx.apkExt.fetchApkChapters(binding.sourceId, mangaUrl, work.canonicalTitle);
+      } else if (type === "msync_plugin") {
         const mangaId = binding.mangaId || binding.url;
         if (!mangaId) throw new Error("Missing mangaId on portable plugin binding.");
         chapters = await new SourcePluginClient({ bridge: state.bridge, httpFetch }).chapters({
@@ -347,6 +384,7 @@ export function createPluginsManager(ctx) {
         baseUrl,
         authHeader,
         pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+        sourceId: type === "android_apk" ? String(binding.sourceId) : null,
         seriesTitle: work.canonicalTitle,
         chapter: ch,
       }));
@@ -441,6 +479,7 @@ export function createPluginsManager(ctx) {
             baseUrl,
             authHeader,
             pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+            sourceId: type === "android_apk" ? String(binding.sourceId) : null,
             seriesTitle: work.canonicalTitle,
             chapter: ch,
           });
@@ -451,6 +490,7 @@ export function createPluginsManager(ctx) {
             baseUrl,
             authHeader,
             pluginBundle: pluginRecord ? pluginRecord.bundle : null,
+            sourceId: type === "android_apk" ? String(binding.sourceId) : null,
             seriesTitle: work.canonicalTitle,
             chapter: ch,
             chapterQueue: queue,

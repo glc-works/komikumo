@@ -42,6 +42,7 @@ import {
   detectDeviceDownloadRecommendation,
   escapeHtml,
   getOnlineProviderBinding,
+  isApkExtensionsSupported,
   isNativeAndroidRuntime,
   isNativeAppRuntime,
   sanitizeSafeImageUrl,
@@ -50,6 +51,8 @@ import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
 import { createDownloadManager } from "./modules/downloadManager.mjs";
+import { createSocialManager } from "./modules/socialManager.mjs";
+import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 
 const initialStartTab = loadStartTab();
 
@@ -1970,8 +1973,10 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
       const noticeText = $("detail-apk-notice-text");
       const nativeCta = $("btn-detail-native-cta");
       if (noticeText) {
-        if (rec.os === "android") {
-          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Read it natively in Mihon Sync for Android — your progress stays synced automatically.`;
+        if (isApkExtensionsSupported()) {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Enable "APK Mode" in Browse to install or reuse this extension directly inside MSync Android Full.`;
+        } else if (rec.os === "android") {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Read it natively in MSync Android Full (APK Mode) or Mihon Sync — your progress stays synced automatically.`;
         } else if (rec.os === "ios") {
           noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which Safari on iOS cannot run directly. Continue reading on Android or MSync Desktop.`;
         } else {
@@ -2030,6 +2035,9 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   }
 
   $("modal-work-detail").classList.add("open");
+  if (typeof social !== "undefined") {
+    social.loadWorkSocialPanel(work).catch(() => {});
+  }
   if (onlineBinding && autoLoadChapters) {
     loadWorkOnlineChapters(work, onlineBinding);
   }
@@ -2410,6 +2418,8 @@ const appCtx = {
 const reader = createReaderManager(appCtx);
 const sync = createSyncManager(appCtx);
 const plugins = createPluginsManager(appCtx);
+const apkExt = createApkExtensionsManager(appCtx);
+appCtx.apkExt = apkExt;
 const downloads = createDownloadManager({
   ...appCtx,
   activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
@@ -2418,10 +2428,15 @@ const downloads = createDownloadManager({
   renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
   onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
 });
+const social = createSocialManager({
+  ...appCtx,
+  startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
+});
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
 appCtx.downloads = downloads;
+appCtx.social = social;
 
 const {
   openCbzBytes,
@@ -3450,6 +3465,9 @@ function bindEvents() {
     }
   });
 
+  social.bindSocialEvents();
+  apkExt.bindEvents();
+
   // Native Android volume-key reader handler
   window.__MSYNC_ANDROID_VOLUME__ = (direction) => reader.handleVolumeKey(direction);
 
@@ -3462,6 +3480,7 @@ function bindEvents() {
     }
     const openModals = [
       "modal-onboarding",
+      "modal-chapter-comments",
       "modal-download-queue",
       "modal-downloads",
       "modal-work-detail",

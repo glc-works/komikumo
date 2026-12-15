@@ -3062,3 +3062,55 @@ body.reader-chrome-hidden .view-container {
 body.immersive-reader .download-status-bar {
   display: none !important;
 }
+
+/* ==================== Community Ratings & Chapter Comments ==================== */
+.social-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.social-star-btn {
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 3px;
+  color: var(--ink-faint);
+  transition: color 0.14s ease, transform 0.1s ease;
+}
+
+.social-star-btn.active,
+.social-star-btn:hover {
+  color: #f59e0b;
+  transform: scale(1.08);
+}
+
+.social-comment-item {
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.social-comment-body {
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: var(--ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.social-spoiler {
+  filter: blur(6px);
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.16s ease;
+}
+
+.social-spoiler.revealed {
+  filter: none;
+  user-select: text;
+}
+

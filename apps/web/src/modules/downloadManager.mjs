@@ -193,6 +193,7 @@ export function createDownloadManager(ctx) {
     baseUrl,
     authHeader,
     pluginBundle = null,
+    sourceId = null,
     seriesTitle,
     chapter,
   }) {
@@ -221,6 +222,7 @@ export function createDownloadManager(ctx) {
       baseUrl,
       authHeader,
       pluginBundle,
+      sourceId: sourceId || chapter?.sourceId || null,
       seriesTitle,
       chapter,
       status: "queued",
@@ -329,24 +331,27 @@ export function createDownloadManager(ctx) {
         ? getPluginHttpFetch(loadCorsRelayConfig())
         : getRuntimeHttpFetch();
 
+    const effectiveSourceId = item.sourceId || item.chapter?.sourceId;
     const pageInfo =
-      item.providerType === "msync_plugin"
-        ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
-            bundle: item.pluginBundle,
-            allowNsfw: activeProfileAllowsNsfw(),
-            chapterId: item.chapter.id || item.chapter.url,
-          })
-        : item.providerType === "komga"
-          ? await new KomgaProvider({
-              baseUrl: item.baseUrl,
-              authHeader: item.authHeader,
-              httpFetch,
-            }).listBookPages(item.chapter.bookId)
-          : await new SuwayomiProvider({
-              baseUrl: item.baseUrl,
-              authHeader: item.authHeader,
-              httpFetch,
-            }).listChapterPages(item.chapter.mangaId, item.chapter.chapterIndex);
+      item.providerType === "android_apk"
+        ? await ctx.apkExt.fetchApkPages(effectiveSourceId, item.chapter.url || item.chapter.id, item.chapter.name)
+        : item.providerType === "msync_plugin"
+          ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
+              bundle: item.pluginBundle,
+              allowNsfw: activeProfileAllowsNsfw(),
+              chapterId: item.chapter.id || item.chapter.url,
+            })
+          : item.providerType === "komga"
+            ? await new KomgaProvider({
+                baseUrl: item.baseUrl,
+                authHeader: item.authHeader,
+                httpFetch,
+              }).listBookPages(item.chapter.bookId)
+            : await new SuwayomiProvider({
+                baseUrl: item.baseUrl,
+                authHeader: item.authHeader,
+                httpFetch,
+              }).listChapterPages(item.chapter.mangaId, item.chapter.chapterIndex);
 
     const pageUrls = Array.isArray(pageInfo?.pageUrls) ? pageInfo.pageUrls : [];
     if (!pageUrls.length) throw new Error("Source returned 0 pages");
@@ -388,13 +393,18 @@ export function createDownloadManager(ctx) {
         }
         if (item.status === "canceled") return;
         const idx = cursor++;
-        const headers = { ...(pluginHeaders || {}) };
-        if (item.authHeader) headers.Authorization = item.authHeader;
-        const resp = await httpFetch(pageUrls[idx], { method: "GET", headers });
-        if (!resp.ok) {
-          throw new Error(`Page ${idx + 1} failed: HTTP ${resp.status}`);
+        let blob;
+        if (item.providerType === "android_apk") {
+          blob = await ctx.apkExt.fetchApkImageBlob(effectiveSourceId, pageUrls[idx]);
+        } else {
+          const headers = { ...(pluginHeaders || {}) };
+          if (item.authHeader) headers.Authorization = item.authHeader;
+          const resp = await httpFetch(pageUrls[idx], { method: "GET", headers });
+          if (!resp.ok) {
+            throw new Error(`Page ${idx + 1} failed: HTTP ${resp.status}`);
+          }
+          blob = await resp.blob();
         }
-        const blob = await resp.blob();
         const bytes = new Uint8Array(await blob.arrayBuffer());
         const ext = guessExtensionFromContentType(blob.type, pageUrls[idx]);
         const padName = `${String(idx + 1).padStart(4, "0")}.${ext}`;

@@ -320,6 +320,52 @@
                 </div>
               </div>
 
+              <!-- Opt-in Mihon / Keiyoushi APK Extensions (Visible ONLY on MSync Android Full APK) -->
+              <div class="panel stack" id="apk-ext-panel" hidden>
+                <div class="row-between" style="gap:10px; flex-wrap:wrap;">
+                  <div>
+                    <h2 style="font-size:16.5px; margin:0;">Mihon / Keiyoushi Extensions (APK)</h2>
+                    <p class="muted" style="margin:2px 0 0; font-size:12px;">Optional on Android Full APK: install <code>.apk</code> extensions privately inside MSync or reuse shared extensions already on your phone.</p>
+                  </div>
+                  <label class="row" style="gap:8px; cursor:pointer; font-size:13px; font-weight:600;">
+                    <input type="checkbox" id="apk-ext-optin-toggle" />
+                    <span>Enable APK Mode</span>
+                  </label>
+                </div>
+
+                <div class="stack" id="apk-ext-body" style="gap:12px;" hidden>
+                  <div class="row" style="gap:8px; flex-wrap:wrap;">
+                    <input class="input" id="apk-ext-repo-url" placeholder="Paste Tachiyomi / Keiyoushi index.min.json URL…" style="flex:1 1 220px;" />
+                    <button class="btn btn-primary btn-sm" id="btn-apk-repo-add" type="button">+ Add APK Repo</button>
+                    <button class="btn btn-sm btn-ghost" id="btn-apk-ext-rescan" type="button">Rescan Device</button>
+                  </div>
+                  <div id="apk-ext-error" style="color:var(--accent); font-size:12.5px;" hidden></div>
+                  <div class="profile-list" id="apk-ext-repos-list"></div>
+
+                  <div class="stack" id="apk-ext-catalog-wrap" style="gap:8px;" hidden>
+                    <div class="row-between" style="gap:8px; flex-wrap:wrap;">
+                      <strong style="font-size:13.5px;">Repository Catalog (1-Tap Private Install)</strong>
+                      <input class="input" id="apk-ext-catalog-filter" placeholder="Filter by name or lang (id, en)…" style="flex:0 1 220px; padding:6px 10px; font-size:12.5px;" />
+                    </div>
+                    <div class="profile-list" id="apk-ext-catalog-list" style="max-height:260px; overflow:auto;"></div>
+                  </div>
+
+                  <div class="stack" style="gap:8px;">
+                    <strong style="font-size:13.5px;">Loaded APK Extensions</strong>
+                    <div class="profile-list" id="apk-ext-installed-list"></div>
+                    <div class="row" style="gap:8px; flex-wrap:wrap;">
+                      <select class="select" id="apk-ext-source-select" style="flex:0 1 220px;" aria-label="Active APK extension source">
+                        <option value="">No APK extension installed yet</option>
+                      </select>
+                      <button class="btn btn-sm" id="btn-apk-browse-popular" type="button">Popular</button>
+                      <button class="btn btn-sm" id="btn-apk-browse-latest" type="button">Latest</button>
+                      <input class="input" id="apk-ext-search-query" placeholder="Search in APK source…" style="flex:1 1 160px;" />
+                      <button class="btn btn-primary btn-sm" id="btn-apk-browse-search" type="button">Search</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="work-grid compact-grid" id="prov-results"></div>
 
               <!-- Advanced Power-User Settings (folded by default so normal users never see server/relay complexity) -->
@@ -505,6 +551,7 @@
             <div class="row" style="gap:6px;">
               <button class="btn btn-sm btn-ghost" id="btn-reader-prev-ch" type="button" hidden>‹ Prev Ch</button>
               <button class="btn btn-sm btn-ghost" id="btn-reader-next-ch" type="button" hidden>Next Ch ›</button>
+              <button class="btn btn-sm btn-ghost" id="btn-reader-comments" type="button" title="Chapter Comments">💬 <span data-i18n="readerCommentsBtn">Comments</span></button>
               <button class="btn btn-sm" id="btn-toggle-reader-prefs" type="button" aria-expanded="false">Display</button>
               <button class="btn btn-sm btn-ghost" id="btn-reader-fullscreen" type="button">Fullscreen</button>
             </div>
@@ -1008,6 +1055,38 @@
           <div id="detail-chapters-list" class="profile-list detail-chapters-list"></div>
         </div>
 
+        <div id="detail-social-wrap" class="stack" style="gap:10px; border-top:1px solid var(--hairline); padding-top:12px;" hidden>
+          <div class="row-between" style="flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong style="font-size:13.5px; color:var(--ink);" data-i18n="communityHeading">Community Ratings &amp; Comments</strong>
+              <div class="muted" id="detail-social-rating-summary" style="font-size:12px;">No ratings yet</div>
+            </div>
+            <div class="social-stars" id="detail-social-stars" aria-label="Rate this title"></div>
+          </div>
+          <div id="detail-social-auth-hint" class="row-between panel" style="padding:8px 12px; font-size:12.5px;" hidden>
+            <span class="muted">Sign in with your free GLC Account to rate or comment.</span>
+            <button class="btn btn-sm btn-primary" id="btn-detail-social-signin" type="button">Sign in</button>
+          </div>
+          <div id="detail-social-composer" class="stack" style="gap:6px;" hidden>
+            <textarea class="input" id="detail-social-input" rows="2" maxlength="1000" placeholder="Share your thoughts on this title…"></textarea>
+            <div class="row-between">
+              <label class="row" style="gap:6px; font-size:12.5px; cursor:pointer;">
+                <input type="checkbox" id="detail-social-spoiler" />
+                <span data-i18n="spoilerLabel">Spoiler</span>
+              </label>
+              <button class="btn btn-sm btn-primary" id="btn-detail-social-post" type="button">Post Comment</button>
+            </div>
+          </div>
+          <div class="row-between">
+            <span class="muted" id="detail-social-status" style="font-size:12px;"></span>
+            <div class="mini-seg" role="group" aria-label="Sort comments">
+              <button class="mini-seg-btn" type="button" data-detail-social-sort="new" aria-pressed="true">New</button>
+              <button class="mini-seg-btn" type="button" data-detail-social-sort="top" aria-pressed="false">Top</button>
+            </div>
+          </div>
+          <div id="detail-social-comments" class="stack" style="gap:8px; max-height:260px; overflow-y:auto;"></div>
+        </div>
+
         <div id="detail-tech-wrap" class="stack" hidden>
           <div class="mono" id="detail-work-id" style="font-size:11.5px; color:var(--ink-faint);"></div>
           <pre class="code-box" id="detail-bindings"></pre>
@@ -1175,6 +1254,40 @@
         <button class="btn btn-sm btn-ghost" id="btn-dl-queue-cancel-all" type="button">Cancel Active</button>
       </div>
       <div class="profile-list" id="download-queue-list" style="max-height:360px; overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <div class="backdrop" id="modal-chapter-comments" role="dialog" aria-modal="true" aria-labelledby="chapter-comments-title">
+    <div class="modal modal-wide stack">
+      <div class="row-between">
+        <div style="min-width:0;">
+          <h3 id="chapter-comments-title">Chapter Comments</h3>
+          <div class="muted" id="chapter-comments-sub" style="font-size:12.5px;"></div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btn-close-chapter-comments" type="button">Close</button>
+      </div>
+      <div id="chapter-comments-auth-hint" class="row-between panel" style="padding:8px 12px; font-size:12.5px;" hidden>
+        <span class="muted">Sign in with your free GLC Account to join the discussion.</span>
+        <button class="btn btn-sm btn-primary" id="btn-chapter-comments-signin" type="button">Sign in</button>
+      </div>
+      <div id="chapter-comments-composer" class="stack" style="gap:6px;" hidden>
+        <textarea class="input" id="chapter-comments-input" rows="2" maxlength="1000" placeholder="Discuss this chapter…"></textarea>
+        <div class="row-between">
+          <label class="row" style="gap:6px; font-size:12.5px; cursor:pointer;">
+            <input type="checkbox" id="chapter-comments-spoiler" />
+            <span data-i18n="spoilerLabel">Spoiler</span>
+          </label>
+          <button class="btn btn-sm btn-primary" id="btn-chapter-comments-post" type="button">Post Comment</button>
+        </div>
+      </div>
+      <div class="row-between">
+        <span class="muted" style="font-size:12px;">Shared across Android, Desktop &amp; Web</span>
+        <div class="mini-seg" role="group" aria-label="Sort chapter comments">
+          <button class="mini-seg-btn" type="button" data-chapter-social-sort="new" aria-pressed="true">New</button>
+          <button class="mini-seg-btn" type="button" data-chapter-social-sort="top" aria-pressed="false">Top</button>
+        </div>
+      </div>
+      <div id="chapter-comments-list" class="stack" style="gap:8px; max-height:340px; overflow-y:auto;"></div>
     </div>
   </div>
 
