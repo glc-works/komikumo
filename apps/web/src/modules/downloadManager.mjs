@@ -333,25 +333,27 @@ export function createDownloadManager(ctx) {
 
     const effectiveSourceId = item.sourceId || item.chapter?.sourceId;
     const pageInfo =
-      item.providerType === "android_apk"
-        ? await ctx.apkExt.fetchApkPages(effectiveSourceId, item.chapter.url || item.chapter.id, item.chapter.name)
-        : item.providerType === "msync_plugin"
-          ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
-              bundle: item.pluginBundle,
-              allowNsfw: activeProfileAllowsNsfw(),
-              chapterId: item.chapter.id || item.chapter.url,
-            })
-          : item.providerType === "komga"
-            ? await new KomgaProvider({
-                baseUrl: item.baseUrl,
-                authHeader: item.authHeader,
-                httpFetch,
-              }).listBookPages(item.chapter.bookId)
-            : await new SuwayomiProvider({
-                baseUrl: item.baseUrl,
-                authHeader: item.authHeader,
-                httpFetch,
-              }).listChapterPages(item.chapter.mangaId, item.chapter.chapterIndex);
+      item.providerType === "msync_creator"
+        ? await ctx.creators.fetchCreatorPages(item.chapter.chapterId || item.chapter.id || item.chapter.url, item.baseUrl)
+        : item.providerType === "android_apk"
+          ? await ctx.apkExt.fetchApkPages(effectiveSourceId, item.chapter.url || item.chapter.id, item.chapter.name)
+          : item.providerType === "msync_plugin"
+            ? await new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
+                bundle: item.pluginBundle,
+                allowNsfw: activeProfileAllowsNsfw(),
+                chapterId: item.chapter.id || item.chapter.url,
+              })
+            : item.providerType === "komga"
+              ? await new KomgaProvider({
+                  baseUrl: item.baseUrl,
+                  authHeader: item.authHeader,
+                  httpFetch,
+                }).listBookPages(item.chapter.bookId)
+              : await new SuwayomiProvider({
+                  baseUrl: item.baseUrl,
+                  authHeader: item.authHeader,
+                  httpFetch,
+                }).listChapterPages(item.chapter.mangaId, item.chapter.chapterIndex);
 
     const pageUrls = Array.isArray(pageInfo?.pageUrls) ? pageInfo.pageUrls : [];
     if (!pageUrls.length) throw new Error("Source returned 0 pages");

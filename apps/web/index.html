@@ -278,6 +278,28 @@
                 <div class="profile-list" id="plugin-repo-list"></div>
               </div>
 
+              <!-- Built-in MSync Creators (Original Self-Published Comics — zero setup!) -->
+              <div class="panel stack" id="creators-shelf-panel" style="gap:12px;">
+                <div class="row-between" style="gap:10px; flex-wrap:wrap;">
+                  <div>
+                    <h2 style="font-size:17px; margin:0;">MSync Creators (Originals)</h2>
+                    <p class="muted" style="margin:2px 0 0; font-size:12.5px;">Original comics published directly by creators with GLC ID — read instantly with 1 tap, zero plugins required.</p>
+                  </div>
+                  <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/creators" target="_blank" rel="noopener">+ Publish Your Comic ↗</a>
+                </div>
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <div class="mini-seg" role="group" aria-label="Creators sort">
+                    <button class="mini-seg-btn" type="button" data-creators-sort="latest" aria-pressed="true">Latest</button>
+                    <button class="mini-seg-btn" type="button" data-creators-sort="popular" aria-pressed="false">Popular</button>
+                  </div>
+                  <input class="input" id="creators-search-input" placeholder="Search original comics or @creator…" style="flex:1 1 180px;" />
+                  <button class="btn btn-sm" id="btn-creators-search" type="button">Search</button>
+                  <button class="btn btn-sm btn-ghost" id="btn-creators-refresh" type="button">↻</button>
+                </div>
+                <div id="creators-feed-status" class="muted" style="font-size:12.5px;" hidden></div>
+                <div class="work-grid compact-grid" id="creators-feed-grid"></div>
+              </div>
+
               <!-- Friendly Empty Guide (shown when 0 sources installed) -->
               <div class="panel stack" id="browse-empty-guide" style="text-align:center; padding:26px 20px; gap:10px;" hidden>
                 <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">No comic sources added yet</h2>

@@ -1089,3 +1089,33 @@ test("socialManager buildWorkResolvePayload matches msync-cloud WorkResolveReque
   assert.deepEqual(payload.fingerprint.canonicalTags, ["action", "fantasy"]);
 });
 
+test("creatorsManager builds msync_creator work bindings and resolves media URLs", async () => {
+  const { buildWorkFromCreatorSeries, resolveCreatorAssetUrl } = await import(
+    "../../../apps/web/src/modules/creatorsManager.mjs"
+  );
+  const { getOnlineProviderBinding } = await import(
+    "../../../apps/web/src/modules/runtime.mjs"
+  );
+
+  assert.equal(
+    resolveCreatorAssetUrl("/v1/creators/media/ast_123", "https://msync-api.glcode.id/"),
+    "https://msync-api.glcode.id/v1/creators/media/ast_123",
+  );
+  const work = buildWorkFromCreatorSeries({
+    seriesId: "crs_abc",
+    slug: "pendekar-langit-12ab",
+    workId: "wrk_999",
+    authorHandle: "komikus_id",
+    title: "Pendekar Langit",
+    coverUrl: "/v1/creators/media/ast_123",
+    tags: ["action", "fantasy"],
+  });
+  assert.equal(work.workId, "wrk_999");
+  assert.equal(work.author, "@komikus_id");
+  assert.equal(work.coverUrl, "https://msync-api.glcode.id/v1/creators/media/ast_123");
+  const binding = getOnlineProviderBinding(work);
+  assert.equal(binding?.provider, "msync_creator");
+  assert.equal(binding?.slug, "pendekar-langit-12ab");
+});
+
+

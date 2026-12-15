@@ -102,7 +102,11 @@ export function setApkExtensionsOptedIn(enabled) {
 export function getOnlineProviderBinding(work) {
   const bindings = Array.isArray(work?.sourceBindings) ? work.sourceBindings : [];
   const direct = bindings.find(
-    (b) => b.provider === "suwayomi" || b.provider === "komga" || b.provider === "msync_plugin",
+    (b) =>
+      b.provider === "msync_creator" ||
+      b.provider === "suwayomi" ||
+      b.provider === "komga" ||
+      b.provider === "msync_plugin",
   );
   if (direct) return direct;
   if (isApkExtensionsOptedIn()) {

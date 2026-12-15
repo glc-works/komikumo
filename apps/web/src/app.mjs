@@ -53,6 +53,7 @@ import { createPluginsManager } from "./modules/pluginsManager.mjs";
 import { createDownloadManager } from "./modules/downloadManager.mjs";
 import { createSocialManager } from "./modules/socialManager.mjs";
 import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
+import { createCreatorsManager } from "./modules/creatorsManager.mjs";
 
 const initialStartTab = loadStartTab();
 
@@ -2420,6 +2421,8 @@ const sync = createSyncManager(appCtx);
 const plugins = createPluginsManager(appCtx);
 const apkExt = createApkExtensionsManager(appCtx);
 appCtx.apkExt = apkExt;
+const creators = createCreatorsManager(appCtx);
+appCtx.creators = creators;
 const downloads = createDownloadManager({
   ...appCtx,
   activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
@@ -3467,6 +3470,7 @@ function bindEvents() {
 
   social.bindSocialEvents();
   apkExt.bindEvents();
+  creators.bindEvents();
 
   // Native Android volume-key reader handler
   window.__MSYNC_ANDROID_VOLUME__ = (direction) => reader.handleVolumeKey(direction);
@@ -3560,6 +3564,7 @@ async function boot() {
     renderStatusFooter();
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
+    await creators.handleCreatorDeepLinkOnBoot();
     maybeShowFirstRunOnboarding();
     startLiveSyncPolling();
     if (!handledOAuth && isSyncConfiguredForProfile(getActiveProfile().profileId)) {
