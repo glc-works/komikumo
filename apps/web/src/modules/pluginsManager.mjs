@@ -35,6 +35,7 @@ import {
   isNativeAppRuntime,
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
+import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 
 export function createPluginsManager(ctx) {
   const {
@@ -661,8 +662,8 @@ export function createPluginsManager(ctx) {
         card.style.cursor = "default";
         const safeThumb = sanitizeSafeImageUrl(item.thumbnailUrl);
         card.innerHTML = `
-          <div class="work-cover">
-            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
+          <div class="work-cover${safeThumb ? " is-loading" : ""}" data-cover-host>
+            ${buildCoverInnerHtml({ coverUrl: safeThumb, title: item.title, kicker: type.toUpperCase() })}
             <span class="work-badge">${escapeHtml(type.toUpperCase())}</span>
           </div>
           <div class="work-title">${escapeHtml(item.title)}</div>
@@ -699,6 +700,7 @@ export function createPluginsManager(ctx) {
         });
         grid.appendChild(card);
       }
+      observeLazyCovers(grid);
     } catch (err) {
       $("prov-error").textContent = `Could not reach ${baseUrl}: ${err.message}`;
       $("prov-error").hidden = false;
@@ -1330,8 +1332,8 @@ export function createPluginsManager(ctx) {
         card.style.cursor = "default";
         const safeThumb = sanitizeSafeImageUrl(item.thumbnailUrl);
         card.innerHTML = `
-          <div class="work-cover">
-            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
+          <div class="work-cover${safeThumb ? " is-loading" : ""}" data-cover-host>
+            ${buildCoverInnerHtml({ coverUrl: safeThumb, title: item.title, kicker: pluginRec.manifest.name })}
             <span class="work-badge">${escapeHtml(pluginRec.manifest.name)}</span>
           </div>
           <div class="work-title">${escapeHtml(item.title)}</div>
@@ -1365,6 +1367,7 @@ export function createPluginsManager(ctx) {
 
         grid.appendChild(card);
       }
+      observeLazyCovers(grid);
     } catch (err) {
       if (grid) grid.innerHTML = "";
       if (errEl) {

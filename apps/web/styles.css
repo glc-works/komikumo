@@ -32,6 +32,8 @@
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.28);
   --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
   --rail-width: 236px;
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-swift: cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 [data-theme="paper"] {
@@ -72,11 +74,16 @@ html, body {
   font-size: 15px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button, input, select, textarea {
   font: inherit;
   color: inherit;
+}
+
+button, a, [role="button"] {
+  -webkit-tap-highlight-color: transparent;
 }
 
 button {
@@ -318,6 +325,18 @@ code, pre, .mono {
 
 .view.active {
   display: block;
+  animation: msync-view-enter 210ms var(--ease-spring) both;
+}
+
+@keyframes msync-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* Buttons & Inputs */
@@ -334,7 +353,7 @@ code, pre, .mono {
   text-decoration: none;
   background: var(--bg-surface);
   border: 1px solid var(--hairline);
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s var(--ease-spring);
 }
 
 .btn:hover {
@@ -343,7 +362,7 @@ code, pre, .mono {
 }
 
 .btn:active {
-  transform: translateY(1px);
+  transform: scale(0.965);
 }
 
 .btn-primary {
@@ -451,7 +470,11 @@ code, pre, .mono {
   background: var(--bg-elevated);
   border: 1px solid var(--hairline);
   color: var(--ink-muted);
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease-spring);
+}
+
+.chip:active {
+  transform: scale(0.95);
 }
 
 .chip:hover {
@@ -482,7 +505,12 @@ code, pre, .mono {
   flex-direction: column;
   gap: 8px;
   text-align: left;
-  group: work;
+  content-visibility: auto;
+  contain-intrinsic-size: 120px 190px;
+}
+
+.work-card:active {
+  transform: scale(0.965);
 }
 
 .work-cover {
@@ -493,7 +521,7 @@ code, pre, .mono {
   overflow: hidden;
   background: var(--bg-surface);
   border: 1px solid var(--hairline);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.22s var(--ease-spring), box-shadow 0.22s var(--ease-spring);
 }
 
 .work-card:hover .work-cover {
@@ -508,10 +536,81 @@ code, pre, .mono {
   display: block;
 }
 
+/* Lazy cover shimmer, smooth fade-in, and zero-broken-icon fallback */
+[data-cover-host] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-cover-host] .work-cover-fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  transition: opacity 220ms ease;
+}
+
+[data-cover-host] img.cover-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transform: scale(1.03);
+  transition: opacity 280ms var(--ease-spring), transform 360ms var(--ease-spring);
+  will-change: opacity, transform;
+}
+
+[data-cover-host] img.cover-img.loaded {
+  opacity: 1;
+  transform: scale(1);
+}
+
+[data-cover-host].cover-loaded .work-cover-fallback {
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-cover-host].cover-failed img.cover-img,
+img.cover-img[data-cover-state="failed"] {
+  display: none !important;
+}
+
+[data-cover-host].cover-failed .work-cover-overlay {
+  display: none !important;
+}
+
+[data-cover-host].is-loading::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.07) 48%,
+    transparent 76%
+  );
+  background-size: 220% 100%;
+  animation: msync-shimmer 1.35s linear infinite;
+}
+
+@keyframes msync-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
 .work-cover-fallback {
   width: 100%;
   height: 100%;
-  padding: 16px 14px;
+  padding: 12px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -520,10 +619,10 @@ code, pre, .mono {
 
 .work-cover-fallback-title {
   font-family: var(--font-serif);
-  font-size: 16px;
+  font-size: 14.5px;
   font-weight: 600;
-  line-height: 1.25;
-  color: var(--ink);
+  line-height: 1.24;
+  color: #f3f4f8;
   display: -webkit-box;
   -webkit-line-clamp: 4;
   -webkit-box-orient: vertical;
@@ -531,16 +630,20 @@ code, pre, .mono {
 }
 
 .work-cover-fallback-meta {
-  font-size: 11px;
-  color: var(--ink-faint);
+  font-size: 10px;
+  color: rgba(232, 234, 239, 0.62);
   text-transform: uppercase;
   letter-spacing: 0.05em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .work-badge {
   position: absolute;
   top: 8px;
   left: 8px;
+  z-index: 2;
   padding: 2px 7px;
   border-radius: 4px;
   font-size: 11px;
@@ -830,15 +933,23 @@ code, pre, .mono {
   inset: 0;
   z-index: 60;
   background: rgba(8, 8, 10, 0.72);
-  backdrop-filter: blur(6px);
-  display: none;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease-swift), visibility 0s linear 220ms;
 }
 
 .backdrop.open {
-  display: flex;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 220ms var(--ease-swift), visibility 0s linear 0s;
 }
 
 .modal {
@@ -849,6 +960,15 @@ code, pre, .mono {
   border-radius: var(--radius-lg);
   padding: 24px;
   box-shadow: var(--shadow-lg);
+  opacity: 0;
+  transform: translateY(18px) scale(0.975);
+  transition: transform 280ms var(--ease-spring), opacity 210ms var(--ease-swift);
+  will-change: transform, opacity;
+}
+
+.backdrop.open .modal {
+  opacity: 1;
+  transform: translateY(0) scale(1);
 }
 
 .modal-wide {
@@ -1289,6 +1409,7 @@ body.privacy-shield .privacy-curtain {
 .work-grid.compact-grid .work-cover-overlay {
   position: absolute;
   inset: auto 0 0 0;
+  z-index: 2;
   padding: 28px 9px 8px;
   background: linear-gradient(
     to top,
@@ -1318,6 +1439,7 @@ body.privacy-shield .privacy-curtain {
   position: absolute;
   top: 6px;
   left: 6px;
+  z-index: 2;
   min-width: 21px;
   height: 20px;
   padding: 0 6px;
@@ -1337,6 +1459,7 @@ body.privacy-shield .privacy-curtain {
   position: absolute;
   top: 6px;
   left: 6px;
+  z-index: 2;
   padding: 2px 6px;
   border-radius: 5px;
   background: rgba(19, 19, 21, 0.78);
@@ -1723,6 +1846,13 @@ body.privacy-shield .privacy-curtain {
     max-height: 92vh;
     border-radius: 22px 22px 0 0;
     border-bottom: none;
+    transform: translateY(44px);
+  }
+
+  .backdrop-sheet.open .sheet-modal,
+  .backdrop-sheet.open .account-modal,
+  .backdrop-sheet.open .detail-modal {
+    transform: translateY(0);
   }
 
   .backdrop-sheet .sheet-modal {
@@ -1772,7 +1902,11 @@ body.privacy-shield .privacy-curtain {
     font-size: 10.5px;
     font-weight: 500;
     color: var(--ink-muted);
-    transition: background 0.16s ease, color 0.16s ease, transform 0.1s ease;
+    transition: background 0.18s var(--ease-spring), color 0.16s ease, transform 0.14s var(--ease-spring);
+  }
+
+  .mobile-nav button:active {
+    transform: scale(0.93);
   }
 
   .mobile-nav button:focus:not(:focus-visible) {
@@ -1814,12 +1948,21 @@ body.privacy-shield .privacy-curtain {
   background: var(--bg-surface);
   border: 1.5px solid var(--hairline-strong);
   color: var(--ink-muted);
-  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.14s var(--ease-spring);
+}
+
+.sync-ring-btn:active {
+  transform: scale(0.92);
 }
 
 .sync-ring-btn:hover {
   background: var(--bg-hover);
   color: var(--ink);
+}
+
+.sync-ring-btn.syncing {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .sync-ring-btn svg {
@@ -1850,6 +1993,10 @@ body.privacy-shield .privacy-curtain {
 
 .sync-ring-dot.configured {
   background: var(--sage);
+}
+
+.sync-ring-dot.error {
+  background: var(--danger);
 }
 
 .avatar-btn,
@@ -2181,7 +2328,11 @@ body.privacy-shield .privacy-curtain {
   border-radius: 14px;
   background: var(--bg-elevated);
   border: 1px solid var(--hairline);
-  transition: border-color 0.14s ease, background 0.14s ease;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s var(--ease-spring);
+}
+
+.activity-row:active {
+  transform: scale(0.985);
 }
 
 .activity-row:hover {
@@ -2190,6 +2341,7 @@ body.privacy-shield .privacy-curtain {
 }
 
 .activity-thumb {
+  position: relative;
   width: 42px;
   height: 60px;
   border-radius: 7px;
@@ -2203,6 +2355,13 @@ body.privacy-shield .privacy-curtain {
   font-family: var(--font-serif);
   font-size: 11px;
   color: var(--ink-faint);
+}
+
+.activity-thumb-initials {
+  position: relative;
+  z-index: 0;
+  text-transform: uppercase;
+  font-weight: 600;
 }
 
 .activity-thumb img {
@@ -2668,10 +2827,16 @@ body.privacy-shield .privacy-curtain {
   max-width: 580px;
   max-height: 90vh;
   padding: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  display: block;
+}
+
+.detail-modal::-webkit-scrollbar {
+  display: none;
 }
 
 .detail-hero {
@@ -2679,7 +2844,20 @@ body.privacy-shield .privacy-curtain {
   padding: 14px 18px 18px;
   overflow: hidden;
   border-bottom: 1px solid var(--hairline);
-  flex-shrink: 0;
+}
+
+.detail-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(15, 17, 22, 0.08) 0%,
+    rgba(15, 17, 22, 0.35) 68%,
+    var(--bg-elevated) 100%
+  );
+  pointer-events: none;
+  z-index: 0;
 }
 
 .detail-hero-bg {
@@ -2688,13 +2866,14 @@ body.privacy-shield .privacy-curtain {
   background-size: cover;
   background-position: center;
   filter: blur(28px) saturate(140%);
-  opacity: 0.28;
+  opacity: 0.3;
   pointer-events: none;
+  transition: opacity 260ms ease;
 }
 
 .detail-hero-bar {
   position: relative;
-  z-index: 2;
+  z-index: 3;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -2703,7 +2882,7 @@ body.privacy-shield .privacy-curtain {
 
 .detail-hero-content {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr);
   gap: 15px;
@@ -2711,6 +2890,7 @@ body.privacy-shield .privacy-curtain {
 }
 
 .detail-cover {
+  position: relative;
   width: 92px;
   aspect-ratio: 2 / 3;
   border-radius: 10px;
@@ -2725,7 +2905,6 @@ body.privacy-shield .privacy-curtain {
   font-size: 12px;
   color: var(--ink-muted);
   text-align: center;
-  padding: 6px;
 }
 
 .detail-cover img {
@@ -2761,11 +2940,7 @@ body.privacy-shield .privacy-curtain {
 }
 
 .detail-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 16px 18px calc(20px + env(safe-area-inset-bottom));
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
+  padding: 16px 18px calc(24px + env(safe-area-inset-bottom));
   gap: 14px;
 }
 
@@ -2778,9 +2953,48 @@ body.privacy-shield .privacy-curtain {
   gap: 8px;
 }
 
+.detail-callout {
+  padding: 13px 14px;
+  font-size: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.detail-callout-accent {
+  border-color: var(--accent);
+}
+
+.detail-callout-body {
+  min-width: 0;
+  width: 100%;
+  line-height: 1.45;
+}
+
+.detail-callout-title {
+  display: block;
+  color: var(--ink);
+  margin-bottom: 3px;
+  font-size: 13.5px;
+}
+
+.detail-callout-text {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.detail-callout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
 .detail-chapters-list {
-  max-height: 280px;
+  max-height: 340px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 /* Immersive Full-Screen Reader Mode */
@@ -3114,3 +3328,32 @@ body.immersive-reader .download-status-bar {
   user-select: text;
 }
 
+[data-theme="paper"] .detail-hero::after {
+  background: linear-gradient(
+    to bottom,
+    rgba(237, 240, 244, 0.08) 0%,
+    rgba(237, 240, 244, 0.42) 68%,
+    var(--bg-elevated) 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view.active,
+  [data-cover-host].is-loading::after,
+  .sync-ring-btn.syncing svg {
+    animation: none !important;
+  }
+
+  .backdrop,
+  .modal,
+  [data-cover-host] img.cover-img,
+  [data-cover-host] .work-cover-fallback,
+  .work-card,
+  .work-cover,
+  .btn,
+  .chip,
+  .mobile-nav button,
+  .activity-row {
+    transition-duration: 0.01ms !important;
+  }
+}

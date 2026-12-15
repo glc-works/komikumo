@@ -46,7 +46,9 @@ import {
   isNativeAndroidRuntime,
   isNativeAppRuntime,
   sanitizeSafeImageUrl,
+  setApkExtensionsOptedIn,
 } from "./modules/runtime.mjs";
+import { buildCoverInnerHtml, observeLazyCovers } from "./modules/coverLoader.mjs";
 import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
@@ -231,6 +233,10 @@ function switchView(rawViewId) {
 
   state.activeView = viewId;
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
+  const activeViewEl = $(`view-${viewId}`);
+  if (activeViewEl) {
+    requestAnimationFrame(() => observeLazyCovers(activeViewEl));
+  }
   document.querySelectorAll("[data-view]").forEach((btn) => {
     if (btn.dataset.view === viewId) {
       btn.setAttribute("aria-current", "page");
@@ -343,7 +349,18 @@ function renderStatusFooter() {
       : `${backendLabel} · ${active.displayName}`;
   }
   const syncDot = $("topbar-sync-dot");
-  if (syncDot) syncDot.classList.toggle("configured", isConfigured);
+  if (syncDot) {
+    syncDot.classList.toggle("configured", isConfigured);
+    syncDot.classList.toggle("error", autoState?.phase === "error");
+  }
+  const syncBtn = $("btn-topbar-sync");
+  if (syncBtn) {
+    syncBtn.classList.toggle("syncing", autoState?.phase === "syncing");
+    syncBtn.setAttribute(
+      "aria-label",
+      autoState?.phase === "syncing" ? "Syncing library…" : "Sync now",
+    );
+  }
   const accSub = $("account-sync-subtitle");
   if (accSub) {
     accSub.textContent =
@@ -458,11 +475,16 @@ function renderLibraryInspector(work, progressMap) {
 
   const coverEl = $("inspector-cover");
   const safeCover = sanitizeSafeImageUrl(work.coverUrl);
-  if (safeCover) {
-    coverEl.innerHTML = `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" referrerpolicy="no-referrer" />`;
-  } else {
-    coverEl.textContent = work.canonicalTitle;
-  }
+  coverEl.dataset.coverHost = "1";
+  coverEl.classList.toggle("is-loading", Boolean(safeCover));
+  coverEl.classList.remove("cover-loaded", "cover-failed");
+  coverEl.innerHTML = buildCoverInnerHtml({
+    coverUrl: safeCover,
+    title: work.canonicalTitle,
+    compactFallback: true,
+    eager: true,
+  });
+  observeLazyCovers(coverEl);
 
   $("inspector-title").textContent = work.canonicalTitle;
   $("inspector-author").textContent = work.author || work.artist || `${(work.sourceBindings || []).length} source(s)`;
@@ -831,6 +853,7 @@ function renderLibrary() {
   if (works.length > 0 && filtered.length === 0) {
     grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><h3>No matching titles</h3><p>Try switching category tabs, clearing filters, or searching with an EN/ID/romaji synonym.</p></div>`;
   } else {
+    const frag = document.createDocumentFragment();
     for (const work of filtered) {
       const summary = summaries.get(work.workId) || getWorkProgressSummary(work, progressList);
       const card = document.createElement("button");
@@ -839,13 +862,12 @@ function renderLibrary() {
       card.setAttribute("aria-selected", String(work.workId === state.selectedWorkId));
       const bindingsCount = (work.sourceBindings || []).length;
       const safeCoverUrl = sanitizeSafeImageUrl(work.coverUrl);
-      const coverHtml = safeCoverUrl
-        ? `<img src="${escapeHtml(safeCoverUrl)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" referrerpolicy="no-referrer" />`
-        : `<div class="work-cover-fallback">
-             <span class="work-cover-fallback-meta">${escapeHtml((work.canonicalTags || [])[0] || "MSync")}</span>
-             <span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span>
-             <span class="work-cover-fallback-meta">${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}</span>
-           </div>`;
+      const coverHtml = buildCoverInnerHtml({
+        coverUrl: safeCoverUrl,
+        title: work.canonicalTitle,
+        kicker: (work.canonicalTags || [])[0] || "MSync",
+        footer: `${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}`,
+      });
       const topBadge =
         summary.unreadCount > 0
           ? `<span class="work-unread-badge">${summary.unreadCount}</span>`
@@ -857,7 +879,7 @@ function renderLibrary() {
           ? `Ch. ${summary.latestNum} · ${summary.status.charAt(0).toUpperCase() + summary.status.slice(1)}`
           : work.author || (work.canonicalTags || []).slice(0, 3).join(" · ") || work.workId;
       card.innerHTML = `
-        <div class="work-cover">
+        <div class="work-cover${safeCoverUrl ? " is-loading" : ""}" data-cover-host>
           ${coverHtml}
           ${topBadge}
           ${bindingsCount > 1 ? `<span class="work-badge">${bindingsCount} merged</span>` : ""}
@@ -877,8 +899,10 @@ function renderLibrary() {
         }
       });
       card.addEventListener("dblclick", () => openWorkDetail(work, { autoLoadChapters: true }));
-      grid.appendChild(card);
+      frag.appendChild(card);
     }
+    grid.appendChild(frag);
+    observeLazyCovers(grid);
   }
 
   const selectedWork = filtered.find((w) => w.workId === state.selectedWorkId) || null;
@@ -1334,13 +1358,15 @@ function renderHome() {
     const statusLine =
       cs.unreadCount > 0 ? `${chLabel} · ${cs.unreadCount} unread` : `${chLabel} · Up to date`;
     continueCard.innerHTML = `
-      ${safeCover ? `<div class="continue-bg" style="background-image:url('${escapeHtml(safeCover)}')"></div>` : ""}
-      <div class="continue-cover">
-        ${
-          safeCover
-            ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(continueWork.canonicalTitle)}" referrerpolicy="no-referrer" />`
-            : `<div class="work-cover-fallback"><span class="work-cover-fallback-title" style="font-size:13px;">${escapeHtml(continueWork.canonicalTitle)}</span></div>`
-        }
+      <div class="continue-bg" id="home-continue-bg" aria-hidden="true"></div>
+      <div class="continue-cover${safeCover ? " is-loading" : ""}" data-cover-host>
+        ${buildCoverInnerHtml({
+          coverUrl: safeCover,
+          title: continueWork.canonicalTitle,
+          compactFallback: true,
+          eager: true,
+          bgTargetId: "home-continue-bg",
+        })}
       </div>
       <div class="continue-body">
         <span class="continue-kicker">${cs.status === "completed" ? "Recently Finished" : "Jump Back In"}</span>
@@ -1439,7 +1465,10 @@ function renderHome() {
         row.className = "activity-row";
         const chName = item.nextUnread?.chapterName || `Ch. ${item.summary.latestNum || 1}`;
         row.innerHTML = `
-          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : escapeHtml(item.work.canonicalTitle.slice(0, 2))}</div>
+          <div class="activity-thumb${safeCover ? " is-loading" : ""}" data-cover-host>
+            <span class="activity-thumb-initials">${escapeHtml(item.work.canonicalTitle.slice(0, 2))}</span>
+            ${safeCover ? `<img class="cover-img" data-cover-src="${escapeHtml(safeCover)}" alt="" decoding="async" referrerpolicy="no-referrer" />` : ""}
+          </div>
           <div class="activity-info">
             <div class="activity-title">${escapeHtml(item.work.canonicalTitle)}</div>
             <div class="activity-sub">${escapeHtml(chName)} · ${item.summary.unreadCount} unread</div>
@@ -1481,7 +1510,10 @@ function renderHome() {
         const row = document.createElement("div");
         row.className = "activity-row";
         row.innerHTML = `
-          <div class="activity-thumb">${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="" loading="lazy" referrerpolicy="no-referrer" />` : escapeHtml(item.title.slice(0, 2))}</div>
+          <div class="activity-thumb${safeCover ? " is-loading" : ""}" data-cover-host>
+            <span class="activity-thumb-initials">${escapeHtml(item.title.slice(0, 2))}</span>
+            ${safeCover ? `<img class="cover-img" data-cover-src="${escapeHtml(safeCover)}" alt="" decoding="async" referrerpolicy="no-referrer" />` : ""}
+          </div>
           <div class="activity-info">
             <div class="activity-title">${escapeHtml(item.title)}</div>
             <div class="activity-sub">${escapeHtml(subText)}</div>
@@ -1535,7 +1567,7 @@ function renderHome() {
           <div class="collection-count">${genre.workCount} ${genre.workCount === 1 ? "title" : "titles"} in shelf</div>
         </div>
         <div class="collection-stack">
-          ${covers.map((u) => `<img src="${escapeHtml(u)}" alt="" loading="lazy" referrerpolicy="no-referrer" />`).join("")}
+          ${covers.map((u) => `<img class="cover-img collection-cover" data-cover-src="${escapeHtml(u)}" alt="" decoding="async" referrerpolicy="no-referrer" />`).join("")}
         </div>
       `;
       card.addEventListener("click", () => {
@@ -1551,6 +1583,7 @@ function renderHome() {
       collectionsEl.appendChild(card);
     }
   }
+  observeLazyCovers(dashboard);
 
   // 4. For You: Picked For You (Shelf near-completion + offline anchor catalog taste matches)
   const picksWrap = $("home-picks-wrap");
@@ -1756,6 +1789,7 @@ function renderSearchView() {
     if (matches.length === 0) {
       grid.innerHTML = `<div class="muted" style="grid-column:1/-1; font-size:13.5px; padding:8px 2px;">No matching titles in your library for "${escapeHtml(q)}".</div>`;
     } else {
+      const frag = document.createDocumentFragment();
       for (const work of matches) {
         const summary = getWorkProgressSummary(work, progressList);
         const safeCover = sanitizeSafeImageUrl(work.coverUrl);
@@ -1769,19 +1803,17 @@ function renderSearchView() {
               ? `<span class="work-done-badge">✓</span>`
               : "";
         card.innerHTML = `
-          <div class="work-cover">
-            ${
-              safeCover
-                ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" loading="lazy" referrerpolicy="no-referrer" />`
-                : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(work.canonicalTitle)}</span></div>`
-            }
+          <div class="work-cover${safeCover ? " is-loading" : ""}" data-cover-host>
+            ${buildCoverInnerHtml({ coverUrl: safeCover, title: work.canonicalTitle })}
             ${topBadge}
             ${safeCover ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
           </div>
         `;
         card.addEventListener("click", () => openWorkDetail(work, { autoLoadChapters: true }));
-        grid.appendChild(card);
+        frag.appendChild(card);
       }
+      grid.appendChild(frag);
+      observeLazyCovers(grid);
     }
   }
 
@@ -1822,16 +1854,27 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
   state.detailWorkId = work.workId;
   state.detailWork = work;
 
+  const detailSheet = $("modal-work-detail")?.querySelector(".detail-modal");
+  if (detailSheet) detailSheet.scrollTop = 0;
+
   const safeCover = sanitizeSafeImageUrl(work.coverUrl);
   const heroBg = $("detail-hero-bg");
   if (heroBg) {
-    heroBg.style.backgroundImage = safeCover ? `url('${safeCover.replace(/'/g, "\\'")}')` : "none";
+    heroBg.style.backgroundImage = "none";
   }
   const coverEl = $("detail-cover");
   if (coverEl) {
-    coverEl.innerHTML = safeCover
-      ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(work.canonicalTitle)}" referrerpolicy="no-referrer" />`
-      : escapeHtml(work.canonicalTitle);
+    coverEl.dataset.coverHost = "1";
+    coverEl.classList.toggle("is-loading", Boolean(safeCover));
+    coverEl.classList.remove("cover-loaded", "cover-failed");
+    coverEl.innerHTML = buildCoverInnerHtml({
+      coverUrl: safeCover,
+      title: work.canonicalTitle,
+      compactFallback: true,
+      eager: true,
+      bgTargetId: "detail-hero-bg",
+    });
+    observeLazyCovers(coverEl);
   }
 
   $("detail-title").textContent = work.canonicalTitle;
@@ -1971,11 +2014,17 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
     apkNotice.hidden = !androidApkBinding;
     if (androidApkBinding) {
       const rec = detectDeviceDownloadRecommendation();
+      const noticeTitle = $("detail-apk-notice-title");
       const noticeText = $("detail-apk-notice-text");
       const nativeCta = $("btn-detail-native-cta");
+      const enableApkBtn = $("btn-detail-enable-apk");
+      const supportsApk = isApkExtensionsSupported();
+      if (noticeTitle) {
+        noticeTitle.textContent = supportsApk ? "Enable Android APK Mode" : "Best read in the native app";
+      }
       if (noticeText) {
-        if (isApkExtensionsSupported()) {
-          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Enable "APK Mode" in Browse to install or reuse this extension directly inside MSync Android Full.`;
+        if (supportsApk) {
+          noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Enable APK Mode to install or reuse this extension directly inside MSync Android Full.`;
         } else if (rec.os === "android") {
           noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Read it natively in MSync Android Full (APK Mode) or Mihon Sync — your progress stays synced automatically.`;
         } else if (rec.os === "ios") {
@@ -1984,9 +2033,12 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
           noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which browsers cannot run directly. Read on Android or install ${rec.appName} for unrestricted reading.`;
         }
       }
+      if (enableApkBtn) {
+        enableApkBtn.hidden = !supportsApk;
+      }
       if (nativeCta) {
         const needsMihonSync = rec.os === "android" || rec.isNativeApp;
-        nativeCta.hidden = false;
+        nativeCta.hidden = supportsApk;
         nativeCta.textContent = needsMihonSync ? "Get Mihon Sync" : rec.ctaLabel;
         nativeCta.href = needsMihonSync ? "https://msync.glcode.id/download" : rec.downloadUrl;
       }
@@ -3239,6 +3291,21 @@ function bindEvents() {
     if (!work) return;
     const binding = getOnlineProviderBinding(work);
     if (binding) loadWorkOnlineChapters(work, binding);
+  });
+  $("btn-detail-enable-apk")?.addEventListener("click", () => {
+    setApkExtensionsOptedIn(true);
+    apkExt.renderPanelVisibility();
+    void apkExt.refreshInstalled(false);
+    detailModal?.classList.remove("open");
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    switchView("browse");
+    showToast("APK Mode enabled — install or open your Android extensions below");
+    requestAnimationFrame(() => {
+      $("apk-ext-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
   });
   $("btn-detail-open-browse")?.addEventListener("click", () => {
     detailModal?.classList.remove("open");

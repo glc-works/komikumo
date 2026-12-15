@@ -3,6 +3,7 @@ import {
   getRuntimeHttpFetch,
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
+import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 
 export const DEFAULT_CREATORS_API_URL = "https://msync-api.glcode.id";
 export const CREATOR_STUDIO_URL = "https://msync.glcode.id/creators";
@@ -139,8 +140,8 @@ export function createCreatorsManager(ctx) {
         card.style.cursor = "default";
         const safeCover = sanitizeSafeImageUrl(resolveCreatorAssetUrl(s.coverUrl));
         card.innerHTML = `
-          <div class="work-cover">
-            ${safeCover ? `<img src="${escapeHtml(safeCover)}" alt="${escapeHtml(s.title)}" loading="lazy" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(s.title)}</span></div>`}
+          <div class="work-cover${safeCover ? " is-loading" : ""}" data-cover-host>
+            ${buildCoverInnerHtml({ coverUrl: safeCover, title: s.title, kicker: "ORIGINAL" })}
             <span class="work-badge">ORIGINAL · ${escapeHtml(String(s.lang || "id").toUpperCase())}</span>
           </div>
           <div class="work-title">${escapeHtml(s.title)}</div>
@@ -167,6 +168,7 @@ export function createCreatorsManager(ctx) {
         });
         grid.appendChild(card);
       }
+      observeLazyCovers(grid);
     } catch (err) {
       if (statusEl) {
         statusEl.textContent = silent

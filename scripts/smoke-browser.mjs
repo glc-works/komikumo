@@ -308,13 +308,80 @@ async function main() {
     if (report.overflow) {
       throw new Error(`Horizontal overflow on mobile 390px: scrollWidth=${report.scrollWidth} > innerWidth=${report.innerWidth}`);
     }
+
+    // Seed a work with a broken cover URL + Android extension binding to guard against
+    // broken-image icons and cramped Work Detail callout regressions.
+    await cdp.eval(`(() => {
+      const sample = [{
+        workId: "work_smoke_broken",
+        canonicalTitle: "Absolute Regression",
+        coverUrl: window.location.origin + "/__nonexistent_cover_404.jpg",
+        author: "Smoke Author",
+        canonicalTags: ["action", "fantasy"],
+        sourceBindings: [{ sourceId: 6247824327199706000, url: "/manga/absolute-regression" }],
+      }];
+      localStorage.setItem("msync.v1.profile.default.library", JSON.stringify(sample));
+      localStorage.setItem("msync.v1.onboardingSeen", "1");
+    })()`);
+    await cdp.send("Page.reload");
+    await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector("#wasm-dot.ready"))`),
+      15_000,
+      "WASM engine ready after reload",
+    );
+    await cdp.eval(`document.querySelector('[data-view="library"]')?.click()`);
+    const coverCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const host = document.querySelector("#library-grid .work-cover[data-cover-host]");
+          const img = host?.querySelector("img.cover-img");
+          if (!host || !img || !host.classList.contains("cover-failed")) return null;
+          return {
+            failedClass: host.classList.contains("cover-failed"),
+            imgDisplay: getComputedStyle(img).display,
+            altText: img.getAttribute("alt"),
+          };
+        })()`),
+      8_000,
+      "broken cover graceful fallback (.cover-failed)",
+    );
+    if (coverCheck.imgDisplay !== "none" || coverCheck.altText !== "") {
+      throw new Error(`Broken cover did not hide cleanly: ${JSON.stringify(coverCheck)}`);
+    }
+
+    await cdp.eval(`document.querySelector("#library-grid .work-card")?.click()`);
+    const detailCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const modal = document.getElementById("modal-work-detail");
+          const notice = document.getElementById("detail-apk-notice");
+          const body = notice?.querySelector(".detail-callout-body");
+          if (!modal?.classList.contains("open") || !notice || notice.hidden || !body) return null;
+          const rect = body.getBoundingClientRect();
+          if (rect.width < 10) return null;
+          return {
+            bodyWidth: Math.round(rect.width),
+            noticeWidth: Math.round(notice.getBoundingClientRect().width),
+            overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
+          };
+        })()`),
+      6_000,
+      "Work Detail modal & APK callout layout",
+    );
+    if (detailCheck.bodyWidth < 220) {
+      throw new Error(`Work Detail APK callout text squeezed too narrow: ${JSON.stringify(detailCheck)}`);
+    }
+    if (detailCheck.overflow) {
+      throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);
+    }
+
     if (pageErrors.length > 0) {
       throw new Error(`Uncaught JS errors during interaction:\n${pageErrors.join("\n")}`);
     }
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
     console.log(
-      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal responsive, width ${report.scrollWidth}/${report.innerWidth}px).`,
+      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal + broken-cover fallback + Work Detail callout ${detailCheck.bodyWidth}px wide, width ${report.scrollWidth}/${report.innerWidth}px).`,
     );
   } finally {
     cdp?.close();

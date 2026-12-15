@@ -7,6 +7,7 @@ import {
   sanitizeSafeImageUrl,
   setApkExtensionsOptedIn,
 } from "./runtime.mjs";
+import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 
 export function createApkExtensionsManager(ctx) {
   const {
@@ -350,8 +351,8 @@ export function createApkExtensionsManager(ctx) {
         card.style.cursor = "default";
         const safeThumb = sanitizeSafeImageUrl(item.thumbnailUrl);
         card.innerHTML = `
-          <div class="work-cover">
-            ${safeThumb ? `<img src="${escapeHtml(safeThumb)}" alt="${escapeHtml(item.title)}" loading="lazy" referrerpolicy="no-referrer" />` : `<div class="work-cover-fallback"><span class="work-cover-fallback-title">${escapeHtml(item.title)}</span></div>`}
+          <div class="work-cover${safeThumb ? " is-loading" : ""}" data-cover-host>
+            ${buildCoverInnerHtml({ coverUrl: safeThumb, title: item.title, kicker: src.name })}
             <span class="work-badge">${escapeHtml(src.name)} (APK)</span>
           </div>
           <div class="work-title">${escapeHtml(item.title)}</div>
@@ -384,6 +385,7 @@ export function createApkExtensionsManager(ctx) {
         });
         grid.appendChild(card);
       }
+      observeLazyCovers(grid);
     } catch (err) {
       if (errEl) {
         errEl.textContent = `APK source error: ${err.message}`;

@@ -1108,23 +1108,24 @@
               <button class="btn btn-sm btn-ghost" id="btn-detail-load-chapters" type="button" hidden>Load Online Chapters</button>
             </div>
           </div>
-          <div id="detail-apk-notice" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;" hidden>
-            <div style="min-width:0; flex:1;">
-              <strong style="display:block; color:var(--ink); margin-bottom:2px;" id="detail-apk-notice-title">Best read in the native app</strong>
-              <span class="muted" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Continue reading on your native MSync app — progress stays synced automatically.</span>
+          <div id="detail-apk-notice" class="panel detail-callout" hidden>
+            <div class="detail-callout-body">
+              <strong class="detail-callout-title" id="detail-apk-notice-title">Best read in the native app</strong>
+              <span class="muted detail-callout-text" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Continue reading on your native MSync app — progress stays synced automatically.</span>
             </div>
-            <div class="row" style="gap:6px; flex-wrap:wrap;">
+            <div class="detail-callout-actions">
+              <button class="btn btn-primary btn-sm" id="btn-detail-enable-apk" type="button" hidden>Enable APK Mode</button>
               <a class="btn btn-primary btn-sm" id="btn-detail-native-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
               <button class="btn btn-sm" id="btn-detail-all-devices" type="button">All Devices</button>
               <button class="btn btn-sm btn-ghost" id="btn-detail-open-browse" type="button">Browse</button>
             </div>
           </div>
-          <div id="detail-cors-banner" class="panel" style="padding:12px 14px; font-size:12.5px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-color:var(--accent);" hidden>
-            <div style="min-width:0; flex:1;">
-              <strong style="display:block; color:var(--ink); margin-bottom:2px;">Blocked by browser security (CORS)</strong>
-              <span class="muted" id="detail-cors-banner-text">This manga site blocks direct browser requests. Open it in the native MSync app for smooth, unrestricted reading.</span>
+          <div id="detail-cors-banner" class="panel detail-callout detail-callout-accent" hidden>
+            <div class="detail-callout-body">
+              <strong class="detail-callout-title">Blocked by browser security (CORS)</strong>
+              <span class="muted detail-callout-text" id="detail-cors-banner-text">This manga site blocks direct browser requests. Open it in the native MSync app for smooth, unrestricted reading.</span>
             </div>
-            <div class="row" style="gap:6px; flex-wrap:wrap;">
+            <div class="detail-callout-actions">
               <a class="btn btn-primary btn-sm" id="btn-detail-cors-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
               <button class="btn btn-sm" id="btn-detail-cors-devices" type="button">All Devices</button>
             </div>

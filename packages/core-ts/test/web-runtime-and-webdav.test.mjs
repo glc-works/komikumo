@@ -13,6 +13,11 @@ import {
   naturalCompare,
   sanitizeSafeImageUrl,
 } from "../../../apps/web/src/modules/runtime.mjs";
+import {
+  buildCoverInnerHtml,
+  isLikelyImagePayload,
+  pickCoverAccentGradient,
+} from "../../../apps/web/src/modules/coverLoader.mjs";
 import { assembleDesktopDist } from "../../../scripts/assemble-desktop-dist.mjs";
 
 test("web runtime helpers escape HTML, sanitize image URLs, and sort naturally", () => {
@@ -33,6 +38,34 @@ test("web runtime helpers escape HTML, sanitize image URLs, and sort naturally",
     bindingKey({ provider: "suwayomi", sourceId: 7, mangaId: 42, url: "/m/42" }),
     "suwayomi|7|42||/m/42",
   );
+});
+
+test("coverLoader generates lazy cover markup with empty alt and validates image payloads", () => {
+  const html = buildCoverInnerHtml({
+    coverUrl: "https://cdn.example/ao-ashi.jpg",
+    title: "Ao Ashi <script>",
+    kicker: "Sports",
+    footer: "1 source",
+  });
+  assert.match(html, /data-cover-src="https:\/\/cdn\.example\/ao-ashi\.jpg"/);
+  assert.match(html, /alt=""/);
+  assert.ok(!html.includes("<script>"));
+  assert.ok(!html.includes(' src="https://cdn.example/ao-ashi.jpg"'));
+
+  const noCoverHtml = buildCoverInnerHtml({ coverUrl: "", title: "Solo Leveling" });
+  assert.ok(!noCoverHtml.includes("<img "));
+  assert.match(noCoverHtml, /work-cover-fallback/);
+  assert.equal(pickCoverAccentGradient("Ao Ashi"), pickCoverAccentGradient("Ao Ashi"));
+
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  const webp = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
+  const htmlErr = new TextEncoder().encode("<!DOCTYPE html><html>403</html>");
+  assert.equal(isLikelyImagePayload(jpeg, "application/octet-stream"), true);
+  assert.equal(isLikelyImagePayload(png, ""), true);
+  assert.equal(isLikelyImagePayload(webp, ""), true);
+  assert.equal(isLikelyImagePayload(htmlErr, "text/html"), false);
+  assert.equal(isLikelyImagePayload(htmlErr, "image/svg+xml"), false);
 });
 
 test("MsyncSyncClient performs lazy WebDAV MKCOL only on 404/409 then retries PUT", async () => {
@@ -80,6 +113,7 @@ test("assembleDesktopDist bundles apps/web and packages/core-ts together for Tau
     assert.ok(fs.existsSync(path.join(tmpOut, "index.html")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "app.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "runtime.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "coverLoader.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "index.mjs")));
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });

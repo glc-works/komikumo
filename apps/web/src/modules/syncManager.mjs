@@ -878,6 +878,7 @@ export function createSyncManager(ctx) {
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions = e2eSecret ? { secret: e2eSecret, saltHex: cfg.e2eSaltHex } : null;
     const knownPeerHeads = incremental ? peerHeadsByProfile.get(active.profileId) || null : null;
+    setAutoSyncPhase("syncing", cfg);
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
       let merged =
@@ -1376,6 +1377,7 @@ export function createSyncManager(ctx) {
         isApplyingRemoteSync = false;
       }
       lastPullAtMs = Date.now();
+      setAutoSyncPhase("synced", activeCfg);
       if (
         added > 0 ||
         removedCount > 0 ||

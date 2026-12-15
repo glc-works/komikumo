@@ -1,4 +1,4 @@
-const CACHE_NAME = "msync-pwa-v37";
+const CACHE_NAME = "msync-pwa-v38";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -14,6 +14,7 @@ const APP_SHELL = [
   "./src/store.mjs",
   "./src/wasmBridge.mjs",
   "./src/modules/runtime.mjs",
+  "./src/modules/coverLoader.mjs",
   "./src/modules/readerManager.mjs",
   "./src/modules/syncManager.mjs",
   "./src/modules/pluginsManager.mjs",
