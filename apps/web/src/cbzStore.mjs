@@ -6,6 +6,7 @@
 const DB_NAME = "msync-offline-cbz-v1";
 const STORE_NAME = "chapters";
 const BACKUP_STORE_NAME = "backups";
+const PROFILE_DATA_STORE = "profileData";
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -13,7 +14,7 @@ function openDb() {
       reject(new Error("IndexedDB unavailable"));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 2);
+    const req = indexedDB.open(DB_NAME, 3);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -23,6 +24,9 @@ function openDb() {
       if (!db.objectStoreNames.contains(BACKUP_STORE_NAME)) {
         const bstore = db.createObjectStore(BACKUP_STORE_NAME, { keyPath: "id" });
         bstore.createIndex("by_profile", "profileId", { unique: false });
+      }
+      if (!db.objectStoreNames.contains(PROFILE_DATA_STORE)) {
+        db.createObjectStore(PROFILE_DATA_STORE, { keyPath: "key" });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -145,4 +149,40 @@ export async function deleteAutoBackupRecord(id) {
     tx.onerror = () => reject(tx.error);
   });
 }
+
+export async function putProfileDataRecord(key, value) {
+  const db = await openDb();
+  const record = {
+    key: String(key),
+    value,
+    updatedAtMs: Date.now(),
+  };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PROFILE_DATA_STORE, "readwrite");
+    tx.objectStore(PROFILE_DATA_STORE).put(record);
+    tx.oncomplete = () => resolve(record);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export async function getProfileDataRecord(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PROFILE_DATA_STORE, "readonly");
+    const req = tx.objectStore(PROFILE_DATA_STORE).get(String(key));
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteProfileDataRecord(key) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(PROFILE_DATA_STORE, "readwrite");
+    tx.objectStore(PROFILE_DATA_STORE).delete(String(key));
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 

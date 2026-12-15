@@ -2,13 +2,24 @@
  * Profile-isolated local storage manager.
  * Guarantees strict namespace separation per `profileId` so libraries, reading progress,
  * and Sync v1 settings never leak across Standard, Private, or Stealth NSFW profiles.
+ *
+ * Large per-profile collections (`library` and `progress`) use a synchronous in-memory
+ * cache with IndexedDB write-through (`cbzStore.mjs` v3 `profileData` store) so libraries
+ * with 2,000+ works and tens of thousands of chapters never hit the 5-10 MB localStorage cap.
  */
+import { getProfileDataRecord, putProfileDataRecord } from "./cbzStore.mjs";
+
 const REGISTRY_KEY = "msync.v1.registry";
 const THEME_KEY = "msync.v1.theme";
 const DEVICE_ID_KEY = "msync.v1.deviceId";
+const LOCALSTORAGE_MIRROR_MAX_CHARS = 1_500_000;
+
+const profileDataCache = new Map();
+const hydratedProfiles = new Set();
 
 function readJson(key, fallback) {
   try {
+    if (typeof localStorage === "undefined") return fallback;
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
@@ -17,7 +28,113 @@ function readJson(key, fallback) {
 }
 
 function writeJson(key, value) {
+  if (typeof localStorage === "undefined") return;
   localStorage.setItem(key, JSON.stringify(value));
+}
+
+function mirrorLargeJsonToLocalStorage(key, value) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    const serialized = JSON.stringify(value);
+    if (serialized.length <= LOCALSTORAGE_MIRROR_MAX_CHARS) {
+      localStorage.setItem(key, serialized);
+    } else {
+      // Exceeds safe localStorage budget; IndexedDB holds the authoritative copy.
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // QuotaExceededError safely ignored — IndexedDB write-through is authoritative.
+    try {
+      localStorage.removeItem(key);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function cloneValue(val, fallback) {
+  if (val === null || val === undefined) return fallback;
+  try {
+    return typeof structuredClone === "function" ? structuredClone(val) : JSON.parse(JSON.stringify(val));
+  } catch {
+    return fallback;
+  }
+}
+
+function libraryKey(profileId) {
+  return `msync.v1.profile.${profileId}.library`;
+}
+
+function progressKey(profileId) {
+  return `msync.v1.profile.${profileId}.progress`;
+}
+
+/**
+ * Hydrates a profile's `library` and `progress` from IndexedDB into the synchronous
+ * write-through cache, transparently migrating any legacy `localStorage` data on first run.
+ */
+export async function hydrateProfileDataFromIdb(profileId) {
+  const pid = String(profileId || "default");
+  const libK = libraryKey(pid);
+  const progK = progressKey(pid);
+  try {
+    const [idbLib, idbProg] = await Promise.all([
+      getProfileDataRecord(libK).catch(() => null),
+      getProfileDataRecord(progK).catch(() => null),
+    ]);
+
+    const legacyLib = readJson(libK, null);
+    if (idbLib && Array.isArray(idbLib.value)) {
+      if (idbLib.value.length === 0 && Array.isArray(legacyLib) && legacyLib.length > 0) {
+        profileDataCache.set(libK, cloneValue(legacyLib, []));
+        void putProfileDataRecord(libK, legacyLib).catch(() => {});
+      } else {
+        profileDataCache.set(libK, cloneValue(idbLib.value, []));
+      }
+    } else if (Array.isArray(legacyLib)) {
+      profileDataCache.set(libK, cloneValue(legacyLib, []));
+      if (legacyLib.length > 0) {
+        void putProfileDataRecord(libK, legacyLib).catch(() => {});
+      }
+    }
+
+    const legacyProg = readJson(progK, null);
+    if (idbProg && idbProg.value && typeof idbProg.value === "object" && !Array.isArray(idbProg.value)) {
+      const idbCount = Object.keys(idbProg.value).length;
+      const legacyCount =
+        legacyProg && typeof legacyProg === "object" && !Array.isArray(legacyProg)
+          ? Object.keys(legacyProg).length
+          : 0;
+      if (idbCount === 0 && legacyCount > 0) {
+        profileDataCache.set(progK, cloneValue(legacyProg, {}));
+        void putProfileDataRecord(progK, legacyProg).catch(() => {});
+      } else {
+        profileDataCache.set(progK, cloneValue(idbProg.value, {}));
+      }
+    } else if (legacyProg && typeof legacyProg === "object" && !Array.isArray(legacyProg)) {
+      profileDataCache.set(progK, cloneValue(legacyProg, {}));
+      if (Object.keys(legacyProg).length > 0) {
+        void putProfileDataRecord(progK, legacyProg).catch(() => {});
+      }
+    }
+
+    hydratedProfiles.add(pid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function clearProfileDataMemoryCache(profileId = null) {
+  if (!profileId) {
+    profileDataCache.clear();
+    hydratedProfiles.clear();
+    return;
+  }
+  const pid = String(profileId);
+  profileDataCache.delete(libraryKey(pid));
+  profileDataCache.delete(progressKey(pid));
+  hydratedProfiles.delete(pid);
 }
 
 export function getOrCreateDeviceId() {
@@ -48,19 +165,40 @@ export function saveRegistry(registry) {
 }
 
 export function loadProfileLibrary(profileId) {
-  return readJson(`msync.v1.profile.${profileId}.library`, []);
+  const key = libraryKey(profileId);
+  if (profileDataCache.has(key)) {
+    return cloneValue(profileDataCache.get(key), []);
+  }
+  const legacy = readJson(key, []);
+  return Array.isArray(legacy) ? legacy : [];
 }
 
 export function saveProfileLibrary(profileId, works) {
-  writeJson(`msync.v1.profile.${profileId}.library`, works);
+  const key = libraryKey(profileId);
+  const safeWorks = Array.isArray(works) ? cloneValue(works, []) : [];
+  profileDataCache.set(key, safeWorks);
+  mirrorLargeJsonToLocalStorage(key, safeWorks);
+  void putProfileDataRecord(key, safeWorks).catch(() => {});
 }
 
 export function loadProfileProgress(profileId) {
-  return readJson(`msync.v1.profile.${profileId}.progress`, {});
+  const key = progressKey(profileId);
+  if (profileDataCache.has(key)) {
+    return cloneValue(profileDataCache.get(key), {});
+  }
+  const legacy = readJson(key, {});
+  return legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy : {};
 }
 
 export function saveProfileProgress(profileId, progressMap) {
-  writeJson(`msync.v1.profile.${profileId}.progress`, progressMap);
+  const key = progressKey(profileId);
+  const safeProgress =
+    progressMap && typeof progressMap === "object" && !Array.isArray(progressMap)
+      ? cloneValue(progressMap, {})
+      : {};
+  profileDataCache.set(key, safeProgress);
+  mirrorLargeJsonToLocalStorage(key, safeProgress);
+  void putProfileDataRecord(key, safeProgress).catch(() => {});
 }
 
 export function loadProfileWorkEvents(profileId) {

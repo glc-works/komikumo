@@ -8,6 +8,8 @@
     "test": "node --test packages/core-ts/test/*.test.mjs",
     "web": "node scripts/serve-web.mjs",
     "build:wasm": "bash scripts/build-wasm.sh",
+    "sync:wasm": "node scripts/sync-core-wasm.mjs",
+    "optimize:wasm": "node scripts/sync-core-wasm.mjs --optimize-only",
     "build:desktop-dist": "node scripts/assemble-desktop-dist.mjs",
     "build:android-assets": "node scripts/assemble-android-assets.mjs",
     "build:web-pages": "node scripts/build-web-pages.mjs",

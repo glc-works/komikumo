@@ -238,6 +238,11 @@ test("assembleDesktopDist bundles apps/web and packages/core-ts together for Tau
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "trackersManager.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "backupManager.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "migrationManager.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "canonicalLibrary.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "libraryView.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "homeSearchView.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "workDetailView.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "profileVaultView.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "index.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "migration.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "diagnostics.mjs")));
@@ -351,4 +356,76 @@ test("formatSyncDiagnostics renders Mihon-compatible plain-text diagnostics", as
   assert.match(text, /Incognito mode: ON/);
   assert.match(text, /Peers: mihon-pixel8/);
 });
+
+test("store write-through cache survives localStorage QuotaExceededError for large libraries", async () => {
+  const prevStorage = globalThis.localStorage;
+  const backing = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => {
+      if (String(v).length > 500) {
+        const err = new Error("QuotaExceededError");
+        err.name = "QuotaExceededError";
+        throw err;
+      }
+      backing.set(k, String(v));
+    },
+    removeItem: (k) => backing.delete(k),
+  };
+  try {
+    const store = await import("../../../apps/web/src/store.mjs");
+    store.clearProfileDataMemoryCache("quota-test");
+    const bigWorks = Array.from({ length: 40 }, (_, i) => ({
+      workId: `w_${i}`,
+      canonicalTitle: `Long Series Title Number ${i}`,
+      sourceBindings: [{ sourceId: 1, url: `/manga/${i}` }],
+    }));
+    store.saveProfileLibrary("quota-test", bigWorks);
+    const loaded = store.loadProfileLibrary("quota-test");
+    assert.equal(loaded.length, 40);
+    assert.equal(loaded[39].workId, "w_39");
+    // Oversized mirror removed from localStorage without crashing
+    assert.equal(backing.has("msync.v1.profile.quota-test.library"), false);
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+
+test("extracted canonicalLibrary helpers compute progress summary and merge bindings cleanly", async () => {
+  const { getWorkProgressSummary, mergeWorksIntoPrimary } = await import(
+    "../../../apps/web/src/modules/canonicalLibrary.mjs"
+  );
+  const merged = mergeWorksIntoPrimary(
+    {
+      workId: "w1",
+      canonicalTitle: "Solo Leveling",
+      canonicalTags: ["action"],
+      externalIds: { mal: 121496 },
+      sourceBindings: [{ sourceId: 1, url: "/a" }],
+    },
+    {
+      workId: "w2",
+      canonicalTitle: "Solo Leveling (Mirror)",
+      author: "Chugong",
+      canonicalTags: ["fantasy"],
+      externalIds: { anilist: 105398 },
+      sourceBindings: [{ sourceId: 2, url: "/b" }],
+    },
+  );
+  assert.equal(merged.sourceBindings.length, 2);
+  assert.equal(merged.author, "Chugong");
+  assert.equal(merged.externalIds.anilist, 105398);
+  assert.equal(merged.mergedFrom.length, 1);
+
+  const summary = getWorkProgressSummary(merged, {
+    "1|/a|ch1": { workId: "w1", chapterNumber: 1, read: true },
+    "1|/a|ch2": { workId: "w1", chapterNumber: 2, read: false, page: 4 },
+  });
+  assert.equal(summary.readCount, 1);
+  assert.equal(summary.unreadCount, 1);
+  assert.equal(summary.status, "reading");
+  assert.equal(summary.percent, 50);
+});
+
 
