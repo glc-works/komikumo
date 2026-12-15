@@ -387,6 +387,9 @@ export function createPluginsManager(ctx) {
         return;
       }
       statusEl.textContent = `${chapters.length} chapter(s) available — click Read to stream directly in MSync Reader.`;
+      if (type !== "msync_creator") {
+        ctx.social?.syncCloudChapters?.(work, chapters).catch(() => {});
+      }
 
       const queue = chapters.map((ch) => ({
         kind: "online",

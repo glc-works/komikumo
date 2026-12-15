@@ -3565,6 +3565,20 @@ async function boot() {
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
     await creators.handleCreatorDeepLinkOnBoot();
+    try {
+      const searchQ = new URLSearchParams(window.location.search).get("q")?.trim();
+      if (searchQ) {
+        state.searchQuery = searchQ;
+        state.searchScope = "online";
+        if ($("global-search-input")) $("global-search-input").value = searchQ;
+        switchView("search");
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("q");
+        window.history.replaceState({}, "", cleanUrl.toString());
+      }
+    } catch {
+      // ignore invalid URL search params
+    }
     maybeShowFirstRunOnboarding();
     startLiveSyncPolling();
     if (!handledOAuth && isSyncConfiguredForProfile(getActiveProfile().profileId)) {

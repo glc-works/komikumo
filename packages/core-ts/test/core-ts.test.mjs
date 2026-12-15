@@ -1068,25 +1068,54 @@ test("downloadManager helpers build stable CBZ filenames and readerPrefs normali
 });
 
 test("socialManager buildWorkResolvePayload matches msync-cloud WorkResolveRequest schema", async () => {
-  const { buildWorkResolvePayload, normalizeFingerprintText } = await import(
-    "../../../apps/web/src/modules/socialManager.mjs"
-  );
+  const {
+    buildChapterSyncPayload,
+    buildWorkResolvePayload,
+    isPublicIndexableWork,
+    normalizeFingerprintText,
+  } = await import("../../../apps/web/src/modules/socialManager.mjs");
 
   assert.equal(normalizeFingerprintText("Solo Leveling: Arise!"), "solo leveling arise");
   const payload = buildWorkResolvePayload({
     canonicalTitle: "Solo Leveling",
     author: "Chugong",
+    synopsis: "An E-rank hunter awakens a hidden system.",
+    status: "Completed",
+    releaseYear: 2018,
     externalIds: { mal: 121496, anilist: "105398", mangadex: "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0" },
     canonicalTags: ["action", "fantasy"],
   });
   assert.equal(payload.title, "Solo Leveling");
   assert.equal(payload.author, "Chugong");
+  assert.equal(payload.synopsis, "An E-rank hunter awakens a hidden system.");
+  assert.equal(payload.status, "completed");
+  assert.equal(payload.releaseYear, 2018);
   assert.equal(payload.fingerprint.normalizedTitle, "solo leveling");
   assert.equal(payload.fingerprint.normalizedAuthor, "chugong");
   assert.equal(payload.fingerprint.externalIds.mal, 121496);
   assert.equal(payload.fingerprint.externalIds.anilist, 105398);
   assert.equal(payload.fingerprint.externalIds.mangadex, "32d76d19-8a05-4db0-9fc2-e0b0648fe9d0");
   assert.deepEqual(payload.fingerprint.canonicalTags, ["action", "fantasy"]);
+
+  // Private Vault and NSFW works must never be indexed publicly
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Public", canonicalTags: ["action"] }, { isVault: false }), true);
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Secret", canonicalTags: ["action"] }, { isVault: true }), false);
+  assert.equal(isPublicIndexableWork({ canonicalTitle: "Adult", canonicalTags: ["NSFW"] }, { isVault: false }), false);
+
+  // Chapter sync payload strips URLs and cleans redundant chapter prefixes
+  const chs = buildChapterSyncPayload([
+    { chapterNumber: 1, volume: 1, name: "Ch. 1 - The Weakest Hunter", url: "https://pirate.example/1", dateUpload: 1605916800 },
+    { chapterNumber: 1, name: "", url: "https://pirate.example/dup" },
+    { chapterNumber: 204.5, title: "Epilogue", publishedAtMs: 1742083200000 },
+  ]);
+  assert.equal(chs.length, 2);
+  assert.equal(chs[0].chapterNumber, 1);
+  assert.equal(chs[0].volumeNumber, 1);
+  assert.equal(chs[0].chapterTitle, "The Weakest Hunter");
+  assert.equal(chs[0].publishedAtMs, 1605916800000);
+  assert.equal("url" in chs[0], false);
+  assert.equal(chs[1].chapterNumber, 204.5);
+  assert.equal(chs[1].chapterTitle, "Epilogue");
 });
 
 test("creatorsManager builds msync_creator work bindings and resolves media URLs", async () => {

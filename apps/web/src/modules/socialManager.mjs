@@ -12,9 +12,42 @@ export function normalizeFingerprintText(raw) {
     .trim();
 }
 
+const PRIVATE_INDEX_TAGS = new Set([
+  "nsfw",
+  "hentai",
+  "adult",
+  "erotica",
+  "18+",
+  "r18",
+  "smut",
+  "pornographic",
+]);
+
+export function isPublicIndexableWork(work, profile) {
+  if (!work) return false;
+  if (profile?.isVault || profile?.nsfw || profile?.kind === "vault") return false;
+  if (work.isNsfw || work.nsfw) return false;
+  const tags = Array.isArray(work.canonicalTags) ? work.canonicalTags : [];
+  for (const tag of tags) {
+    if (PRIVATE_INDEX_TAGS.has(String(tag || "").trim().toLowerCase())) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function buildWorkResolvePayload(work) {
   const title = String(work?.canonicalTitle || work?.title || "").trim() || "Untitled";
   const author = String(work?.author || "").trim() || null;
+  const synopsis = String(work?.synopsis || work?.description || "").trim().slice(0, 2000) || null;
+  const status = String(work?.status || "").trim().toLowerCase() || null;
+  const rawYear = Number(work?.releaseYear ?? work?.year);
+  const releaseYear = Number.isInteger(rawYear) && rawYear >= 1900 && rawYear <= 2100 ? rawYear : null;
+  const rawCover = String(work?.coverUrl || "").trim();
+  const coverUrl =
+    rawCover && (rawCover.startsWith("https://") || rawCover.startsWith("/v1/creators/media/")) && rawCover.length <= 500
+      ? rawCover
+      : null;
   const ext = work?.externalIds || {};
   const externalIds = {
     mal: Number.isFinite(Number(ext.mal)) && Number(ext.mal) > 0 ? Number(ext.mal) : null,
@@ -27,6 +60,10 @@ export function buildWorkResolvePayload(work) {
   return {
     title,
     author,
+    synopsis,
+    status,
+    releaseYear,
+    coverUrl,
     fingerprint: {
       normalizedTitle: normalizeFingerprintText(title),
       normalizedAuthor: author ? normalizeFingerprintText(author) : null,
@@ -36,6 +73,44 @@ export function buildWorkResolvePayload(work) {
         : null,
     },
   };
+}
+
+export function buildChapterSyncPayload(chapters) {
+  if (!Array.isArray(chapters) || !chapters.length) return [];
+  const seen = new Map();
+  for (const ch of chapters) {
+    const rawNum = ch?.chapterNumber ?? ch?.chapter_number ?? ch?.number;
+    const chNum = Number(rawNum);
+    if (!Number.isFinite(chNum) || chNum < 0 || chNum > 100_000) continue;
+    const key = Math.round(chNum * 1000);
+    const rawVol = ch?.volumeNumber ?? ch?.volume ?? ch?.vol;
+    const volNum = rawVol != null && rawVol !== "" ? Number(rawVol) : null;
+    const volumeNumber = volNum != null && Number.isFinite(volNum) && volNum >= 0 ? volNum : null;
+    const rawTitle = String(ch?.title ?? ch?.name ?? ch?.chapterTitle ?? "").trim();
+    const cleanedTitle = rawTitle
+      .replace(/^(?:ch(?:apter)?\.?\s*[\d.]+\s*[-:—–]?\s*)/i, "")
+      .trim()
+      .slice(0, 240);
+    const rawDate = Number(ch?.publishedAtMs ?? ch?.dateUpload ?? ch?.uploadDate ?? ch?.createdAtMs);
+    const publishedAtMs =
+      Number.isFinite(rawDate) && rawDate > 0
+        ? rawDate < 10_000_000_000
+          ? Math.round(rawDate * 1000)
+          : Math.round(rawDate)
+        : null;
+
+    const existing = seen.get(key);
+    if (!existing || cleanedTitle.length > existing.chapterTitle.length) {
+      seen.set(key, {
+        chapterNumber: Math.round(chNum * 1000) / 1000,
+        volumeNumber: volumeNumber ?? existing?.volumeNumber ?? null,
+        chapterTitle: cleanedTitle || existing?.chapterTitle || "",
+        publishedAtMs: publishedAtMs ?? existing?.publishedAtMs ?? null,
+      });
+    }
+    if (seen.size >= 1000) break;
+  }
+  return Array.from(seen.values());
 }
 
 function formatRelativeTime(tsMs) {
@@ -134,6 +209,34 @@ export function createSocialManager(ctx) {
       resolvedCache.set(cacheKey, summary);
     }
     return summary;
+  }
+
+  const syncedChapterKeys = new Set();
+
+  async function syncCloudChapters(work, chapters) {
+    const profile = getActiveProfile?.();
+    if (!isPublicIndexableWork(work, profile)) return null;
+    const payloadChapters = buildChapterSyncPayload(chapters);
+    if (!payloadChapters.length) return null;
+
+    const summary = await resolveCloudWork(work);
+    if (!summary?.workId) return null;
+
+    const latestNum = payloadChapters.reduce((max, c) => Math.max(max, c.chapterNumber), 0);
+    const dedupeKey = `${summary.workId}:${payloadChapters.length}:${latestNum}`;
+    if (syncedChapterKeys.has(dedupeKey)) return null;
+    syncedChapterKeys.add(dedupeKey);
+
+    const resp = await apiFetch(`/v1/works/${encodeURIComponent(summary.workId)}/chapters/sync`, {
+      method: "POST",
+      body: { chapters: payloadChapters },
+      requireAuth: false,
+    });
+    if (!resp.ok) {
+      syncedChapterKeys.delete(dedupeKey);
+      return null;
+    }
+    return resp.json().catch(() => null);
   }
 
   async function fetchComments(workId, { chapterNumber = null, sort = "new" } = {}) {
@@ -475,6 +578,7 @@ export function createSocialManager(ctx) {
   return {
     loadWorkSocialPanel,
     openReaderChapterComments,
+    syncCloudChapters,
     bindSocialEvents,
   };
 }
