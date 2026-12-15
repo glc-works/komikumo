@@ -402,7 +402,7 @@ export function createApkExtensionsManager(ctx) {
       setApkExtensionsOptedIn(enabled);
       renderPanelVisibility();
       if (enabled) {
-        showToast("Enabled Mihon / Keiyoushi APK extensions on this device");
+        showToast("Enabled external APK extensions on this device");
         await refreshInstalled(true);
       } else {
         showToast("Disabled APK extension mode");
