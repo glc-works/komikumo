@@ -237,6 +237,7 @@ export function createSyncManager(ctx) {
       const cfg = loadProfileSyncConfig(targetProfileId);
       cfg.backend = "glc";
       cfg.baseUrl = paired.syncBaseUrl || DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
+      cfg.scopedPath = paired.scopedPath || null;
       cfg.username = paired.username;
       cfg.password = paired.token;
       cfg.glcAccountEmail = paired.email;
@@ -879,7 +880,7 @@ export function createSyncManager(ctx) {
     const knownPeerHeads = incremental ? peerHeadsByProfile.get(active.profileId) || null : null;
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
-      const merged =
+      let merged =
         activeCfg.backend === "s3"
           ? await client.pullAndMergeS3Peers({
               baseUrl: activeCfg.baseUrl,
@@ -899,6 +900,37 @@ export function createSyncManager(ctx) {
               e2eOptions,
               knownPeerHeads,
             });
+
+      // Auto-migrate existing GLC Drive sessions saved on legacy /MihonSync to the canonical
+      // Mihon Sync drive.app folder (/apps/mihon-sync-efd3f074) when peers exist there.
+      if (
+        activeCfg.backend === "glc" &&
+        merged.peersSynced.length === 0 &&
+        /\/MihonSync\/?$/i.test(String(activeCfg.baseUrl || ""))
+      ) {
+        const canonicalBaseUrl = String(activeCfg.baseUrl).replace(
+          /\/MihonSync\/?$/i,
+          `/${DEFAULT_GLC_OAUTH_CONFIG.remotePrefix}`,
+        );
+        try {
+          const migrated = await client.pullAndMergeWebdavPeers({
+            baseUrl: canonicalBaseUrl,
+            authHeader: buildWebdavAuthHeader(activeCfg),
+            devicesPrefix: state.session.activeSyncDevicesPrefix,
+            localDeviceId: state.deviceId,
+            e2eOptions,
+            knownPeerHeads: null,
+          });
+          if (migrated.peersSynced.length > 0) {
+            merged = migrated;
+            const nextCfg = { ...activeCfg, baseUrl: canonicalBaseUrl };
+            saveProfileSyncConfig(active.profileId, nextCfg);
+            hydrateSyncForm();
+          }
+        } catch {
+          // Keep current endpoint if probe fails (e.g., offline or scoped to another folder)
+        }
+      }
 
       if (merged.peerHeads && typeof merged.peerHeads === "object") {
         peerHeadsByProfile.set(active.profileId, {
@@ -1422,6 +1454,7 @@ export function createSyncManager(ctx) {
         peersSynced: merged.peersSynced.length,
       };
     } catch (err) {
+      setAutoSyncPhase("error", cfg, err.message);
       if (!silent) {
         if ($("sync-output")) {
           $("sync-output").textContent = `Pull failed: ${err.message}`;

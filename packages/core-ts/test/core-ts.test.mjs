@@ -394,7 +394,7 @@ test("GlcOAuthPkceClient rejects insecure HTTP endpoints and expired PKCE state 
 test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes device token", async () => {
   const { GlcOAuthPkceClient, DEFAULT_GLC_OAUTH_CONFIG } = await import("../src/glcOAuth.mjs");
   assert.equal(DEFAULT_GLC_OAUTH_CONFIG.clientId, "efd3f074-59f4-438c-baa0-c29c6ef71fcf");
-  assert.equal(DEFAULT_GLC_OAUTH_CONFIG.scope, "openid email profile offline_access drive");
+  assert.equal(DEFAULT_GLC_OAUTH_CONFIG.scope, "openid email profile offline_access drive.app drive");
 
   const calls = [];
   const client = new GlcOAuthPkceClient({
@@ -444,7 +444,7 @@ test("GlcOAuthPkceClient pairs GLC Drive device via panel bridge and revokes dev
   assert.equal(step2.status, "connected");
   assert.equal(step2.token, "gld_device_secret_1");
   assert.equal(step2.username, "dev_reader@glmail.id");
-  assert.equal(step2.syncBaseUrl, "https://drive.glcode.id/MihonSync");
+  assert.equal(step2.syncBaseUrl, "https://drive.glcode.id/apps/mihon-sync-efd3f074");
 
   const stepScoped = await client.pairDriveDevice({
     accessToken: "oidc_tok",

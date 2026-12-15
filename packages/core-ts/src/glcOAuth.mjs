@@ -2,8 +2,8 @@
  * RFC 7636 OAuth2/OIDC + PKCE client for GLC Account (`account.glcode.id`)
  * and the GLC Drive device pairing bridge (`panel.glcode.id/api/drive/devices/oidc`).
  *
- * Matches Android `mihon-sync` (`GlcOidcAuthClient.kt`) so Android, Desktop, and Web PWA
- * interoperate seamlessly on `https://drive.glcode.id/MihonSync`.
+ * Matches Android `mihon-sync` (`PkceHelper.kt` & `GlcOidcAuthClient.kt`) so Android, Desktop, and Web PWA
+ * interoperate seamlessly on the folder-scoped `drive.app` path (`https://drive.glcode.id/apps/mihon-sync-efd3f074`).
  * Works identically in Browser (Web Crypto API) and Node 22+ (`globalThis.crypto`).
  */
 
@@ -15,10 +15,11 @@ export const DEFAULT_GLC_OAUTH_CONFIG = {
   panelUrl: "https://panel.glcode.id",
   drivePairEndpoint: "https://panel.glcode.id/api/drive/devices/oidc",
   driveDeviceRevokeEndpoint: "https://panel.glcode.id/api/drive/devices/current",
-  driveDavEndpoint: "https://drive.glcode.id/MihonSync",
-  remotePrefix: "MihonSync",
+  driveDavEndpoint: "https://drive.glcode.id/apps/mihon-sync-efd3f074",
+  remotePrefix: "apps/mihon-sync-efd3f074",
+  legacyRemotePrefix: "MihonSync",
   clientId: "efd3f074-59f4-438c-baa0-c29c6ef71fcf",
-  scope: "openid email profile offline_access drive",
+  scope: "openid email profile offline_access drive.app drive",
 };
 
 function bytesToBase64Url(bytes) {
