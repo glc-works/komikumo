@@ -64,6 +64,35 @@ jobs:
           PERMS="$(grep "<uses-permission" "$MANIFEST" || true)"
           echo "$PERMS"
           ! echo "$PERMS" | grep -E "REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES|WRITE_EXTERNAL_STORAGE|shizuku"
+      - name: Audit R8 release DEX for required reflection constructors & bridge methods
+        working-directory: apps/android
+        shell: bash
+        run: |
+          APKANALYZER="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/cmdline-tools" -name apkanalyzer | sort -V | tail -n 1)"
+          if [ -z "$APKANALYZER" ]; then
+            echo "::error::apkanalyzer not found in ANDROID_SDK_ROOT"
+            exit 1
+          fi
+          for APK_SRC in "app/build/outputs/apk/full/release/app-full-release.apk" "app/build/outputs/apk/store/release/app-store-release.apk"; do
+            echo "=== R8 DEX sanity check: $APK_SRC ==="
+            DEX_OUT="$("$APKANALYZER" dex packages "$APK_SRC")"
+            for NEED in \
+              "androidx.work.impl.WorkDatabase <init>()" \
+              "androidx.work.impl.WorkDatabase_Impl <init>()" \
+              "androidx.work.WorkManagerInitializer <init>()" \
+              "id.glcode.msync.SyncBackgroundWorker <init>(android.content.Context,androidx.work.WorkerParameters)" \
+              "id.glcode.msync.SyncBackgroundWorker java.lang.Object doWork(" \
+              "id.glcode.msync.MainActivity <init>()" \
+              "void nativeFetch(java.lang.String,java.lang.String)" \
+              "void openCloudflareSolver(java.lang.String,java.lang.String)" \
+              "void configureBackgroundSync(java.lang.String)"; do
+              if ! echo "$DEX_OUT" | grep -Fq "$NEED"; then
+                echo "::error::Missing R8-required symbol in $APK_SRC: $NEED"
+                exit 1
+              fi
+            done
+          done
+          echo "All R8 reflection constructors and JS bridge methods verified."
       - name: Verify APK signatures & extract public certificate SHA-256
         id: sig
         working-directory: apps/android
