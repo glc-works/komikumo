@@ -17,10 +17,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run core-ts tests, web syntax check & assemble Android web+WASM assets
+      - name: Run core-ts tests, web ESM check, Chrome boot smoke & assemble Android assets
         run: |
           npm test
           npm run check:web
+          npm run smoke:web
           npm run build:android-assets
       - uses: actions/setup-java@v4
         with:

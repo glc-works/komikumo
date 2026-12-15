@@ -31,11 +31,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Run core-ts tests, web syntax check & assemble desktop frontend dist
+      - name: Run core-ts tests, web ESM check & assemble desktop frontend dist
         run: |
           npm test
           npm run check:web
           npm run build:desktop-dist
+      - name: Run headless Chrome boot smoke test
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run smoke:web
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:

@@ -10,6 +10,7 @@
     "build:desktop-dist": "node scripts/assemble-desktop-dist.mjs",
     "build:android-assets": "node scripts/assemble-android-assets.mjs",
     "build:web-pages": "node scripts/build-web-pages.mjs",
-    "check:web": "node scripts/check-web-modules.mjs"
+    "check:web": "node scripts/check-web-modules.mjs",
+    "smoke:web": "node scripts/smoke-browser.mjs"
   }
 }

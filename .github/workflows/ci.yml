@@ -15,7 +15,8 @@ jobs:
           node-version: "22"
       - name: Run core-ts & WASM integration tests
         run: npm test
-      - name: Verify web ESM syntax & desktop dist assembly
+      - name: Verify web ESM linkage, headless Chrome boot & desktop dist assembly
         run: |
           npm run check:web
+          npm run smoke:web
           npm run build:desktop-dist

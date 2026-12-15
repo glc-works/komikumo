@@ -1,0 +1,326 @@
+#!/usr/bin/env node
+/**
+ * Zero-dependency headless Chrome (CDP) boot smoke test for the assembled MSync web+WASM bundle.
+ * Catches broken ES module exports, WASM init failures, frozen Home screens, broken tab navigation,
+ * and mobile horizontal overflow before Android APK, Desktop, or Web releases ship.
+ */
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { assembleAndroidAssets } from "./assemble-android-assets.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, "..");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".wasm": "application/wasm",
+  ".svg": "image/svg+xml; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ico": "image/x-icon",
+};
+
+function findChromeBinary() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    if (fs.existsSync(bin)) return bin;
+  }
+  throw new Error(`No Chrome/Chromium binary found (checked: ${candidates.join(", ")})`);
+}
+
+function startStaticServer(rootDir) {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer((req, res) => {
+      const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
+      let rel = decodeURIComponent(reqUrl.pathname).replace(/^\/+/, "");
+      if (!rel || rel.endsWith("/")) rel += "index.html";
+      const filePath = path.resolve(rootDir, rel);
+      if (!filePath.startsWith(path.resolve(rootDir)) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        res.writeHead(404, { "Content-Type": "text/plain" });
+        res.end("Not found");
+        return;
+      }
+      const ext = path.extname(filePath).toLowerCase();
+      res.writeHead(200, {
+        "Content-Type": MIME_TYPES[ext] || "application/octet-stream",
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(filePath).pipe(res);
+    });
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+function launchChrome(chromeBin, userDataDir) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(
+      chromeBin,
+      [
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--no-first-run",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${userDataDir}`,
+        "about:blank",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+
+    let stderrBuf = "";
+    const timer = setTimeout(() => {
+      proc.kill("SIGKILL");
+      reject(new Error(`Timed out waiting for Chrome DevTools port. stderr:\n${stderrBuf}`));
+    }, 15_000);
+
+    proc.stderr.on("data", (chunk) => {
+      stderrBuf += chunk.toString("utf8");
+      const match = stderrBuf.match(/DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s]+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve({ proc, port: Number(match[2]) });
+      }
+    });
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early with code ${code}. stderr:\n${stderrBuf}`));
+    });
+  });
+}
+
+class CdpSession {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.listeners = new Map();
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.addEventListener("open", resolve, { once: true });
+      this.ws.addEventListener("error", (ev) => reject(new Error(`CDP WS error: ${ev.message || "failed"}`)), {
+        once: true,
+      });
+    });
+    this.ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(`CDP ${msg.error.code}: ${msg.error.message}`));
+        else resolve(msg.result);
+      } else if (msg.method && this.listeners.has(msg.method)) {
+        for (const fn of this.listeners.get(msg.method)) fn(msg.params);
+      }
+    });
+  }
+
+  on(method, fn) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(fn);
+  }
+
+  send(method, params = {}) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send("Runtime.evaluate", {
+      expression,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (res.exceptionDetails) {
+      const text = res.exceptionDetails.exception?.description || res.exceptionDetails.text;
+      throw new Error(`Page evaluation failed: ${text}`);
+    }
+    return res.result?.value;
+  }
+
+  close() {
+    try {
+      this.ws?.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function waitFor(fn, timeoutMs = 12_000, label = "condition") {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const val = await fn();
+    if (val) return val;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out waiting for ${label} after ${timeoutMs}ms`);
+}
+
+async function main() {
+  const startedAt = Date.now();
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "msync-smoke-"));
+  const bundleDir = path.join(tmpRoot, "bundle");
+  const chromeProfile = path.join(tmpRoot, "chrome-profile");
+  fs.mkdirSync(chromeProfile, { recursive: true });
+
+  assembleAndroidAssets(bundleDir);
+  const chromeBin = findChromeBinary();
+  const { server, port: httpPort } = await startStaticServer(bundleDir);
+  let chromeProc = null;
+  let cdp = null;
+
+  try {
+    const launched = await launchChrome(chromeBin, chromeProfile);
+    chromeProc = launched.proc;
+
+    const targets = await (await fetch(`http://127.0.0.1:${launched.port}/json/list`)).json();
+    const pageTarget = targets.find((t) => t.type === "page");
+    if (!pageTarget?.webSocketDebuggerUrl) {
+      throw new Error("Could not find Chrome page target for CDP");
+    }
+
+    cdp = new CdpSession(pageTarget.webSocketDebuggerUrl);
+    await cdp.connect();
+
+    const pageErrors = [];
+    const moduleConsoleErrors = [];
+    cdp.on("Runtime.exceptionThrown", (params) => {
+      const details = params.exceptionDetails || {};
+      pageErrors.push(details.exception?.description || details.text || JSON.stringify(details));
+    });
+    cdp.on("Runtime.consoleAPICalled", (params) => {
+      if (params.type === "error") {
+        const text = (params.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
+        if (!text.includes("msync-api.glcode.id") && !text.includes("ERR_FAILED")) {
+          moduleConsoleErrors.push(text);
+        }
+      }
+    });
+
+    await cdp.send("Page.enable");
+    await cdp.send("Runtime.enable");
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 390,
+      height: 844,
+      deviceScaleFactor: 2,
+      mobile: true,
+    });
+
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${httpPort}/` });
+
+    await waitFor(
+      () =>
+        cdp.eval(
+          `Boolean(document.querySelector("#wasm-dot.ready"))`,
+        ),
+      15_000,
+      "WASM engine ready (#wasm-dot.ready)",
+    );
+
+    if (pageErrors.length > 0) {
+      throw new Error(`Uncaught JS/module errors on boot:\n${pageErrors.join("\n")}`);
+    }
+    if (moduleConsoleErrors.length > 0) {
+      throw new Error(`Unexpected console.error on boot:\n${moduleConsoleErrors.join("\n")}`);
+    }
+
+    const report = await cdp.eval(`(() => {
+      const onboardModal = document.getElementById("modal-onboarding");
+      const modalWasOpen = Boolean(onboardModal?.classList.contains("open"));
+      if (modalWasOpen) {
+        document.getElementById("btn-onboard-skip")?.click();
+      }
+      const homeOnboard = document.getElementById("home-onboarding");
+      const homeVisible = Boolean(homeOnboard && !homeOnboard.hidden && homeOnboard.getBoundingClientRect().height > 40);
+
+      const navChecks = {};
+      for (const view of ["library", "browse", "search", "home"]) {
+        const btn = document.querySelector(\`[data-view="\${view}"]\`);
+        btn?.click();
+        navChecks[view] = {
+          active: Boolean(document.getElementById(\`view-\${view}\`)?.classList.contains("active")),
+          title: document.getElementById("topbar-title")?.textContent?.trim() || "",
+        };
+      }
+
+      document.getElementById("btn-topbar-account")?.click();
+      const accountOpen = Boolean(document.getElementById("modal-account")?.classList.contains("open"));
+
+      const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+      return {
+        modalWasOpen,
+        homeVisible,
+        navChecks,
+        accountOpen,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+        overflow,
+      };
+    })()`);
+
+    if (!report.homeVisible) {
+      throw new Error(`Home screen stayed empty/hidden after boot: ${JSON.stringify(report)}`);
+    }
+    for (const view of ["library", "browse", "search", "home"]) {
+      if (!report.navChecks[view]?.active) {
+        throw new Error(`Bottom navigation failed to activate view '${view}': ${JSON.stringify(report.navChecks)}`);
+      }
+    }
+    if (!report.accountOpen) {
+      throw new Error("Account modal did not open when clicking #btn-topbar-account");
+    }
+    if (report.overflow) {
+      throw new Error(`Horizontal overflow on mobile 390px: scrollWidth=${report.scrollWidth} > innerWidth=${report.innerWidth}`);
+    }
+    if (pageErrors.length > 0) {
+      throw new Error(`Uncaught JS errors during interaction:\n${pageErrors.join("\n")}`);
+    }
+
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    console.log(
+      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal responsive, width ${report.scrollWidth}/${report.innerWidth}px).`,
+    );
+  } finally {
+    cdp?.close();
+    if (chromeProc) {
+      chromeProc.kill("SIGKILL");
+    }
+    server.close();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(`SMOKE FAILED: ${err.message}`);
+  process.exit(1);
+});
