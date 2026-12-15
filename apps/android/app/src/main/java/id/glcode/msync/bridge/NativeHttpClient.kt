@@ -44,6 +44,8 @@ class NativeHttpClient(
         InetAddress.getAllByName(host).toList()
     },
     private val maxResponseBytes: Int = MAX_RESPONSE_BODY_BYTES,
+    private val cookieProvider: ((String) -> String?)? = null,
+    private val cookieSaver: ((String, List<String>) -> Unit)? = null,
 ) {
     private val json = Json {
         ignoreUnknownKeys = true
@@ -131,11 +133,23 @@ class NativeHttpClient(
                 val builder = Request.Builder()
                     .url(currentUrl)
                     .method(currentMethod, requestBody)
+                var hasExplicitCookie = false
                 for ((k, v) in currentHeaders) {
+                    if (k.equals("Cookie", ignoreCase = true)) hasExplicitCookie = true
                     builder.header(k, v)
+                }
+                if (!hasExplicitCookie && cookieProvider != null) {
+                    val sharedCookie = runCatching { cookieProvider.invoke(currentUrl.toString()) }.getOrNull()
+                    if (!sharedCookie.isNullOrBlank()) {
+                        builder.header("Cookie", sharedCookie)
+                    }
                 }
 
                 client.newCall(builder.build()).execute().use { response ->
+                    val setCookies = response.headers("Set-Cookie")
+                    if (setCookies.isNotEmpty() && cookieSaver != null) {
+                        runCatching { cookieSaver.invoke(currentUrl.toString(), setCookies) }
+                    }
                     val status = response.code
                     val location = response.header("Location")
                     if (status in REDIRECT_STATUSES && !location.isNullOrBlank()) {

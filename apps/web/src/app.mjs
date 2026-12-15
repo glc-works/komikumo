@@ -54,6 +54,7 @@ import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
 import { createDownloadManager } from "./modules/downloadManager.mjs";
 import { createSocialManager } from "./modules/socialManager.mjs";
+import { createTrackersManager } from "./modules/trackersManager.mjs";
 import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
 
@@ -74,6 +75,8 @@ const state = {
   libraryLayout: "compact",
   sortBy: "title",
   selectedWorkId: null,
+  selectionMode: false,
+  selectedWorkIds: new Set(),
   selectedTags: new Set(),
   pendingTachibk: null,
   pinBuffer: "",
@@ -232,6 +235,13 @@ function switchView(rawViewId) {
   }
 
   state.activeView = viewId;
+  if (viewId !== "library" && state.selectionMode) {
+    state.selectionMode = false;
+    state.selectedWorkIds.clear();
+  }
+  if ($("library-bulk-bar")) {
+    $("library-bulk-bar").hidden = !(state.selectionMode && viewId === "library");
+  }
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
   const activeViewEl = $(`view-${viewId}`);
   if (activeViewEl) {
@@ -568,6 +578,7 @@ function markNextChapterReadForWork(workId) {
     updatedAt: Date.now(),
   };
   setProgress(profileId, progressMap);
+  appCtx.trackers?.autoSyncChapterProgress?.(work.workId, nextCh);
   renderLibrary();
   if (state.activeView === "home") renderHome();
   if ($("modal-work-detail")?.classList.contains("open") && state.detailWorkId === workId) {
@@ -856,10 +867,11 @@ function renderLibrary() {
     const frag = document.createDocumentFragment();
     for (const work of filtered) {
       const summary = summaries.get(work.workId) || getWorkProgressSummary(work, progressList);
+      const isBulkChecked = state.selectionMode && state.selectedWorkIds.has(work.workId);
       const card = document.createElement("button");
       card.type = "button";
-      card.className = `work-card${work.workId === state.selectedWorkId ? " selected" : ""}`;
-      card.setAttribute("aria-selected", String(work.workId === state.selectedWorkId));
+      card.className = `work-card${work.workId === state.selectedWorkId && !state.selectionMode ? " selected" : ""}${isBulkChecked ? " bulk-selected" : ""}`;
+      card.setAttribute("aria-selected", String(isBulkChecked || work.workId === state.selectedWorkId));
       const bindingsCount = (work.sourceBindings || []).length;
       const safeCoverUrl = sanitizeSafeImageUrl(work.coverUrl);
       const coverHtml = buildCoverInnerHtml({
@@ -874,6 +886,9 @@ function renderLibrary() {
           : summary.status === "completed"
             ? `<span class="work-done-badge" title="Completed">✓</span>`
             : "";
+      const selectBadge = state.selectionMode
+        ? `<span class="work-select-check${isBulkChecked ? " checked" : ""}" aria-hidden="true">${isBulkChecked ? "✓" : ""}</span>`
+        : "";
       const subLine =
         summary.latestNum > 0
           ? `Ch. ${summary.latestNum} · ${summary.status.charAt(0).toUpperCase() + summary.status.slice(1)}`
@@ -882,6 +897,7 @@ function renderLibrary() {
         <div class="work-cover${safeCoverUrl ? " is-loading" : ""}" data-cover-host>
           ${coverHtml}
           ${topBadge}
+          ${selectBadge}
           ${bindingsCount > 1 ? `<span class="work-badge">${bindingsCount} merged</span>` : ""}
           ${safeCoverUrl ? `<div class="work-cover-overlay"><div class="work-overlay-title">${escapeHtml(work.canonicalTitle)}</div></div>` : ""}
         </div>
@@ -890,7 +906,45 @@ function renderLibrary() {
           <div class="work-sub">${escapeHtml(subLine)}</div>
         </div>
       `;
+      let longPressTimer = null;
+      let longPressed = false;
+      const startLongPress = () => {
+        if (state.selectionMode) return;
+        longPressed = false;
+        longPressTimer = setTimeout(() => {
+          longPressed = true;
+          state.selectionMode = true;
+          state.selectedWorkIds.add(work.workId);
+          renderLibrary();
+        }, 450);
+      };
+      const cancelLongPress = () => {
+        if (longPressTimer) {
+          clearTimeout(longPressTimer);
+          longPressTimer = null;
+        }
+      };
+      card.addEventListener("touchstart", startLongPress, { passive: true });
+      card.addEventListener("touchend", cancelLongPress, { passive: true });
+      card.addEventListener("touchmove", cancelLongPress, { passive: true });
+      card.addEventListener("touchcancel", cancelLongPress, { passive: true });
+      card.addEventListener("contextmenu", (ev) => {
+        ev.preventDefault();
+        state.selectionMode = true;
+        state.selectedWorkIds.add(work.workId);
+        renderLibrary();
+      });
       card.addEventListener("click", () => {
+        if (longPressed) {
+          longPressed = false;
+          return;
+        }
+        if (state.selectionMode) {
+          if (state.selectedWorkIds.has(work.workId)) state.selectedWorkIds.delete(work.workId);
+          else state.selectedWorkIds.add(work.workId);
+          renderLibrary();
+          return;
+        }
         state.selectedWorkId = work.workId;
         if (isCompactScreen) {
           openWorkDetail(work, { autoLoadChapters: true });
@@ -898,11 +952,27 @@ function renderLibrary() {
           renderLibrary();
         }
       });
-      card.addEventListener("dblclick", () => openWorkDetail(work, { autoLoadChapters: true }));
+      card.addEventListener("dblclick", () => {
+        if (!state.selectionMode) openWorkDetail(work, { autoLoadChapters: true });
+      });
       frag.appendChild(card);
     }
     grid.appendChild(frag);
     observeLazyCovers(grid);
+  }
+
+  const bulkBar = $("library-bulk-bar");
+  const selectBtn = $("btn-toggle-select");
+  if (selectBtn) {
+    selectBtn.classList.toggle("active", Boolean(state.selectionMode));
+    selectBtn.setAttribute("aria-pressed", String(Boolean(state.selectionMode)));
+  }
+  if (bulkBar) {
+    const showBulk = Boolean(state.selectionMode) && state.activeView === "library";
+    bulkBar.hidden = !showBulk;
+    if ($("bulk-selected-count")) {
+      $("bulk-selected-count").textContent = `${state.selectedWorkIds.size} selected`;
+    }
   }
 
   const selectedWork = filtered.find((w) => w.workId === state.selectedWorkId) || null;
@@ -1939,54 +2009,7 @@ function openWorkDetail(work, { autoLoadChapters = false } = {}) {
     tagsEl.appendChild(b);
   }
 
-  const trackersWrap = $("detail-trackers-wrap");
-  const trackersList = $("detail-trackers-list");
-  if (trackersWrap && trackersList) {
-    const TRACKER_NAMES = {
-      1: "MyAnimeList",
-      2: "AniList",
-      3: "Kitsu",
-      4: "Shikimori",
-      5: "Bangumi",
-      6: "Komga",
-      7: "MangaUpdates",
-      8: "Kavita",
-      9: "Suwayomi",
-    };
-    const bindingUrls = new Set((work.sourceBindings || []).map((b) => String(b?.url || "")).filter(Boolean));
-    const allTracks = Object.values(loadProfileTracks(profileId) || {});
-    const matchingTracks = allTracks.filter(
-      (tr) =>
-        tr &&
-        !tr.deleted &&
-        (tr.workId === work.workId || (tr.manga?.url && bindingUrls.has(String(tr.manga.url)))),
-    );
-    trackersList.innerHTML = "";
-    trackersWrap.hidden = matchingTracks.length === 0;
-    for (const tr of matchingTracks) {
-      const label = TRACKER_NAMES[Number(tr.trackerId)] || `Tracker #${tr.trackerId}`;
-      const chText =
-        Number(tr.totalChapters) > 0
-          ? `Ch. ${Number(tr.lastChapterRead) || 0} / ${Number(tr.totalChapters)}`
-          : `Ch. ${Number(tr.lastChapterRead) || 0}`;
-      const scoreBadge = Number(tr.score) > 0 ? `<span class="tag-badge sage">★ ${Number(tr.score)}</span>` : "";
-      const rawUrl = String(tr.remoteUrl || "").trim();
-      const safeUrl = /^https:\/\//i.test(rawUrl) ? rawUrl : "";
-      const row = document.createElement("div");
-      row.className = "profile-item";
-      row.innerHTML = `
-        <div style="min-width:0;">
-          <div style="font-weight:600; font-size:13px;">${escapeHtml(label)}</div>
-          <div class="muted" style="font-size:12px;">${escapeHtml(chText)}${tr.title ? ` · ${escapeHtml(tr.title)}` : ""}</div>
-        </div>
-        <div class="row" style="gap:6px;">
-          ${scoreBadge}
-          ${safeUrl ? `<a class="btn btn-sm btn-ghost" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" title="Open on ${escapeHtml(label)}">↗</a>` : ""}
-        </div>
-      `;
-      trackersList.appendChild(row);
-    }
-  }
+  appCtx.trackers?.renderWorkTrackersPanel?.(work);
 
   $("detail-bindings").textContent = JSON.stringify(work.sourceBindings || [], null, 2);
 
@@ -2263,6 +2286,8 @@ function renderVault() {
 function onActiveProfileChanged() {
   state.searchQuery = "";
   state.selectedCategory = "";
+  state.selectionMode = false;
+  state.selectedWorkIds.clear();
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
@@ -2276,6 +2301,7 @@ function onActiveProfileChanged() {
   renderOfflineCbzShelf();
   renderPortablePluginsPanel();
   if (typeof downloads !== "undefined") downloads.refreshOfflineIndex();
+  if (typeof trackers !== "undefined") trackers.renderTrackerIntegrationsPanel();
 }
 
 function lockToSafeProfile() {
@@ -2487,11 +2513,13 @@ const social = createSocialManager({
   ...appCtx,
   startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
 });
+const trackers = createTrackersManager(appCtx);
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
 appCtx.downloads = downloads;
 appCtx.social = social;
+appCtx.trackers = trackers;
 
 const {
   openCbzBytes,
@@ -3385,6 +3413,9 @@ function bindEvents() {
   $("reader-tap-zone")?.addEventListener("change", (ev) => {
     saveAndApplyReaderPrefs({ tapZone: ev.target.value });
   });
+  $("reader-spread-offset")?.addEventListener("change", (ev) => {
+    saveAndApplyReaderPrefs({ skipFirstPageInSpread: Boolean(ev.target.checked) });
+  });
   $("reader-crop")?.addEventListener("change", (ev) => {
     saveAndApplyReaderPrefs({ autoCropMargins: Boolean(ev.target.checked) });
   });
@@ -3400,6 +3431,134 @@ function bindEvents() {
   $("btn-reader-next-ch")?.addEventListener("click", () => {
     openQueuedChapter(state.reader.chapterQueueIndex + 1);
   });
+
+  // Library multi-select bulk actions
+  const exitSelectionMode = () => {
+    state.selectionMode = false;
+    state.selectedWorkIds.clear();
+    renderLibrary();
+  };
+  $("btn-toggle-select")?.addEventListener("click", () => {
+    state.selectionMode = !state.selectionMode;
+    if (!state.selectionMode) state.selectedWorkIds.clear();
+    renderLibrary();
+  });
+  $("btn-bulk-cancel")?.addEventListener("click", exitSelectionMode);
+  $("btn-bulk-select-all")?.addEventListener("click", () => {
+    const works = getLibrary();
+    if (state.selectedWorkIds.size >= works.length) {
+      state.selectedWorkIds.clear();
+    } else {
+      for (const w of works) state.selectedWorkIds.add(w.workId);
+    }
+    renderLibrary();
+  });
+  $("btn-bulk-category")?.addEventListener("click", () => {
+    const ids = Array.from(state.selectedWorkIds);
+    if (!ids.length) return;
+    const catName = window.prompt(`Assign category to ${ids.length} selected title(s):`, "");
+    const clean = String(catName || "").trim();
+    if (!clean) return;
+    const idSet = new Set(ids);
+    const now = Date.now();
+    const updated = getLibrary().map((w) => {
+      if (!idSet.has(w.workId)) return w;
+      const cats = Array.from(new Set([...(w.categories || []), clean]));
+      return { ...w, categories: cats, categoriesUpdatedTs: now };
+    });
+    setLibrary(updated);
+    exitSelectionMode();
+    showToast(`Assigned "${clean}" to ${ids.length} title(s)`);
+  });
+  $("btn-bulk-mark-read")?.addEventListener("click", () => {
+    const ids = Array.from(state.selectedWorkIds);
+    if (!ids.length) return;
+    for (const id of ids) {
+      markNextChapterReadForWork(id);
+    }
+    exitSelectionMode();
+    showToast(`Marked next chapter read on ${ids.length} title(s)`);
+  });
+  $("btn-bulk-delete")?.addEventListener("click", () => {
+    const ids = Array.from(state.selectedWorkIds);
+    if (!ids.length) return;
+    if (!window.confirm(`Remove ${ids.length} selected title(s) from this profile?`)) return;
+    const idSet = new Set(ids);
+    setLibrary(getLibrary().filter((w) => !idSet.has(w.workId)));
+    exitSelectionMode();
+    renderHome();
+    showToast(`Removed ${ids.length} title(s)`);
+  });
+
+  // Native-feeling swipe-to-dismiss gesture for all bottom sheets
+  document.querySelectorAll(".backdrop.backdrop-sheet").forEach((backdrop) => {
+    const sheet = backdrop.querySelector(".modal");
+    if (!sheet) return;
+    let startY = 0;
+    let startTs = 0;
+    let dragging = false;
+    let currentDy = 0;
+
+    sheet.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (ev.touches.length !== 1 || !backdrop.classList.contains("open")) return;
+        const onHandle = Boolean(ev.target.closest(".sheet-handle, .detail-hero, .account-header"));
+        if (!onHandle && sheet.scrollTop > 2) return;
+        startY = ev.touches[0].clientY;
+        startTs = Date.now();
+        dragging = true;
+        currentDy = 0;
+      },
+      { passive: true },
+    );
+
+    sheet.addEventListener(
+      "touchmove",
+      (ev) => {
+        if (!dragging || ev.touches.length !== 1) return;
+        const dy = ev.touches[0].clientY - startY;
+        if (dy <= 0 || sheet.scrollTop > 2) {
+          if (currentDy > 0) {
+            currentDy = 0;
+            sheet.style.transform = "";
+            backdrop.style.opacity = "";
+          }
+          return;
+        }
+        if (dy > 8) {
+          ev.preventDefault();
+          currentDy = dy;
+          sheet.style.transition = "none";
+          sheet.style.transform = `translateY(${dy.toFixed(1)}px)`;
+          backdrop.style.opacity = String(Math.max(0.25, 1 - dy / 420));
+        }
+      },
+      { passive: false },
+    );
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      const elapsed = Math.max(1, Date.now() - startTs);
+      const velocity = currentDy / elapsed;
+      sheet.style.transition = "";
+      backdrop.style.opacity = "";
+      if (currentDy >= 96 || (currentDy >= 36 && velocity > 0.55)) {
+        backdrop.classList.remove("open");
+        setTimeout(() => {
+          sheet.style.transform = "";
+        }, 280);
+      } else {
+        sheet.style.transform = "";
+      }
+      currentDy = 0;
+    };
+    sheet.addEventListener("touchend", endDrag, { passive: true });
+    sheet.addEventListener("touchcancel", endDrag, { passive: true });
+  });
+
+  trackers.bindEvents();
 
   // Download Queue & floating status bar events
   const dlQueueModal = $("modal-download-queue");

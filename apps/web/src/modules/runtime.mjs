@@ -206,6 +206,41 @@ export function invokeAndroidApkExt(action, payload = {}, timeoutMs = 60000) {
   });
 }
 
+const pendingAndroidCfSolvers = new Map();
+let androidCfSeq = 0;
+
+export function isAndroidCloudflareSolverSupported() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      typeof window.__MSYNC_ANDROID_BRIDGE__?.openCloudflareSolver === "function",
+  );
+}
+
+export function openAndroidCloudflareSolver(url) {
+  if (!isAndroidCloudflareSolverSupported()) {
+    return Promise.reject(new Error("Interactive Cloudflare WebView solver is available in MSync Android."));
+  }
+  if (typeof window.__MSYNC_ANDROID_CF_RESOLVE__ !== "function") {
+    window.__MSYNC_ANDROID_CF_RESOLVE__ = (reqId, ok, message) => {
+      const entry = pendingAndroidCfSolvers.get(reqId);
+      if (!entry) return;
+      pendingAndroidCfSolvers.delete(reqId);
+      if (ok) entry.resolve(String(message || "Solved"));
+      else entry.reject(new Error(String(message || "Cancelled")));
+    };
+  }
+  const reqId = `cf_${++androidCfSeq}_${Date.now().toString(36)}`;
+  return new Promise((resolve, reject) => {
+    pendingAndroidCfSolvers.set(reqId, { resolve, reject });
+    try {
+      window.__MSYNC_ANDROID_BRIDGE__.openCloudflareSolver(reqId, String(url || ""));
+    } catch (err) {
+      pendingAndroidCfSolvers.delete(reqId);
+      reject(err);
+    }
+  });
+}
+
 export function isNativeAndroidRuntime() {
   return Boolean(
     typeof window !== "undefined" &&

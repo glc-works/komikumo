@@ -186,6 +186,15 @@ export function saveProfileTracks(profileId, tracks) {
   writeJson(`msync.v1.profile.${profileId}.tracks`, tracks && typeof tracks === "object" ? tracks : {});
 }
 
+export function loadProfileTrackerAuth(profileId) {
+  const map = readJson(`msync.v1.profile.${profileId}.trackerAuthLocal`, {});
+  return map && typeof map === "object" && !Array.isArray(map) ? map : {};
+}
+
+export function saveProfileTrackerAuth(profileId, authMap) {
+  writeJson(`msync.v1.profile.${profileId}.trackerAuthLocal`, authMap && typeof authMap === "object" ? authMap : {});
+}
+
 export function loadCorsRelayConfig() {
   const cfg = readJson("msync.v1.corsRelay", { enabled: false, url: "", token: "", updatedAtMs: 0 });
   return {

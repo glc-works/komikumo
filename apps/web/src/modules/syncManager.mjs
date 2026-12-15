@@ -150,6 +150,24 @@ export function createSyncManager(ctx) {
     if (advDetails && isGlcConnected) {
       advDetails.open = false;
     }
+    try {
+      const bridge = window.__MSYNC_ANDROID_BRIDGE__;
+      if (typeof bridge?.configureBackgroundSync === "function") {
+        const enabled = Boolean(cfg?.baseUrl && (cfg?.password || cfg?.username) && (cfg?.backend === "glc" || cfg?.backend === "webdav"));
+        bridge.configureBackgroundSync(
+          JSON.stringify({
+            enabled,
+            baseUrl: enabled ? String(cfg.baseUrl || "") : "",
+            authHeader: enabled ? buildWebdavAuthHeader(cfg) : "",
+            devicesPrefix: state.session?.activeSyncDevicesPrefix || "devices",
+            localDeviceId: state.deviceId || "",
+            lastKnownSyncMs: Number(cfg?.lastSyncedAtMs || lastPullAtMs || 0),
+          }),
+        );
+      }
+    } catch {
+      // ignore outside Android
+    }
   }
 
   async function startGlcOAuthSignIn(opts = {}) {
@@ -605,6 +623,42 @@ export function createSyncManager(ctx) {
         type: "PORTABLE_REPO_DELETE",
         portableRepoUrl: cleanUrl,
       });
+    }
+
+    const localTracks = loadProfileTracks(profileId);
+    for (const tr of Object.values(localTracks || {})) {
+      if (!tr || !tr.trackerId || !tr.manga?.url) continue;
+      const ts = Number(tr.updatedAtMs) || now;
+      seq += 1;
+      if (tr.deleted) {
+        ops.push({
+          opId: `op_track_del_${ts}_${seq}`,
+          deviceId: state.deviceId,
+          seq,
+          timestamp: ts,
+          type: "TRACK_DELETE",
+          manga: { source: Number(tr.manga.source) || 0, url: String(tr.manga.url) },
+          trackerId: Number(tr.trackerId),
+          remoteId: Number(tr.remoteId) || 0,
+        });
+      } else {
+        ops.push({
+          opId: `op_track_${ts}_${seq}`,
+          deviceId: state.deviceId,
+          seq,
+          timestamp: ts,
+          type: "TRACK_UPSERT",
+          manga: { source: Number(tr.manga.source) || 0, url: String(tr.manga.url) },
+          trackerId: Number(tr.trackerId),
+          remoteId: Number(tr.remoteId) || 0,
+          trackTitle: String(tr.title || ""),
+          lastChapterRead: Number(tr.lastChapterRead) || 0,
+          totalChapters: Number(tr.totalChapters) || 0,
+          trackStatus: Number(tr.status) || 1,
+          score: Number(tr.score) || 0,
+          remoteUrl: String(tr.remoteUrl || ""),
+        });
+      }
     }
 
     return ops;

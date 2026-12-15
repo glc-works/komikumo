@@ -3,7 +3,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { MsyncSyncClient } from "../src/index.mjs";
+import {
+  AniListTrackerClient,
+  MsyncSyncClient,
+  MyAnimeListTrackerClient,
+  TRACKER_ID_ANILIST,
+  TRACKER_ID_MAL,
+  TRACKER_STATUS,
+} from "../src/index.mjs";
+import {
+  computeReaderOverlayStyle,
+  computeSpreadSlice,
+  resolveTapAction,
+} from "../../../apps/web/src/readerPrefs.mjs";
 import {
   base64ToBytes,
   bindingKey,
@@ -38,6 +50,115 @@ test("web runtime helpers escape HTML, sanitize image URLs, and sort naturally",
     bindingKey({ provider: "suwayomi", sourceId: 7, mangaId: 42, url: "/m/42" }),
     "suwayomi|7|42||/m/42",
   );
+});
+
+test("readerPrefs computes dual-page LTR/RTL cover-offset spreads and grayscale/invert filters", () => {
+  assert.deepEqual(
+    computeSpreadSlice({ totalPages: 5, pageIndex: 0, mode: "double", skipFirstPageInSpread: true }),
+    { indices: [0], nextIndex: 1, prevIndex: 0, isLastSpread: false },
+  );
+  assert.deepEqual(
+    computeSpreadSlice({ totalPages: 5, pageIndex: 1, mode: "double", skipFirstPageInSpread: true }),
+    { indices: [2, 1], nextIndex: 3, prevIndex: 0, isLastSpread: false },
+  );
+  assert.deepEqual(
+    computeSpreadSlice({ totalPages: 5, pageIndex: 1, mode: "double_ltr", skipFirstPageInSpread: true }),
+    { indices: [1, 2], nextIndex: 3, prevIndex: 0, isLastSpread: false },
+  );
+  assert.deepEqual(
+    computeSpreadSlice({ totalPages: 4, pageIndex: 2, mode: "double_ltr", skipFirstPageInSpread: false }),
+    { indices: [2, 3], nextIndex: 3, prevIndex: 0, isLastSpread: true },
+  );
+  assert.equal(resolveTapAction({ tapZone: "default", mode: "double_ltr", relX: 0.8 }), "next");
+  assert.equal(resolveTapAction({ tapZone: "default", mode: "double", relX: 0.8 }), "prev");
+  assert.equal(computeReaderOverlayStyle({ tint: "grayscale" }).cssFilter, "grayscale(1)");
+  assert.equal(computeReaderOverlayStyle({ tint: "invert" }).cssFilter, "invert(1) hue-rotate(180deg)");
+});
+
+test("AniList and MyAnimeList 2-way tracker clients search and push progress cleanly", async () => {
+  const alCalls = [];
+  const al = new AniListTrackerClient({
+    accessToken: "al_tok",
+    httpFetch: async (url, init) => {
+      alCalls.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+      if (init.body.includes("Viewer")) {
+        return { ok: true, status: 200, json: async () => ({ data: { Viewer: { id: 7, name: "dexa" } } }) };
+      }
+      if (init.body.includes("SaveMediaListEntry")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            data: { SaveMediaListEntry: { id: 99, status: "CURRENT", progress: 33, score: 8.5 } },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: {
+            Page: {
+              media: [
+                {
+                  id: 12345,
+                  siteUrl: "https://anilist.co/manga/12345",
+                  chapters: 120,
+                  title: { userPreferred: "Absolute Regression" },
+                  mediaListEntry: { status: "CURRENT", progress: 32, score: 8 },
+                },
+              ],
+            },
+          },
+        }),
+      };
+    },
+  });
+  const viewer = await al.getViewer();
+  assert.equal(viewer.username, "dexa");
+  const hits = await al.searchManga("Absolute Regression");
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].trackerId, TRACKER_ID_ANILIST);
+  assert.equal(hits[0].lastChapterRead, 32);
+  const pushedAl = await al.updateProgress({
+    remoteId: 12345,
+    lastChapterRead: 33,
+    status: TRACKER_STATUS.READING,
+    score: 8.5,
+  });
+  assert.equal(pushedAl.lastChapterRead, 33);
+  assert.equal(alCalls[0].auth, "Bearer al_tok");
+
+  const malCalls = [];
+  const mal = new MyAnimeListTrackerClient({
+    accessToken: "mal_tok",
+    httpFetch: async (url, init) => {
+      malCalls.push({ url, method: init.method, body: init.body });
+      if (url.includes("/users/@me")) {
+        return { ok: true, status: 200, json: async () => ({ id: 42, name: "dexa_mal" }) };
+      }
+      if (init.method === "PUT") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ status: "reading", num_chapters_read: 34, score: 9 }),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [{ node: { id: 555, title: "Ao Ashi", num_chapters: 390, my_list_status: { status: "reading", num_chapters_read: 100, score: 9 } } }],
+        }),
+      };
+    },
+  });
+  assert.equal((await mal.getViewer()).username, "dexa_mal");
+  const malHits = await mal.searchManga("Ao Ashi");
+  assert.equal(malHits[0].trackerId, TRACKER_ID_MAL);
+  const pushedMal = await mal.updateProgress({ remoteId: 555, lastChapterRead: 34, status: TRACKER_STATUS.READING, score: 9 });
+  assert.equal(pushedMal.lastChapterRead, 34);
+  assert.match(malCalls.find((c) => c.method === "PUT").body, /num_chapters_read=34/);
 });
 
 test("coverLoader generates lazy cover markup with empty alt and validates image payloads", () => {
@@ -114,6 +235,7 @@ test("assembleDesktopDist bundles apps/web and packages/core-ts together for Tau
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "app.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "runtime.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "coverLoader.mjs")));
+    assert.ok(fs.existsSync(path.join(tmpOut, "apps", "web", "src", "modules", "trackersManager.mjs")));
     assert.ok(fs.existsSync(path.join(tmpOut, "packages", "core-ts", "src", "index.mjs")));
   } finally {
     fs.rmSync(tmpOut, { recursive: true, force: true });

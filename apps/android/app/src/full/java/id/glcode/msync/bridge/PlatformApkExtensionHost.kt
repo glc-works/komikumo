@@ -10,10 +10,20 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
+import androidx.preference.CheckBoxPreference
+import androidx.preference.EditTextPreference
+import androidx.preference.ListPreference
+import androidx.preference.MultiSelectListPreference
+import androidx.preference.PreferenceCategory
+import androidx.preference.PreferenceGroup
+import androidx.preference.PreferenceManager
+import androidx.preference.SwitchPreferenceCompat
+import androidx.preference.TwoStatePreference
 import dalvik.system.DelegateLastClassLoader
 import dalvik.system.PathClassLoader
 import eu.kanade.tachiyomi.network.NetworkHelper
 import eu.kanade.tachiyomi.source.CatalogueSource
+import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.Page
@@ -28,7 +38,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.addSingleton
@@ -46,6 +58,27 @@ private data class InstalledApkSourceDto(
     val supportsLatest: Boolean,
     val baseUrl: String = "",
     val pkgName: String,
+    val isConfigurable: Boolean = false,
+)
+
+@Serializable
+private data class SourcePrefItemDto(
+    val key: String,
+    val type: String, // "switch" | "list" | "text" | "multiselect"
+    val title: String,
+    val summary: String = "",
+    val boolValue: Boolean = false,
+    val stringValue: String = "",
+    val stringSetValue: List<String> = emptyList(),
+    val entries: List<String> = emptyList(),
+    val entryValues: List<String> = emptyList(),
+)
+
+@Serializable
+private data class SourcePrefsResponseDto(
+    val sourceId: String,
+    val sourceName: String,
+    val prefs: List<SourcePrefItemDto>,
 )
 
 @Serializable
@@ -315,8 +348,144 @@ class PlatformApkExtensionHost(
                 val imageResp = fetchSourceImage(source, imageUrl)
                 json.encodeToString(ImageResponseDto.serializer(), imageResp)
             }
+            "getSourcePreferences" -> {
+                val source = requireSource(payload.str("sourceId"))
+                val resp = readSourcePreferences(source)
+                json.encodeToString(SourcePrefsResponseDto.serializer(), resp)
+            }
+            "setSourcePreference" -> {
+                val source = requireSource(payload.str("sourceId"))
+                val key = payload.str("key")
+                val type = payload.str("type")
+                writeSourcePreference(source, key, type, payload)
+                json.encodeToString(StatusResponseDto.serializer(), StatusResponseDto(ok = true, message = "Saved"))
+            }
             else -> throw IllegalArgumentException("Unknown APK extension action: $action")
         }
+    }
+
+    @android.annotation.SuppressLint("RestrictedApi")
+    private suspend fun readSourcePreferences(source: Source): SourcePrefsResponseDto {
+        if (source !is ConfigurableSource) {
+            return SourcePrefsResponseDto(
+                sourceId = source.id.toString(),
+                sourceName = source.name,
+                prefs = emptyList(),
+            )
+        }
+        val prefName = "source_${source.id}"
+        val sourcePrefs = appContext.getSharedPreferences(prefName, Context.MODE_PRIVATE)
+        val items = withContext(Dispatchers.Main) {
+            val pm = PreferenceManager(appContext).apply {
+                sharedPreferencesName = prefName
+            }
+            val screen = pm.createPreferenceScreen(appContext)
+            source.setupPreferenceScreen(screen)
+            val collected = mutableListOf<SourcePrefItemDto>()
+            fun collect(group: PreferenceGroup) {
+                for (i in 0 until group.preferenceCount) {
+                    val p = group.getPreference(i)
+                    if (p is PreferenceCategory) {
+                        collect(p)
+                        continue
+                    }
+                    val key = p.key ?: continue
+                    val title = p.title?.toString()?.ifBlank { key } ?: key
+                    val summary = p.summary?.toString() ?: ""
+                    when (p) {
+                        is SwitchPreferenceCompat, is CheckBoxPreference, is TwoStatePreference -> {
+                            val current = if (sourcePrefs.contains(key)) {
+                                sourcePrefs.getBoolean(key, false)
+                            } else {
+                                (p as? TwoStatePreference)?.isChecked ?: false
+                            }
+                            collected.add(
+                                SourcePrefItemDto(
+                                    key = key,
+                                    type = "switch",
+                                    title = title,
+                                    summary = summary,
+                                    boolValue = current,
+                                ),
+                            )
+                        }
+                        is ListPreference -> {
+                            val entries = p.entries?.map { it.toString() } ?: emptyList()
+                            val values = p.entryValues?.map { it.toString() } ?: emptyList()
+                            val current = sourcePrefs.getString(key, p.value ?: values.firstOrNull().orEmpty()) ?: ""
+                            collected.add(
+                                SourcePrefItemDto(
+                                    key = key,
+                                    type = "list",
+                                    title = title,
+                                    summary = summary,
+                                    stringValue = current,
+                                    entries = entries,
+                                    entryValues = values,
+                                ),
+                            )
+                        }
+                        is MultiSelectListPreference -> {
+                            val entries = p.entries?.map { it.toString() } ?: emptyList()
+                            val values = p.entryValues?.map { it.toString() } ?: emptyList()
+                            val current = sourcePrefs.getStringSet(key, p.values)?.toList() ?: emptyList()
+                            collected.add(
+                                SourcePrefItemDto(
+                                    key = key,
+                                    type = "multiselect",
+                                    title = title,
+                                    summary = summary,
+                                    stringSetValue = current,
+                                    entries = entries,
+                                    entryValues = values,
+                                ),
+                            )
+                        }
+                        is EditTextPreference -> {
+                            val current = sourcePrefs.getString(key, p.text ?: "") ?: ""
+                            collected.add(
+                                SourcePrefItemDto(
+                                    key = key,
+                                    type = "text",
+                                    title = title,
+                                    summary = summary,
+                                    stringValue = current,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            collect(screen)
+            collected
+        }
+        return SourcePrefsResponseDto(
+            sourceId = source.id.toString(),
+            sourceName = source.name,
+            prefs = items,
+        )
+    }
+
+    private fun writeSourcePreference(source: Source, key: String, type: String, payload: JsonObject) {
+        val prefName = "source_${source.id}"
+        val editor = appContext.getSharedPreferences(prefName, Context.MODE_PRIVATE).edit()
+        when (type) {
+            "switch" -> {
+                val boolVal = payload["boolValue"]?.jsonPrimitive?.booleanOrNull ?: false
+                editor.putBoolean(key, boolVal)
+            }
+            "multiselect" -> {
+                val values = payload["stringSetValue"]?.jsonArray?.mapNotNull {
+                    runCatching { it.jsonPrimitive.content }.getOrNull()
+                }?.toSet() ?: emptySet()
+                editor.putStringSet(key, values)
+            }
+            else -> {
+                val strVal = payload["stringValue"]?.jsonPrimitive?.content ?: ""
+                editor.putString(key, strVal)
+            }
+        }
+        editor.apply()
     }
 
     private fun getRepos(): List<String> {
@@ -600,6 +769,7 @@ class PlatformApkExtensionHost(
                     supportsLatest = src.supportsLatest,
                     baseUrl = (src as? HttpSource)?.baseUrl ?: "",
                     pkgName = pkgName,
+                    isConfigurable = src is ConfigurableSource,
                 )
             }
 

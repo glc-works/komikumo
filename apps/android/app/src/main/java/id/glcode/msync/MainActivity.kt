@@ -50,7 +50,22 @@ import java.util.Base64
 class MainActivity : ComponentActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
-    private val nativeHttp = NativeHttpClient()
+    private val nativeHttp: NativeHttpClient by lazy {
+        NativeHttpClient(
+            cookieProvider = { url ->
+                runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+            },
+            cookieSaver = { url, setCookies ->
+                runCatching {
+                    val cm = CookieManager.getInstance()
+                    for (cookie in setCookies) {
+                        cm.setCookie(url, cookie)
+                    }
+                    cm.flush()
+                }
+            },
+        )
+    }
     private val apkExtHost: ApkExtensionHost by lazy { PlatformApkExtensionHost(this, nativeHttp) }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
@@ -608,6 +623,26 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun openCloudflareSolver(reqId: String, targetUrl: String) {
+            val clean = targetUrl.trim()
+            if (!clean.startsWith("https://", ignoreCase = true) && !clean.startsWith("http://", ignoreCase = true)) {
+                resolveCloudflareSolver(reqId, false, "Only http/https URLs are supported")
+                return
+            }
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                showCloudflareSolverDialog(reqId, clean)
+            }
+        }
+
+        @JavascriptInterface
+        fun configureBackgroundSync(configJson: String) {
+            runCatching {
+                SyncBackgroundWorker.configure(this@MainActivity, configJson)
+            }
+        }
+
+        @JavascriptInterface
         fun openExternalUrl(url: String) {
             runOnUiThread {
                 openExternalUri(url)
@@ -615,8 +650,79 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun resolveCloudflareSolver(reqId: String, ok: Boolean, message: String) {
+        if (isDestroyed || isFinishing || !::webView.isInitialized) return
+        val jsCall = "window.__MSYNC_ANDROID_CF_RESOLVE__ && window.__MSYNC_ANDROID_CF_RESOLVE__(${
+            JSONObject.quote(reqId)
+        }, $ok, ${JSONObject.quote(message)});"
+        runOnUiThread {
+            if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+                webView.evaluateJavascript(jsCall, null)
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun showCloudflareSolverDialog(reqId: String, targetUrl: String) {
+        var settled = false
+        val solverWebView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.68f).toInt(),
+            )
+            with(settings) {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                userAgentString = DEFAULT_SOLVER_UA
+            }
+            val cm = CookieManager.getInstance()
+            cm.setAcceptCookie(true)
+            cm.setAcceptThirdPartyCookies(this, true)
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    CookieManager.getInstance().flush()
+                }
+            }
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Verify in WebView")
+            .setView(solverWebView)
+            .setPositiveButton("Done · Retry") { d, _ ->
+                CookieManager.getInstance().flush()
+                if (!settled) {
+                    settled = true
+                    resolveCloudflareSolver(reqId, true, "Cookies updated")
+                }
+                d.dismiss()
+            }
+            .setNegativeButton("Cancel") { d, _ ->
+                if (!settled) {
+                    settled = true
+                    resolveCloudflareSolver(reqId, false, "Cancelled")
+                }
+                d.dismiss()
+            }
+            .setOnDismissListener {
+                CookieManager.getInstance().flush()
+                runCatching { solverWebView.destroy() }
+                if (!settled) {
+                    settled = true
+                    resolveCloudflareSolver(reqId, true, "Closed")
+                }
+            }
+            .create()
+
+        dialog.show()
+        solverWebView.loadUrl(targetUrl)
+    }
+
     companion object {
         private val DARK_BG = Color.parseColor("#0F1116")
         private val LIGHT_BG = Color.parseColor("#F5F6F8")
+        private const val DEFAULT_SOLVER_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }

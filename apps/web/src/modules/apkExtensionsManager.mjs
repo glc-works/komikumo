@@ -2,8 +2,10 @@ import {
   base64ToBytes,
   escapeHtml,
   invokeAndroidApkExt,
+  isAndroidCloudflareSolverSupported,
   isApkExtensionsOptedIn,
   isApkExtensionsSupported,
+  openAndroidCloudflareSolver,
   sanitizeSafeImageUrl,
   setApkExtensionsOptedIn,
 } from "./runtime.mjs";
@@ -164,14 +166,21 @@ export function createApkExtensionsManager(ctx) {
       const row = document.createElement("div");
       row.className = "profile-item";
       const badge = ext.isShared ? "Shared App" : "Private";
+      const configurableSrc = (ext.sources || []).find((s) => s?.isConfigurable);
       row.innerHTML = `
         <div style="min-width:0; flex:1;">
           <div style="font-weight:600; font-size:13px;">${escapeHtml(ext.name)} <span class="tag-badge">${escapeHtml(badge)}</span> ${ext.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
           <div class="muted mono" style="font-size:11.5px;">${escapeHtml(ext.pkgName)} · v${escapeHtml(ext.versionName || "?")} · ${ext.sources?.length || 0} source(s)</div>
           ${ext.error ? `<div style="color:var(--accent); font-size:11.5px; margin-top:2px;">${escapeHtml(ext.error)}</div>` : ""}
         </div>
-        ${ext.isShared ? "" : `<button class="btn btn-sm btn-ghost" type="button" data-apk-uninstall="1">Remove</button>`}
+        <div class="row" style="gap:6px; flex-shrink:0;">
+          ${configurableSrc ? `<button class="btn btn-sm" type="button" data-apk-prefs="1" title="Source settings">⚙</button>` : ""}
+          ${ext.isShared ? "" : `<button class="btn btn-sm btn-ghost" type="button" data-apk-uninstall="1">Remove</button>`}
+        </div>
       `;
+      row.querySelector("[data-apk-prefs]")?.addEventListener("click", () => {
+        if (configurableSrc) void openApkSourcePreferences(configurableSrc);
+      });
       const uninstallBtn = row.querySelector("[data-apk-uninstall]");
       if (uninstallBtn) {
         uninstallBtn.addEventListener("click", async () => {
@@ -185,6 +194,135 @@ export function createApkExtensionsManager(ctx) {
         });
       }
       listEl.appendChild(row);
+    }
+  }
+
+  async function openApkSourcePreferences(src) {
+    const modal = $("modal-apk-source-prefs");
+    const listEl = $("apk-prefs-list");
+    if (!modal || !listEl) return;
+    if ($("apk-prefs-title")) $("apk-prefs-title").textContent = `${src.name} Settings`;
+    if ($("apk-prefs-sub")) $("apk-prefs-sub").textContent = src.baseUrl || src.pkgName || "";
+    listEl.innerHTML = `<div class="muted" style="font-size:13px;">Loading source preferences…</div>`;
+    modal.classList.add("open");
+
+    try {
+      const res = await invokeAndroidApkExt("getSourcePreferences", { sourceId: String(src.id) });
+      const items = Array.isArray(res?.prefs) ? res.prefs : [];
+      listEl.innerHTML = "";
+      if (!items.length) {
+        listEl.innerHTML = `<div class="muted" style="font-size:13px;">This source does not expose any configurable preferences.</div>`;
+        return;
+      }
+      for (const item of items) {
+        const box = document.createElement("div");
+        box.className = "panel stack";
+        box.style.cssText = "padding:10px 12px; gap:6px;";
+        if (item.type === "switch") {
+          box.innerHTML = `
+            <label class="row-between" style="cursor:pointer; gap:10px;">
+              <div style="min-width:0;">
+                <strong style="font-size:13.5px; display:block;">${escapeHtml(item.title)}</strong>
+                ${item.summary ? `<span class="muted" style="font-size:12px;">${escapeHtml(item.summary)}</span>` : ""}
+              </div>
+              <input type="checkbox" ${item.boolValue ? "checked" : ""} />
+            </label>
+          `;
+          box.querySelector("input").addEventListener("change", async (ev) => {
+            try {
+              await invokeAndroidApkExt("setSourcePreference", {
+                sourceId: String(src.id),
+                key: item.key,
+                type: "switch",
+                boolValue: Boolean(ev.target.checked),
+              });
+              showToast(`Updated ${item.title}`);
+            } catch (err) {
+              showToast(`Save failed: ${err.message}`);
+            }
+          });
+        } else if (item.type === "list") {
+          const opts = (item.entryValues || []).map((val, idx) => {
+            const label = (item.entries || [])[idx] ?? val;
+            const sel = val === item.stringValue ? " selected" : "";
+            return `<option value="${escapeHtml(val)}"${sel}>${escapeHtml(label)}</option>`;
+          });
+          box.innerHTML = `
+            <strong style="font-size:13.5px;">${escapeHtml(item.title)}</strong>
+            ${item.summary ? `<span class="muted" style="font-size:12px;">${escapeHtml(item.summary)}</span>` : ""}
+            <select class="select" style="font-size:13px;">${opts.join("")}</select>
+          `;
+          box.querySelector("select").addEventListener("change", async (ev) => {
+            try {
+              await invokeAndroidApkExt("setSourcePreference", {
+                sourceId: String(src.id),
+                key: item.key,
+                type: "list",
+                stringValue: String(ev.target.value),
+              });
+              showToast(`Updated ${item.title}`);
+            } catch (err) {
+              showToast(`Save failed: ${err.message}`);
+            }
+          });
+        } else if (item.type === "multiselect") {
+          const activeSet = new Set(item.stringSetValue || []);
+          box.innerHTML = `
+            <strong style="font-size:13.5px;">${escapeHtml(item.title)}</strong>
+            ${item.summary ? `<span class="muted" style="font-size:12px;">${escapeHtml(item.summary)}</span>` : ""}
+            <div class="row" style="gap:8px; flex-wrap:wrap;" data-ms-list="1"></div>
+          `;
+          const msWrap = box.querySelector("[data-ms-list]");
+          (item.entryValues || []).forEach((val, idx) => {
+            const label = (item.entries || [])[idx] ?? val;
+            const lbl = document.createElement("label");
+            lbl.className = "row";
+            lbl.style.cssText = "gap:5px; font-size:12.5px; cursor:pointer;";
+            lbl.innerHTML = `<input type="checkbox" value="${escapeHtml(val)}" ${activeSet.has(val) ? "checked" : ""} /><span>${escapeHtml(label)}</span>`;
+            lbl.querySelector("input").addEventListener("change", async () => {
+              const selected = Array.from(msWrap.querySelectorAll("input:checked")).map((i) => i.value);
+              try {
+                await invokeAndroidApkExt("setSourcePreference", {
+                  sourceId: String(src.id),
+                  key: item.key,
+                  type: "multiselect",
+                  stringSetValue: selected,
+                });
+                showToast(`Updated ${item.title}`);
+              } catch (err) {
+                showToast(`Save failed: ${err.message}`);
+              }
+            });
+            msWrap.appendChild(lbl);
+          });
+        } else {
+          box.innerHTML = `
+            <strong style="font-size:13.5px;">${escapeHtml(item.title)}</strong>
+            ${item.summary ? `<span class="muted" style="font-size:12px;">${escapeHtml(item.summary)}</span>` : ""}
+            <div class="row" style="gap:6px;">
+              <input class="input" type="text" value="${escapeHtml(item.stringValue || "")}" style="flex:1; font-size:13px;" />
+              <button class="btn btn-primary btn-sm" type="button">Save</button>
+            </div>
+          `;
+          const inp = box.querySelector("input");
+          box.querySelector("button").addEventListener("click", async () => {
+            try {
+              await invokeAndroidApkExt("setSourcePreference", {
+                sourceId: String(src.id),
+                key: item.key,
+                type: "text",
+                stringValue: String(inp.value || ""),
+              });
+              showToast(`Updated ${item.title}`);
+            } catch (err) {
+              showToast(`Save failed: ${err.message}`);
+            }
+          });
+        }
+        listEl.appendChild(box);
+      }
+    } catch (err) {
+      listEl.innerHTML = `<div style="color:var(--danger); font-size:13px;">Could not load settings: ${escapeHtml(err.message)}</div>`;
     }
   }
 
@@ -388,7 +526,27 @@ export function createApkExtensionsManager(ctx) {
       observeLazyCovers(grid);
     } catch (err) {
       if (errEl) {
-        errEl.textContent = `APK source error: ${err.message}`;
+        const msg = String(err?.message || "Unknown error");
+        const isCfLike = /403|503|cloudflare|challenge|captcha/i.test(msg);
+        if (isCfLike && src?.baseUrl && isAndroidCloudflareSolverSupported()) {
+          errEl.innerHTML = `
+            <div class="row-between" style="gap:8px; flex-wrap:wrap;">
+              <span>APK source error: ${escapeHtml(msg)}</span>
+              <button class="btn btn-primary btn-sm" type="button" data-apk-cf-solve="1">Verify in WebView</button>
+            </div>
+          `;
+          errEl.querySelector("[data-apk-cf-solve]")?.addEventListener("click", async () => {
+            try {
+              await openAndroidCloudflareSolver(src.baseUrl);
+              showToast("Cookies refreshed — retrying source…");
+              void browseApkSource(mode);
+            } catch {
+              // user cancelled
+            }
+          });
+        } else {
+          errEl.textContent = `APK source error: ${msg}`;
+        }
         errEl.hidden = false;
       }
       if (grid) grid.innerHTML = "";
@@ -397,6 +555,11 @@ export function createApkExtensionsManager(ctx) {
 
   function bindEvents() {
     renderPanelVisibility();
+    const prefsModal = $("modal-apk-source-prefs");
+    $("btn-close-apk-prefs")?.addEventListener("click", () => prefsModal?.classList.remove("open"));
+    prefsModal?.addEventListener("click", (ev) => {
+      if (ev.target === prefsModal) prefsModal.classList.remove("open");
+    });
     if (!isApkExtensionsSupported()) return;
 
     $("apk-ext-optin-toggle")?.addEventListener("change", async (ev) => {

@@ -71,6 +71,9 @@
         <div class="topbar-actions">
           <button class="btn btn-sm" id="btn-quick-lock" hidden>Lock</button>
           <div class="library-topbar-tools" id="library-topbar-tools" hidden>
+            <button class="topbar-icon-btn" id="btn-toggle-select" type="button" aria-label="Select multiple titles" title="Select titles">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </button>
             <button class="topbar-icon-btn" id="btn-toggle-filter" type="button" aria-label="Filter, sort, and display" title="Filter, sort &amp; display">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="10" y1="18" x2="14" y2="18"/></svg>
               <span class="filter-dot" id="filter-active-dot" hidden></span>
@@ -587,6 +590,7 @@
                 <option value="rtl">Single Page (RTL)</option>
                 <option value="ltr">Single Page (LTR)</option>
                 <option value="double">Double Spread (RTL)</option>
+                <option value="double_ltr">Double Spread (LTR)</option>
               </select>
             </label>
             <label class="row" style="gap:6px;">
@@ -601,6 +605,8 @@
                 <option value="sepia">Sepia Paper</option>
                 <option value="warm">Warm Night</option>
                 <option value="cool">Cool Dim</option>
+                <option value="grayscale">Grayscale</option>
+                <option value="invert">Invert Colors</option>
               </select>
             </label>
             <label class="row" style="gap:6px;">
@@ -612,6 +618,10 @@
                 <option value="edge">Edge Only</option>
                 <option value="disabled">Disabled</option>
               </select>
+            </label>
+            <label class="row" style="gap:6px; cursor:pointer;">
+              <input type="checkbox" id="reader-spread-offset" checked />
+              <span>Cover Offset</span>
             </label>
             <label class="row" style="gap:6px; cursor:pointer;">
               <input type="checkbox" id="reader-crop" />
@@ -661,6 +671,18 @@
         </div>
       </footer>
     </main>
+  </div>
+
+  <!-- Library Multi-Select Floating Bulk Action Bar -->
+  <div class="bulk-action-bar" id="library-bulk-bar" role="region" aria-label="Bulk selection actions" hidden>
+    <span class="mono bulk-count" id="bulk-selected-count">0</span>
+    <div class="bulk-actions-group">
+      <button class="btn btn-sm btn-ghost" id="btn-bulk-select-all" type="button">All</button>
+      <button class="btn btn-sm" id="btn-bulk-category" type="button">Category</button>
+      <button class="btn btn-sm" id="btn-bulk-mark-read" type="button">Mark Read</button>
+      <button class="btn btn-sm" id="btn-bulk-delete" type="button" style="color:var(--danger);">Remove</button>
+      <button class="icon-close-circle" id="btn-bulk-cancel" type="button" aria-label="Exit selection mode" style="width:30px;height:30px;">×</button>
+    </div>
   </div>
 
   <!-- Mobile Floating Translucent Glass Dock (4 Tabs — Apple Books inspired) -->
@@ -834,6 +856,40 @@
             <span class="muted" id="glc-oauth-status" style="font-size:12px;"></span>
           </div>
         </div>
+
+        <!-- Active 2-Way External Trackers (AniList & MyAnimeList) -->
+        <details class="advanced-tools" id="tracker-integrations-panel">
+          <summary>External Trackers (AniList &amp; MyAnimeList) <span class="tag-badge" id="tracker-connected-count" style="margin-left:6px;">0 connected</span></summary>
+          <div class="stack" style="margin-top:12px; gap:12px;">
+            <p class="muted" style="margin:0; font-size:12.5px;">Push chapter progress, status, and ratings directly to AniList or MyAnimeList — and sync them with Mihon Sync automatically. Tokens stay strictly local on this device.</p>
+            <div class="panel stack" style="padding:10px 12px; gap:8px;">
+              <div class="row-between">
+                <div>
+                  <strong style="font-size:13.5px;">AniList</strong>
+                  <div class="muted" id="tracker-anilist-status" style="font-size:12px;">Not connected</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" id="btn-tracker-anilist-disconnect" type="button" hidden>Disconnect</button>
+              </div>
+              <div class="row" style="gap:6px;">
+                <input class="input" id="tracker-anilist-token" type="password" placeholder="Paste AniList OAuth Bearer token…" style="flex:1; font-size:12.5px; padding:7px 10px;" autocomplete="off" />
+                <button class="btn btn-primary btn-sm" id="btn-tracker-anilist-connect" type="button">Connect</button>
+              </div>
+            </div>
+            <div class="panel stack" style="padding:10px 12px; gap:8px;">
+              <div class="row-between">
+                <div>
+                  <strong style="font-size:13.5px;">MyAnimeList (MAL)</strong>
+                  <div class="muted" id="tracker-mal-status" style="font-size:12px;">Not connected</div>
+                </div>
+                <button class="btn btn-sm btn-ghost" id="btn-tracker-mal-disconnect" type="button" hidden>Disconnect</button>
+              </div>
+              <div class="row" style="gap:6px;">
+                <input class="input" id="tracker-mal-token" type="password" placeholder="Paste MAL OAuth2 Bearer token…" style="flex:1; font-size:12.5px; padding:7px 10px;" autocomplete="off" />
+                <button class="btn btn-primary btn-sm" id="btn-tracker-mal-connect" type="button">Connect</button>
+              </div>
+            </div>
+          </div>
+        </details>
 
         <!-- Collapsible Manual / Custom Sync Settings (BYOS WebDAV, S3/R2, E2E Passphrase, Dry-Run) -->
         <details class="advanced-tools" id="sync-advanced-details">
@@ -1095,8 +1151,22 @@
 
         <div class="row" id="detail-tags" style="gap:5px;"></div>
 
-        <div id="detail-trackers-wrap" class="stack" style="gap:6px;" hidden>
-          <strong style="font-size:13.5px; color:var(--ink);">Synced Trackers</strong>
+        <div id="detail-trackers-wrap" class="stack" style="gap:8px;">
+          <div class="row-between">
+            <strong style="font-size:13.5px; color:var(--ink);">Trackers</strong>
+            <button class="btn btn-sm btn-ghost" id="btn-detail-link-tracker" type="button">+ Link Tracker</button>
+          </div>
+          <div id="detail-tracker-link-box" class="panel stack" style="padding:10px 12px; gap:8px;" hidden>
+            <div class="row" style="gap:6px; flex-wrap:wrap;">
+              <select class="select" id="detail-tracker-service" style="width:auto; font-size:12.5px; padding:6px 8px;">
+                <option value="2">AniList</option>
+                <option value="1">MyAnimeList</option>
+              </select>
+              <input class="input" id="detail-tracker-query" placeholder="Search title on tracker…" style="flex:1 1 140px; font-size:12.5px; padding:6px 10px;" />
+              <button class="btn btn-primary btn-sm" id="btn-detail-tracker-search" type="button">Search</button>
+            </div>
+            <div id="detail-tracker-results" class="profile-list"></div>
+          </div>
           <div id="detail-trackers-list" class="profile-list"></div>
         </div>
 
@@ -1367,6 +1437,21 @@
         </div>
       </div>
       <div id="chapter-comments-list" class="stack" style="gap:8px; max-height:340px; overflow-y:auto;"></div>
+    </div>
+  </div>
+
+  <!-- Android APK Extension ConfigurableSource Preferences Sheet -->
+  <div class="backdrop backdrop-sheet" id="modal-apk-source-prefs" role="dialog" aria-modal="true" aria-labelledby="apk-prefs-title">
+    <div class="modal sheet-modal stack" style="max-width:480px;">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="row-between">
+        <div style="min-width:0;">
+          <h3 id="apk-prefs-title" style="margin:0; font-size:18px;">Source Settings</h3>
+          <div class="muted" id="apk-prefs-sub" style="font-size:12px;"></div>
+        </div>
+        <button class="icon-close-circle" id="btn-close-apk-prefs" type="button" aria-label="Close source settings">×</button>
+      </div>
+      <div id="apk-prefs-list" class="stack" style="gap:10px; max-height:60vh; overflow-y:auto;"></div>
     </div>
   </div>
 

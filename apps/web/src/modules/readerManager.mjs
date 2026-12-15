@@ -8,6 +8,7 @@ import {
   normalizeReaderPrefs,
   resolveTapAction,
   computeReaderOverlayStyle,
+  computeSpreadSlice,
 } from "../readerPrefs.mjs";
 import {
   loadProfileProgress,
@@ -296,6 +297,7 @@ export function createReaderManager(ctx) {
     if ($("reader-crop")) $("reader-crop").checked = prefs.autoCropMargins;
     if ($("reader-preload")) $("reader-preload").checked = prefs.preloadNextChapter;
     if ($("reader-volume-keys")) $("reader-volume-keys").checked = Boolean(prefs.volumeKeysTurnPages);
+    if ($("reader-spread-offset")) $("reader-spread-offset").checked = prefs.skipFirstPageInSpread !== false;
     ctx.setNativeVolumeKeysEnabled?.(state.activeView === "reader" && Boolean(prefs.volumeKeysTurnPages));
     applyReaderVisualPrefs();
   }
@@ -307,6 +309,9 @@ export function createReaderManager(ctx) {
     if ($("reader-dim-val")) $("reader-dim-val").textContent = `${next.dimPercent}%`;
     ctx.setNativeVolumeKeysEnabled?.(state.activeView === "reader" && Boolean(next.volumeKeysTurnPages));
     applyReaderVisualPrefs();
+    if ("skipFirstPageInSpread" in partial && (state.reader.mode === "double" || state.reader.mode === "double_ltr")) {
+      renderReaderStage();
+    }
   }
 
   function applyReaderVisualPrefs() {
@@ -315,8 +320,9 @@ export function createReaderManager(ctx) {
     const prefs = state.reader.prefs || normalizeReaderPrefs();
     stage.classList.toggle("reader-crop-margins", Boolean(prefs.autoCropMargins));
 
-    let overlay = stage.querySelector(".reader-color-overlay");
     const style = computeReaderOverlayStyle(prefs);
+    stage.style.setProperty("--reader-img-filter", style.cssFilter || "none");
+    let overlay = stage.querySelector(".reader-color-overlay");
     if (style.visible) {
       if (!overlay) {
         overlay = document.createElement("div");
@@ -328,6 +334,178 @@ export function createReaderManager(ctx) {
     } else if (overlay) {
       overlay.remove();
     }
+  }
+
+  function attachReaderZoomController(stage, contentEl) {
+    let scale = 1;
+    let tx = 0;
+    let ty = 0;
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let panStartX = 0;
+    let panStartY = 0;
+    let panBaseX = 0;
+    let panBaseY = 0;
+    let isPanning = false;
+    let lastTapMs = 0;
+    let suppressNextClick = false;
+
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "reader-zoom-pill";
+    pill.hidden = true;
+    pill.textContent = "1.0× · Reset";
+    stage.appendChild(pill);
+
+    const clampPan = () => {
+      if (scale <= 1.01) {
+        tx = 0;
+        ty = 0;
+        return;
+      }
+      const maxX = Math.max(0, (contentEl.clientWidth * (scale - 1)) / 2 + 40);
+      const maxY = Math.max(0, (contentEl.clientHeight * (scale - 1)) / 2 + 80);
+      tx = Math.max(-maxX, Math.min(maxX, tx));
+      ty = Math.max(-maxY, Math.min(maxY, ty));
+    };
+
+    const applyTransform = (animate = false) => {
+      clampPan();
+      contentEl.style.transition = animate ? "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)" : "none";
+      contentEl.style.transform =
+        scale > 1.01 ? `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${scale.toFixed(3)})` : "none";
+      stage.classList.toggle("is-zoomed", scale > 1.01);
+      pill.hidden = scale <= 1.02;
+      if (!pill.hidden) {
+        pill.textContent = `${scale.toFixed(1)}× · Reset`;
+      }
+    };
+
+    const resetZoom = () => {
+      scale = 1;
+      tx = 0;
+      ty = 0;
+      applyTransform(true);
+    };
+
+    pill.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      resetZoom();
+    });
+
+    const touchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
+    contentEl.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (ev.touches.length === 2) {
+          pinchStartDist = touchDist(ev.touches[0], ev.touches[1]);
+          pinchStartScale = scale;
+          isPanning = false;
+          suppressNextClick = true;
+        } else if (ev.touches.length === 1) {
+          const now = Date.now();
+          if (now - lastTapMs < 290) {
+            lastTapMs = 0;
+            suppressNextClick = true;
+            if (scale > 1.1) {
+              resetZoom();
+            } else {
+              const rect = contentEl.getBoundingClientRect();
+              const cx = ev.touches[0].clientX - (rect.left + rect.width / 2);
+              const cy = ev.touches[0].clientY - (rect.top + rect.height / 2);
+              scale = 2.2;
+              tx = -cx * 0.7;
+              ty = -cy * 0.7;
+              applyTransform(true);
+            }
+            return;
+          }
+          lastTapMs = now;
+          if (scale > 1.02) {
+            isPanning = true;
+            panStartX = ev.touches[0].clientX;
+            panStartY = ev.touches[0].clientY;
+            panBaseX = tx;
+            panBaseY = ty;
+          }
+        }
+      },
+      { passive: true },
+    );
+
+    contentEl.addEventListener(
+      "touchmove",
+      (ev) => {
+        if (ev.touches.length === 2 && pinchStartDist > 0) {
+          ev.preventDefault();
+          const ratio = touchDist(ev.touches[0], ev.touches[1]) / pinchStartDist;
+          scale = Math.max(1, Math.min(3.5, pinchStartScale * ratio));
+          suppressNextClick = true;
+          applyTransform(false);
+        } else if (ev.touches.length === 1 && isPanning && scale > 1.02) {
+          ev.preventDefault();
+          tx = panBaseX + (ev.touches[0].clientX - panStartX);
+          ty = panBaseY + (ev.touches[0].clientY - panStartY);
+          suppressNextClick = true;
+          applyTransform(false);
+        }
+      },
+      { passive: false },
+    );
+
+    contentEl.addEventListener(
+      "touchend",
+      () => {
+        pinchStartDist = 0;
+        isPanning = false;
+        if (scale < 1.05) {
+          resetZoom();
+        }
+      },
+      { passive: true },
+    );
+
+    contentEl.addEventListener("dblclick", (ev) => {
+      if (ev.target.closest("button, a, .reader-next-chapter-card")) return;
+      ev.preventDefault();
+      suppressNextClick = true;
+      if (scale > 1.1) {
+        resetZoom();
+      } else {
+        const rect = contentEl.getBoundingClientRect();
+        const cx = ev.clientX - (rect.left + rect.width / 2);
+        const cy = ev.clientY - (rect.top + rect.height / 2);
+        scale = 2.1;
+        tx = -cx * 0.65;
+        ty = -cy * 0.65;
+        applyTransform(true);
+      }
+    });
+
+    contentEl.addEventListener(
+      "wheel",
+      (ev) => {
+        if (!ev.ctrlKey && !ev.metaKey) return;
+        ev.preventDefault();
+        const delta = ev.deltaY < 0 ? 0.25 : -0.25;
+        scale = Math.max(1, Math.min(3.5, scale + delta));
+        applyTransform(false);
+      },
+      { passive: false },
+    );
+
+    return {
+      isZoomed: () => scale > 1.05,
+      consumeSuppressedClick: () => {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return true;
+        }
+        return false;
+      },
+      resetZoom,
+    };
   }
 
   function updateChapterQueueButtons() {
@@ -419,6 +597,7 @@ export function createReaderManager(ctx) {
       title,
       mode: $("reader-mode").value,
       pageIndex: savedIdx,
+      showingTransition: null, // null | "next" | "prev"
       urls,
       meta,
       looseFiles,
@@ -453,36 +632,128 @@ export function createReaderManager(ctx) {
       ? progress[state.reader.title]
       : {};
     const now = Date.now();
+    const isRead = state.reader.urls.length > 0 && state.reader.pageIndex + 1 >= state.reader.urls.length;
+    const chNum =
+      typeof state.reader.meta?.chapterNumber === "number"
+        ? state.reader.meta.chapterNumber
+        : prev.chapterNumber;
     progress[state.reader.title] = {
       ...prev,
       page: state.reader.pageIndex,
       total: state.reader.urls.length,
-      read: state.reader.urls.length > 0 && state.reader.pageIndex + 1 >= state.reader.urls.length,
+      read: isRead,
       mangaTitle: state.reader.meta?.seriesTitle || prev.mangaTitle,
       chapterName: state.reader.meta?.chapterTitle || prev.chapterName || state.reader.title,
-      chapterNumber:
-        typeof state.reader.meta?.chapterNumber === "number"
-          ? state.reader.meta.chapterNumber
-          : prev.chapterNumber,
+      chapterNumber: chNum,
       readAtMs: now,
       updatedAt: now,
     };
     saveProfileProgress(profileId, progress);
     ctx.sync?.scheduleAutoPush?.("reader");
+    if (isRead && !prev.read && typeof chNum === "number" && Number.isFinite(chNum) && chNum > 0) {
+      const workId = state.reader.meta?.workId || prev.workId || state.detailWorkId;
+      if (workId) {
+        ctx.trackers?.autoSyncChapterProgress?.(workId, chNum);
+      }
+    }
+  }
+
+  function buildTransitionCard(direction = "next") {
+    const q = state.reader.chapterQueue;
+    const idx = state.reader.chapterQueueIndex;
+    const targetIdx = direction === "prev" ? idx - 1 : idx + 1;
+    const targetItem = Array.isArray(q) && targetIdx >= 0 && targetIdx < q.length ? q[targetIdx] : null;
+    const chapterLabel = state.reader.meta?.chapterTitle || state.reader.title || "Chapter";
+    const card = document.createElement("div");
+    card.className = "reader-next-chapter-card";
+    if (direction === "prev" && targetItem) {
+      card.innerHTML = `
+        <span class="reader-next-chapter-kicker">Previous Chapter</span>
+        <div class="reader-next-chapter-title">${escapeHtml(targetItem.chapter?.name || "Previous Chapter")}</div>
+        <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" data-reader-go-target="1" type="button">← Open Previous</button>
+          <button class="btn btn-ghost btn-sm" data-reader-return-pages="1" type="button">Stay Here</button>
+        </div>
+      `;
+    } else if (targetItem) {
+      card.innerHTML = `
+        <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
+        <div class="reader-next-chapter-title">${escapeHtml(targetItem.chapter?.name || "Next Chapter")}</div>
+        <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" data-reader-go-target="1" type="button" style="min-width:180px;">Next Chapter →</button>
+          <button class="btn btn-ghost btn-sm" data-reader-return-pages="1" type="button">Back to Page</button>
+          <button class="btn btn-ghost btn-sm" data-reader-back-end="1" type="button">Exit Reader</button>
+        </div>
+      `;
+    } else {
+      card.innerHTML = `
+        <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
+        <div class="reader-next-chapter-title">You're all caught up!</div>
+        <div class="row" style="gap:8px; justify-content:center; flex-wrap:wrap;">
+          <button class="btn btn-primary" data-reader-back-end="1" type="button" style="min-width:170px;">Back to Library</button>
+          <button class="btn btn-ghost btn-sm" data-reader-return-pages="1" type="button">Back to Page</button>
+        </div>
+      `;
+    }
+    card.querySelector("[data-reader-go-target]")?.addEventListener("click", () => {
+      if (direction === "next") {
+        state.reader.pageIndex = Math.max(0, state.reader.urls.length - 1);
+        persistReaderProgress();
+      }
+      state.reader.showingTransition = null;
+      openQueuedChapter(targetIdx);
+    });
+    card.querySelector("[data-reader-return-pages]")?.addEventListener("click", () => {
+      state.reader.showingTransition = null;
+      renderReaderStage();
+    });
+    card.querySelector("[data-reader-back-end]")?.addEventListener("click", () => {
+      state.reader.pageIndex = Math.max(0, state.reader.urls.length - 1);
+      state.reader.showingTransition = null;
+      persistReaderProgress();
+      document.body.classList.remove("reader-chrome-hidden");
+      ctx.setNativeImmersiveMode?.(false);
+      switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "home");
+    });
+    return card;
   }
 
   function renderReaderStage() {
     const stage = $("reader-stage");
-    const { urls, mode, pageIndex } = state.reader;
+    const { urls, mode, pageIndex, showingTransition } = state.reader;
     if (!urls.length) return;
 
-    $("reader-page-indicator").textContent = `${pageIndex + 1} / ${urls.length}`;
+    const skipFirst = state.reader.prefs?.skipFirstPageInSpread !== false;
+    const spread = computeSpreadSlice({
+      totalPages: urls.length,
+      pageIndex,
+      mode,
+      skipFirstPageInSpread: skipFirst,
+    });
+    const isSpread = mode === "double" || mode === "double_ltr";
+    const pageBadge =
+      isSpread && spread.indices.length === 2
+        ? `${Math.min(...spread.indices) + 1}–${Math.max(...spread.indices) + 1} / ${urls.length}`
+        : `${pageIndex + 1} / ${urls.length}`;
+
+    $("reader-page-indicator").textContent = pageBadge;
     $("reader-range").value = String(pageIndex);
-    $("btn-reader-prev").disabled = mode === "webtoon" || pageIndex <= 0;
-    $("btn-reader-next").disabled = mode === "webtoon" || pageIndex >= urls.length - 1;
+    $("btn-reader-prev").disabled = mode === "webtoon" || (pageIndex <= 0 && !showingTransition);
+    $("btn-reader-next").disabled = mode === "webtoon" || showingTransition === "next";
     renderTopbarSubtitle();
 
     stage.innerHTML = "";
+    stage.classList.remove("is-zoomed");
+
+    if (mode !== "webtoon" && showingTransition) {
+      const wrap = document.createElement("div");
+      wrap.className = "reader-transition-wrap";
+      wrap.appendChild(buildTransitionCard(showingTransition));
+      stage.appendChild(wrap);
+      applyReaderVisualPrefs();
+      return;
+    }
+
     if (mode === "webtoon") {
       const strip = document.createElement("div");
       strip.className = "reader-pages-webtoon";
@@ -495,62 +766,32 @@ export function createReaderManager(ctx) {
         strip.appendChild(img);
       });
 
-      // Tap anywhere on the Webtoon strip (outside buttons) to toggle distraction-free chrome
+      const zoomCtrl = attachReaderZoomController(stage, strip);
+
       strip.addEventListener("click", (ev) => {
         if (ev.target.closest("button, a, .reader-next-chapter-card")) return;
+        if (zoomCtrl.consumeSuppressedClick()) return;
         const hidden = document.body.classList.toggle("reader-chrome-hidden");
         ctx.setNativeImmersiveMode?.(hidden);
       });
 
-      // Seamless Webtoon-style Next Chapter footer card at the end of the vertical strip
-      const q = state.reader.chapterQueue;
-      const idx = state.reader.chapterQueueIndex;
-      const nextItem = Array.isArray(q) && idx >= 0 && idx + 1 < q.length ? q[idx + 1] : null;
-      const chapterLabel = state.reader.meta?.chapterTitle || state.reader.title || "Chapter";
-      const endCard = document.createElement("div");
-      endCard.className = "reader-next-chapter-card";
-      endCard.innerHTML = nextItem
-        ? `
-          <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
-          <div class="reader-next-chapter-title">${escapeHtml(nextItem.chapter?.name || "Next Chapter")}</div>
-          <button class="btn btn-primary" data-reader-next-end="1" type="button" style="min-width:200px;">Next Chapter →</button>
-          <button class="btn btn-ghost btn-sm" data-reader-back-end="1" type="button">Back</button>
-        `
-        : `
-          <span class="reader-next-chapter-kicker">Finished · ${escapeHtml(chapterLabel)}</span>
-          <div class="reader-next-chapter-title">You're all caught up!</div>
-          <button class="btn btn-primary" data-reader-back-end="1" type="button" style="min-width:180px;">Back to Library</button>
-        `;
-      endCard.querySelector("[data-reader-next-end]")?.addEventListener("click", () => {
-        state.reader.pageIndex = Math.max(0, urls.length - 1);
-        persistReaderProgress();
-        openQueuedChapter(idx + 1);
-      });
-      endCard.querySelector("[data-reader-back-end]")?.addEventListener("click", () => {
-        state.reader.pageIndex = Math.max(0, urls.length - 1);
-        persistReaderProgress();
-        document.body.classList.remove("reader-chrome-hidden");
-        ctx.setNativeImmersiveMode?.(false);
-        switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "home");
-      });
-      strip.appendChild(endCard);
-
+      strip.appendChild(buildTransitionCard("next"));
       stage.appendChild(strip);
     } else {
       const container = document.createElement("div");
-      container.className = `reader-pages-paged${mode === "double" ? " double" : ""}`;
-      const pagesToShow =
-        mode === "double" && pageIndex + 1 < urls.length
-          ? [urls[pageIndex + 1], urls[pageIndex]] // RTL spread
-          : [urls[pageIndex]];
-      for (const u of pagesToShow) {
+      container.className = `reader-pages-paged${isSpread ? " double" : ""}`;
+      for (const idx of spread.indices) {
         const img = document.createElement("img");
         img.referrerPolicy = "no-referrer";
-        img.src = u;
-        img.alt = `Page ${pageIndex + 1}`;
+        img.src = urls[idx];
+        img.alt = `Page ${idx + 1}`;
         container.appendChild(img);
       }
+
+      const zoomCtrl = attachReaderZoomController(stage, container);
+
       container.addEventListener("click", (ev) => {
+        if (zoomCtrl.consumeSuppressedClick() || zoomCtrl.isZoomed()) return;
         const rect = container.getBoundingClientRect();
         const relX = rect.width > 0 ? (ev.clientX - rect.left) / rect.width : 0.5;
         const relY = rect.height > 0 ? (ev.clientY - rect.top) / rect.height : 0.5;
@@ -573,12 +814,44 @@ export function createReaderManager(ctx) {
   }
 
   function stepReader(delta) {
-    const { urls, mode, pageIndex } = state.reader;
+    const { urls, mode, pageIndex, showingTransition } = state.reader;
     if (!urls.length) return;
-    const step = mode === "double" ? delta * 2 : delta;
-    const next = Math.max(0, Math.min(urls.length - 1, pageIndex + step));
+    if (showingTransition === "next" && delta < 0) {
+      state.reader.showingTransition = null;
+      renderReaderStage();
+      return;
+    }
+    if (showingTransition === "prev" && delta > 0) {
+      state.reader.showingTransition = null;
+      renderReaderStage();
+      return;
+    }
+    const skipFirst = state.reader.prefs?.skipFirstPageInSpread !== false;
+    const spread = computeSpreadSlice({
+      totalPages: urls.length,
+      pageIndex,
+      mode,
+      skipFirstPageInSpread: skipFirst,
+    });
+    if (delta > 0 && spread.isLastSpread) {
+      state.reader.pageIndex = urls.length - 1;
+      persistReaderProgress();
+      state.reader.showingTransition = "next";
+      renderReaderStage();
+      return;
+    }
+    if (delta < 0 && pageIndex <= 0) {
+      const hasPrevCh = Array.isArray(state.reader.chapterQueue) && state.reader.chapterQueueIndex > 0;
+      if (hasPrevCh) {
+        state.reader.showingTransition = "prev";
+        renderReaderStage();
+      }
+      return;
+    }
+    const next = delta > 0 ? spread.nextIndex : spread.prevIndex;
     if (next !== pageIndex) {
       state.reader.pageIndex = next;
+      state.reader.showingTransition = null;
       persistReaderProgress();
       renderReaderStage();
       maybePreloadNextChapter();

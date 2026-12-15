@@ -349,6 +349,22 @@ async function main() {
       throw new Error(`Broken cover did not hide cleanly: ${JSON.stringify(coverCheck)}`);
     }
 
+    // Verify Library multi-select bulk action bar activates cleanly and stays within viewport bounds
+    const bulkCheck = await cdp.eval(`(() => {
+      document.getElementById("btn-toggle-select")?.click();
+      document.querySelector("#library-grid .work-card")?.click();
+      const bar = document.getElementById("library-bulk-bar");
+      const rect = bar?.getBoundingClientRect();
+      const countText = document.getElementById("bulk-selected-count")?.textContent?.trim() || "";
+      const visible = Boolean(bar && !bar.hidden && rect && rect.height > 30);
+      const inBounds = Boolean(rect && rect.left >= 0 && rect.right <= window.innerWidth + 1);
+      document.getElementById("btn-bulk-cancel")?.click();
+      return { visible, inBounds, left: Math.round(rect?.left || 0), right: Math.round(rect?.right || 0), countText, hiddenAfterCancel: Boolean(bar?.hidden) };
+    })()`);
+    if (!bulkCheck.visible || !bulkCheck.inBounds || !bulkCheck.countText.includes("1") || !bulkCheck.hiddenAfterCancel) {
+      throw new Error(`Library bulk selection bar check failed: ${JSON.stringify(bulkCheck)}`);
+    }
+
     await cdp.eval(`document.querySelector("#library-grid .work-card")?.click()`);
     const detailCheck = await waitFor(
       () =>
@@ -356,20 +372,22 @@ async function main() {
           const modal = document.getElementById("modal-work-detail");
           const notice = document.getElementById("detail-apk-notice");
           const body = notice?.querySelector(".detail-callout-body");
+          const linkTrackerBtn = document.getElementById("btn-detail-link-tracker");
           if (!modal?.classList.contains("open") || !notice || notice.hidden || !body) return null;
           const rect = body.getBoundingClientRect();
           if (rect.width < 10) return null;
           return {
             bodyWidth: Math.round(rect.width),
             noticeWidth: Math.round(notice.getBoundingClientRect().width),
+            hasLinkTrackerBtn: Boolean(linkTrackerBtn && !linkTrackerBtn.hidden),
             overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
           };
         })()`),
       6_000,
       "Work Detail modal & APK callout layout",
     );
-    if (detailCheck.bodyWidth < 220) {
-      throw new Error(`Work Detail APK callout text squeezed too narrow: ${JSON.stringify(detailCheck)}`);
+    if (detailCheck.bodyWidth < 220 || !detailCheck.hasLinkTrackerBtn) {
+      throw new Error(`Work Detail callout or Link Tracker check failed: ${JSON.stringify(detailCheck)}`);
     }
     if (detailCheck.overflow) {
       throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);

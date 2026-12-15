@@ -3337,6 +3337,136 @@ body.immersive-reader .download-status-bar {
   );
 }
 
+/* Reader Pro: Image Filters, Pinch/Double-Tap Zoom Pill & Paged Transition */
+.reader-stage .reader-pages-webtoon img,
+.reader-stage .reader-pages-paged img {
+  filter: var(--reader-img-filter, none);
+}
+
+.reader-stage.is-zoomed {
+  touch-action: none;
+  overflow: hidden;
+}
+
+.reader-zoom-pill {
+  position: fixed;
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(15, 17, 22, 0.88);
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.reader-transition-wrap {
+  min-height: 62vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 14px;
+}
+
+/* Library Multi-Select Checkmarks & Floating Bulk Action Bar */
+.topbar-icon-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.work-select-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 3;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.82);
+  background: rgba(15, 17, 22, 0.65);
+  color: var(--on-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 800;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s var(--ease-spring);
+}
+
+.work-select-check.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+
+.work-card.bulk-selected .work-cover {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.bulk-action-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  margin: 0 auto;
+  bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+  z-index: 48;
+  max-width: 520px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--bg-elevated) 94%, transparent);
+  backdrop-filter: blur(20px) saturate(165%);
+  -webkit-backdrop-filter: blur(20px) saturate(165%);
+  border: 1px solid var(--accent);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  animation: msync-view-enter 180ms var(--ease-spring) both;
+}
+
+.bulk-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.bulk-actions-group {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.bulk-actions-group .btn-sm {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+@media (min-width: 821px) {
+  .bulk-action-bar {
+    bottom: 24px;
+  }
+}
+
+.tracker-item {
+  align-items: center;
+  gap: 8px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view.active,
   [data-cover-host].is-loading::after,
