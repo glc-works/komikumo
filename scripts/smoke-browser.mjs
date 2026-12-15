@@ -74,6 +74,8 @@ function startStaticServer(rootDir) {
 
 function launchChrome(chromeBin, userDataDir) {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.DBUS_SESSION_BUS_ADDRESS;
     const proc = spawn(
       chromeBin,
       [
@@ -81,21 +83,25 @@ function launchChrome(chromeBin, userDataDir) {
         "--no-sandbox",
         "--disable-gpu",
         "--disable-dev-shm-usage",
+        "--disable-extensions",
+        "--disable-sync",
         "--disable-background-networking",
         "--disable-default-apps",
+        "--metrics-recording-only",
+        "--mute-audio",
         "--no-first-run",
         "--remote-debugging-port=0",
         `--user-data-dir=${userDataDir}`,
         "about:blank",
       ],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "pipe"], env },
     );
 
     let stderrBuf = "";
     const timer = setTimeout(() => {
       proc.kill("SIGKILL");
       reject(new Error(`Timed out waiting for Chrome DevTools port. stderr:\n${stderrBuf}`));
-    }, 15_000);
+    }, 30_000);
 
     proc.stderr.on("data", (chunk) => {
       stderrBuf += chunk.toString("utf8");
