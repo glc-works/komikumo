@@ -35,6 +35,14 @@ import {
 } from "../store.mjs";
 import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
 
+export function isAutoSyncBlockedByNetwork(connection, wifiOnly = false) {
+  if (connection?.saveData) return true;
+  if (!wifiOnly) return false;
+  const connType = String(connection?.type || "").toLowerCase();
+  if (connType === "cellular") return true;
+  return false;
+}
+
 export function createSyncManager(ctx) {
   const {
     state,
@@ -150,12 +158,51 @@ export function createSyncManager(ctx) {
     return merged;
   }
 
+  const SYNC_WIFI_ONLY_KEY = "msync.v1.syncWifiOnly";
+
+  function isSyncWifiOnlyEnabled() {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem(SYNC_WIFI_ONLY_KEY) === "true";
+    } catch {
+      return false;
+    }
+  }
+
+  function setSyncWifiOnlyEnabled(enabled) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(SYNC_WIFI_ONLY_KEY, enabled ? "true" : "false");
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+    renderSyncWifiOnlyBadge();
+    const active = getActiveProfile?.();
+    if (active) {
+      updateGlcOAuthStatusUi(loadProfileSyncConfig(active.profileId));
+    }
+  }
+
+  function renderSyncWifiOnlyBadge() {
+    const badge = $("account-sync-wifi-badge");
+    if (badge) {
+      badge.textContent = isSyncWifiOnlyEnabled() ? "On" : "Off";
+    }
+  }
+
   function isSaveDataEnabled() {
     try {
       return Boolean(navigator?.connection?.saveData);
     } catch {
       return false;
     }
+  }
+
+  function isAutoSyncBlockedOnCurrentNetwork() {
+    return isAutoSyncBlockedByNetwork(
+      typeof navigator !== "undefined" ? navigator.connection : null,
+      isSyncWifiOnlyEnabled(),
+    );
   }
 
   function updateGlcOAuthStatusUi(cfg) {
@@ -194,6 +241,7 @@ export function createSyncManager(ctx) {
             devicesPrefix: state.session?.activeSyncDevicesPrefix || "devices",
             localDeviceId: state.deviceId || "",
             lastKnownSyncMs: Number(cfg?.lastSyncedAtMs || lastPullAtMs || 0),
+            wifiOnly: isSyncWifiOnlyEnabled(),
           }),
         );
       }
@@ -1011,6 +1059,7 @@ export function createSyncManager(ctx) {
 
   function scheduleAutoPush(_reason = "change", { immediate = false, delayMs = AUTO_PUSH_DEBOUNCE_MS } = {}) {
     if (isApplyingRemoteSync || state.incognitoMode) return false;
+    if (!immediate && isAutoSyncBlockedOnCurrentNetwork()) return false;
     const active = getActiveProfile();
     const cfg = loadProfileSyncConfig(active.profileId);
     if (!canAutoSync(active, cfg)) return false;
@@ -1041,6 +1090,7 @@ export function createSyncManager(ctx) {
 
   function maybeAutoPullOnResume({ force = false } = {}) {
     if (!force && Date.now() - lastPullAtMs < AUTO_PULL_RESUME_INTERVAL_MS) return false;
+    if (!force && isAutoSyncBlockedOnCurrentNetwork()) return false;
     const active = getActiveProfile();
     const cfg = loadProfileSyncConfig(active.profileId);
     if (!canAutoSync(active, cfg)) return false;
@@ -1053,7 +1103,7 @@ export function createSyncManager(ctx) {
     livePollTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      if (isSaveDataEnabled()) return;
+      if (isAutoSyncBlockedOnCurrentNetwork()) return;
       if (pushInFlight) return;
       const active = getActiveProfile();
       const cfg = loadProfileSyncConfig(active.profileId);
@@ -1760,6 +1810,9 @@ export function createSyncManager(ctx) {
     startLiveSyncPolling,
     stopLiveSyncPolling,
     getAutoSyncState,
+    isSyncWifiOnlyEnabled,
+    setSyncWifiOnlyEnabled,
+    renderSyncWifiOnlyBadge,
     buildDiagnosticsText,
     renderDiagnosticsPanel,
   };

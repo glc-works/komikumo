@@ -1491,5 +1491,35 @@ test("socialManager emits opaque non-URL source signals, trims check-first paylo
   assert.equal(normalized[0].author, "Chugong");
 });
 
+test("readerPrefs auto-detects webtoon metadata/dimensions and syncManager enforces Wi-Fi-only / Save-Data guard", async () => {
+  const {
+    hasWebtoonMetadataHint,
+    shouldAutoSwitchToWebtoon,
+    normalizeReaderPrefs,
+  } = await import("../../../apps/web/src/readerPrefs.mjs");
+  const { isAutoSyncBlockedByNetwork } = await import(
+    "../../../apps/web/src/modules/syncManager.mjs"
+  );
+
+  assert.equal(hasWebtoonMetadataHint(["Action", "Manhwa", "Fantasy"]), true);
+  assert.equal(hasWebtoonMetadataHint(["Cultivation", "Manhua"]), true);
+  assert.equal(hasWebtoonMetadataHint(["Official Colored Webtoon"]), true);
+  assert.equal(hasWebtoonMetadataHint(["Action", "Manga", "Full Color"]), false);
+
+  assert.equal(shouldAutoSwitchToWebtoon([[1000, 1450], [1066, 1600]]), false);
+  assert.equal(shouldAutoSwitchToWebtoon([[800, 1760], [1000, 1450]]), false);
+  assert.equal(shouldAutoSwitchToWebtoon([[720, 1440], [720, 1440]]), true);
+  assert.equal(shouldAutoSwitchToWebtoon([[720, 1800]]), true);
+
+  const prefs = normalizeReaderPrefs({ autoScrollSpeed: 999 });
+  assert.equal(prefs.autoDetectWebtoon, true);
+  assert.equal(prefs.autoScrollSpeed, 120);
+
+  assert.equal(isAutoSyncBlockedByNetwork({ saveData: true, type: "wifi" }, false), true);
+  assert.equal(isAutoSyncBlockedByNetwork({ saveData: false, type: "cellular" }, false), false);
+  assert.equal(isAutoSyncBlockedByNetwork({ saveData: false, type: "cellular" }, true), true);
+  assert.equal(isAutoSyncBlockedByNetwork({ saveData: false, type: "wifi" }, true), false);
+});
+
 
 

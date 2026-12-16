@@ -11,7 +11,54 @@ export const DEFAULT_READER_PREFS = {
   preloadNextChapter: true,
   volumeKeysTurnPages: false,
   skipFirstPageInSpread: true,
+  autoDetectWebtoon: true,
+  autoScrollSpeed: 42, // px/sec in webtoon mode (10..120)
+  workModes: {},
 };
+
+const WEBTOON_GENRE_HINTS = new Set([
+  "webtoon",
+  "webtoons",
+  "long strip",
+  "long-strip",
+  "web comic",
+  "webcomic",
+  "vertical",
+  "scrolling",
+  "manhwa",
+  "manhua",
+]);
+
+export function hasWebtoonMetadataHint(tags) {
+  if (!Array.isArray(tags) || !tags.length) return false;
+  return tags.some((raw) => {
+    const norm = String(raw || "").trim().toLowerCase();
+    if (!norm) return false;
+    return (
+      WEBTOON_GENRE_HINTS.has(norm) ||
+      norm.includes("webtoon") ||
+      norm.includes("long strip") ||
+      norm.includes("long-strip")
+    );
+  });
+}
+
+export function shouldAutoSwitchToWebtoon(sampledDimensions) {
+  if (!Array.isArray(sampledDimensions) || !sampledDimensions.length) return false;
+  let tallCount = 0;
+  for (const pair of sampledDimensions) {
+    const width = Number(pair?.width ?? pair?.[0]);
+    const height = Number(pair?.height ?? pair?.[1]);
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) continue;
+    const ratio = height / width;
+    if (ratio >= 2.4) return true;
+    if (ratio >= 1.85) {
+      tallCount += 1;
+      if (tallCount >= 2) return true;
+    }
+  }
+  return false;
+}
 
 export function normalizeReaderPrefs(raw = {}) {
   const dim = Math.max(0, Math.min(75, Math.round(Number(raw?.dimPercent) || 0)));
@@ -19,6 +66,14 @@ export function normalizeReaderPrefs(raw = {}) {
   const tint = validTints.has(raw?.tint) ? raw.tint : "none";
   const validZones = new Set(["default", "l_shaped", "kindle", "edge", "disabled"]);
   const tapZone = validZones.has(raw?.tapZone) ? raw.tapZone : "default";
+  const speedNum = Number(raw?.autoScrollSpeed);
+  const autoScrollSpeed = Number.isFinite(speedNum)
+    ? Math.max(10, Math.min(120, Math.round(speedNum)))
+    : 42;
+  const workModes =
+    raw?.workModes && typeof raw.workModes === "object" && !Array.isArray(raw.workModes)
+      ? raw.workModes
+      : {};
   return {
     dimPercent: dim,
     tint,
@@ -27,6 +82,9 @@ export function normalizeReaderPrefs(raw = {}) {
     preloadNextChapter: raw?.preloadNextChapter !== false,
     volumeKeysTurnPages: Boolean(raw?.volumeKeysTurnPages),
     skipFirstPageInSpread: raw?.skipFirstPageInSpread !== false,
+    autoDetectWebtoon: raw?.autoDetectWebtoon !== false,
+    autoScrollSpeed,
+    workModes,
   };
 }
 

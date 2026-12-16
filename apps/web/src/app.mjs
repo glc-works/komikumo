@@ -540,6 +540,7 @@ function onActiveProfileChanged() {
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
+  renderSyncWifiOnlyBadge();
   const renderAllForProfile = () => {
     renderProfileHeader();
     renderLibrary();
@@ -759,6 +760,9 @@ const {
   persistReaderProgress,
   renderReaderStage,
   stepReader,
+  setUserReadingMode,
+  toggleAutoScroll,
+  stopAutoScroll,
 } = reader;
 
 const {
@@ -772,6 +776,9 @@ const {
   pushSyncSnapshot,
   pullSyncPeers,
   startLiveSyncPolling,
+  isSyncWifiOnlyEnabled,
+  setSyncWifiOnlyEnabled,
+  renderSyncWifiOnlyBadge,
 } = sync;
 
 const {
@@ -1077,7 +1084,11 @@ function bindEvents() {
 
   // Immersive Reader back & display settings toggle
   $("btn-reader-back")?.addEventListener("click", () => {
+    stopAutoScroll({ silent: true });
     switchView(state.previousView && state.previousView !== "reader" ? state.previousView : loadStartTab());
+  });
+  $("btn-reader-autoscroll")?.addEventListener("click", () => {
+    toggleAutoScroll();
   });
   $("btn-toggle-reader-prefs")?.addEventListener("click", () => {
     const bar = $("reader-prefs-bar");
@@ -1260,8 +1271,7 @@ function bindEvents() {
   });
   $("btn-reader-pack-cbz").addEventListener("click", packLooseFolderToCbz);
   $("reader-mode").addEventListener("change", (ev) => {
-    state.reader.mode = ev.target.value;
-    renderReaderStage();
+    setUserReadingMode(ev.target.value);
   });
   $("btn-reader-prev").addEventListener("click", () => stepReader(-1));
   $("btn-reader-next").addEventListener("click", () => stepReader(1));
@@ -1736,6 +1746,17 @@ function bindEvents() {
   });
   $("reader-volume-keys")?.addEventListener("change", (ev) => {
     saveAndApplyReaderPrefs({ volumeKeysTurnPages: Boolean(ev.target.checked) });
+  });
+  $("reader-auto-webtoon")?.addEventListener("change", (ev) => {
+    saveAndApplyReaderPrefs({ autoDetectWebtoon: Boolean(ev.target.checked) });
+  });
+  $("reader-autoscroll-speed")?.addEventListener("input", (ev) => {
+    saveAndApplyReaderPrefs({ autoScrollSpeed: Number(ev.target.value) });
+  });
+  $("btn-toggle-sync-wifi-only")?.addEventListener("click", () => {
+    const next = !isSyncWifiOnlyEnabled();
+    setSyncWifiOnlyEnabled(next);
+    showToast(next ? "Auto-sync paused on cellular (Wi-Fi only)" : "Auto-sync allowed on all networks");
   });
   $("btn-reader-prev-ch")?.addEventListener("click", () => {
     openQueuedChapter(state.reader.chapterQueueIndex - 1);

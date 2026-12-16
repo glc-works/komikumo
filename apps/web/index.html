@@ -578,6 +578,7 @@
               <button class="btn btn-sm btn-ghost" id="btn-reader-prev-ch" type="button" hidden>‹ Prev Ch</button>
               <button class="btn btn-sm btn-ghost" id="btn-reader-next-ch" type="button" hidden>Next Ch ›</button>
               <button class="btn btn-sm btn-ghost" id="btn-reader-comments" type="button" title="Chapter Comments">💬 <span data-i18n="readerCommentsBtn">Comments</span></button>
+              <button class="btn btn-sm btn-ghost" id="btn-reader-autoscroll" type="button" aria-pressed="false" title="Auto-Scroll">▶ <span data-i18n="readerAutoScroll">Auto-Scroll</span></button>
               <button class="btn btn-sm" id="btn-toggle-reader-prefs" type="button" aria-expanded="false">Display</button>
               <button class="btn btn-sm btn-ghost" id="btn-reader-fullscreen" type="button">Fullscreen</button>
             </div>
@@ -600,6 +601,11 @@
               <span class="mono" id="reader-dim-val">0%</span>
             </label>
             <label class="row" style="gap:6px;">
+              <span data-i18n="readerAutoScrollSpeed">Scroll Speed</span>
+              <input type="range" id="reader-autoscroll-speed" min="10" max="120" value="42" style="width:84px;" />
+              <span class="mono" id="reader-autoscroll-speed-val">42</span>
+            </label>
+            <label class="row" style="gap:6px;">
               <span>Filter</span>
               <select class="select" id="reader-tint" style="width:auto; padding:4px 8px; font-size:12.5px;">
                 <option value="none">None</option>
@@ -619,6 +625,10 @@
                 <option value="edge">Edge Only</option>
                 <option value="disabled">Disabled</option>
               </select>
+            </label>
+            <label class="row" style="gap:6px; cursor:pointer;">
+              <input type="checkbox" id="reader-auto-webtoon" checked />
+              <span data-i18n="readerAutoWebtoon">Auto-detect Webtoon</span>
             </label>
             <label class="row" style="gap:6px; cursor:pointer;">
               <input type="checkbox" id="reader-spread-offset" checked />
@@ -754,6 +764,11 @@
             <span class="account-row-icon">✦</span>
             <span class="account-row-text">Smart Library Normalization</span>
             <span class="account-row-meta" id="account-catalog-contrib-badge">On</span>
+          </button>
+          <button class="account-row" type="button" id="btn-toggle-sync-wifi-only">
+            <span class="account-row-icon">📶</span>
+            <span class="account-row-text" data-i18n="accountSyncWifiOnly">Sync on Wi-Fi only</span>
+            <span class="account-row-meta" id="account-sync-wifi-badge">Off</span>
           </button>
           <button class="account-row" type="button" id="btn-toggle-privacy-shield">
             <span class="account-row-icon">◌</span>

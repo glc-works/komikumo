@@ -27,6 +27,7 @@ data class BackgroundSyncConfig(
     val devicesPrefix: String = "devices",
     val localDeviceId: String = "",
     val lastKnownSyncMs: Long = 0L,
+    val wifiOnly: Boolean = false,
 )
 
 /**
@@ -164,7 +165,7 @@ class SyncBackgroundWorker(
                 .apply()
 
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (cfg.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .build()
             val req = PeriodicWorkRequestBuilder<SyncBackgroundWorker>(6, TimeUnit.HOURS)
                 .setConstraints(constraints)

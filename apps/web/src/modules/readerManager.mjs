@@ -10,6 +10,8 @@ import {
   resolveTapAction,
   computeReaderOverlayStyle,
   computeSpreadSlice,
+  hasWebtoonMetadataHint,
+  shouldAutoSwitchToWebtoon,
 } from "../readerPrefs.mjs";
 import {
   loadProfileProgress,
@@ -293,8 +295,11 @@ export function createReaderManager(ctx) {
     state.reader.prefs = prefs;
     if ($("reader-dim")) $("reader-dim").value = String(prefs.dimPercent);
     if ($("reader-dim-val")) $("reader-dim-val").textContent = `${prefs.dimPercent}%`;
+    if ($("reader-autoscroll-speed")) $("reader-autoscroll-speed").value = String(prefs.autoScrollSpeed);
+    if ($("reader-autoscroll-speed-val")) $("reader-autoscroll-speed-val").textContent = String(prefs.autoScrollSpeed);
     if ($("reader-tint")) $("reader-tint").value = prefs.tint;
     if ($("reader-tap-zone")) $("reader-tap-zone").value = prefs.tapZone;
+    if ($("reader-auto-webtoon")) $("reader-auto-webtoon").checked = prefs.autoDetectWebtoon !== false;
     if ($("reader-crop")) $("reader-crop").checked = prefs.autoCropMargins;
     if ($("reader-preload")) $("reader-preload").checked = prefs.preloadNextChapter;
     if ($("reader-volume-keys")) $("reader-volume-keys").checked = Boolean(prefs.volumeKeysTurnPages);
@@ -308,6 +313,7 @@ export function createReaderManager(ctx) {
     state.reader.prefs = next;
     saveProfileReaderPrefs(getActiveProfile().profileId, next);
     if ($("reader-dim-val")) $("reader-dim-val").textContent = `${next.dimPercent}%`;
+    if ($("reader-autoscroll-speed-val")) $("reader-autoscroll-speed-val").textContent = String(next.autoScrollSpeed);
     ctx.setNativeVolumeKeysEnabled?.(state.activeView === "reader" && Boolean(next.volumeKeysTurnPages));
     applyReaderVisualPrefs();
     if ("skipFirstPageInSpread" in partial && (state.reader.mode === "double" || state.reader.mode === "double_ltr")) {
@@ -587,16 +593,158 @@ export function createReaderManager(ctx) {
     }
   }
 
+  let autoScrollRaf = null;
+  let autoScrollLastTs = 0;
+  let autoScrollPagedTimer = null;
+  let autoScrollActive = false;
+
+  function updateAutoScrollButtonUi() {
+    const btn = $("btn-reader-autoscroll");
+    if (!btn) return;
+    btn.setAttribute("aria-pressed", autoScrollActive ? "true" : "false");
+    btn.classList.toggle("btn-primary", autoScrollActive);
+    btn.classList.toggle("btn-ghost", !autoScrollActive);
+    const labelSpan = btn.querySelector("[data-i18n]");
+    const label = labelSpan ? labelSpan.textContent : "Auto-Scroll";
+    if (btn.firstChild && btn.firstChild.nodeType === 3) {
+      btn.firstChild.textContent = autoScrollActive ? "⏸ " : "▶ ";
+    } else if (!labelSpan) {
+      btn.textContent = `${autoScrollActive ? "⏸" : "▶"} ${label}`;
+    }
+  }
+
+  function stopAutoScroll({ silent = true } = {}) {
+    if (autoScrollRaf != null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(autoScrollRaf);
+    }
+    autoScrollRaf = null;
+    autoScrollLastTs = 0;
+    if (autoScrollPagedTimer != null) {
+      clearInterval(autoScrollPagedTimer);
+      autoScrollPagedTimer = null;
+    }
+    const wasActive = autoScrollActive;
+    autoScrollActive = false;
+    updateAutoScrollButtonUi();
+    if (!silent && wasActive) {
+      showToast("Auto-Scroll paused");
+    }
+  }
+
+  function startAutoScroll() {
+    if (state.activeView !== "reader" || !state.reader.urls?.length) return;
+    stopAutoScroll({ silent: true });
+    autoScrollActive = true;
+    updateAutoScrollButtonUi();
+
+    if (state.reader.mode === "webtoon") {
+      const tick = (ts) => {
+        if (!autoScrollActive || state.activeView !== "reader" || state.reader.mode !== "webtoon") {
+          stopAutoScroll({ silent: true });
+          return;
+        }
+        if (autoScrollLastTs > 0) {
+          const dtSec = Math.min(0.1, (ts - autoScrollLastTs) / 1000);
+          const speed = state.reader.prefs?.autoScrollSpeed || 42;
+          const stage = $("reader-stage");
+          const scrollEl =
+            stage && stage.scrollHeight > stage.clientHeight + 20
+              ? stage
+              : document.scrollingElement || document.documentElement;
+          if (scrollEl) {
+            const atBottom =
+              scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 4;
+            if (atBottom) {
+              stopAutoScroll({ silent: true });
+              return;
+            }
+            scrollEl.scrollTop += speed * dtSec;
+          }
+        }
+        autoScrollLastTs = ts;
+        autoScrollRaf = requestAnimationFrame(tick);
+      };
+      autoScrollRaf = requestAnimationFrame(tick);
+    } else {
+      const speed = state.reader.prefs?.autoScrollSpeed || 42;
+      const intervalMs = Math.max(1800, Math.round(9000 - (speed / 120) * 6800));
+      autoScrollPagedTimer = setInterval(() => {
+        if (!autoScrollActive || state.activeView !== "reader") {
+          stopAutoScroll({ silent: true });
+          return;
+        }
+        if (state.reader.showingTransition === "next") {
+          stopAutoScroll({ silent: true });
+          return;
+        }
+        stepReader(1);
+      }, intervalMs);
+    }
+  }
+
+  function toggleAutoScroll() {
+    if (autoScrollActive) {
+      stopAutoScroll({ silent: false });
+    } else {
+      startAutoScroll();
+    }
+  }
+
+  function resolveCurrentWorkKey(meta, title) {
+    const raw = meta?.workId || meta?.seriesTitle || state.detailWorkId || title || "";
+    return String(raw).trim().toLowerCase();
+  }
+
+  function setUserReadingMode(mode) {
+    stopAutoScroll({ silent: true });
+    state.reader.mode = mode;
+    if ($("reader-mode")) $("reader-mode").value = mode;
+    const workKey = resolveCurrentWorkKey(state.reader.meta, state.reader.title);
+    if (workKey) {
+      const prevModes = state.reader.prefs?.workModes || {};
+      const nextModes = { ...prevModes, [workKey]: mode };
+      const entries = Object.entries(nextModes);
+      const capped = entries.length > 400 ? Object.fromEntries(entries.slice(-400)) : nextModes;
+      saveAndApplyReaderPrefs({ workModes: capped });
+    }
+    renderReaderStage();
+  }
+
   function loadReaderChapter(title, urls, meta, { looseFiles = null, chapterQueue = null, chapterQueueIndex = -1 } = {}) {
+    stopAutoScroll({ silent: true });
     const profileId = getActiveProfile().profileId;
     const progress = loadProfileProgress(profileId);
     const savedEntry = progress[title];
     const rawSaved = typeof savedEntry === "number" ? savedEntry : Number(savedEntry?.page) || 0;
     const savedIdx = Math.max(0, Math.min(rawSaved, Math.max(0, urls.length - 1)));
+    const prefs = normalizeReaderPrefs(loadProfileReaderPrefs(profileId));
+
+    const workKey = resolveCurrentWorkKey(meta, title);
+    const manualMode = workKey ? prefs.workModes?.[workKey] : null;
+    let resolvedMode = manualMode || $("reader-mode")?.value || "webtoon";
+    let autoSwitchedMeta = false;
+
+    if (!manualMode && prefs.autoDetectWebtoon && resolvedMode !== "webtoon") {
+      const activeWork = getLibrary().find(
+        (w) =>
+          (meta?.workId && w.workId === meta.workId) ||
+          (state.detailWorkId && w.workId === state.detailWorkId),
+      );
+      const genreHints = [
+        ...(Array.isArray(activeWork?.canonicalTags) ? activeWork.canonicalTags : []),
+        ...(Array.isArray(meta?.genres) ? meta.genres : []),
+      ];
+      if (hasWebtoonMetadataHint(genreHints)) {
+        resolvedMode = "webtoon";
+        autoSwitchedMeta = true;
+      }
+    }
+
+    if ($("reader-mode")) $("reader-mode").value = resolvedMode;
 
     state.reader = {
       title,
-      mode: $("reader-mode").value,
+      mode: resolvedMode,
       pageIndex: savedIdx,
       showingTransition: null, // null | "next" | "prev"
       urls,
@@ -605,7 +753,10 @@ export function createReaderManager(ctx) {
       chapterQueue,
       chapterQueueIndex,
       preloadedNext: null,
-      prefs: normalizeReaderPrefs(loadProfileReaderPrefs(profileId)),
+      prefs,
+      hasManualMode: Boolean(manualMode),
+      sampledDims: [],
+      autoWebtoonTriggered: autoSwitchedMeta,
     };
     $("reader-title").textContent = title;
     $("reader-scrubber").hidden = false;
@@ -623,6 +774,9 @@ export function createReaderManager(ctx) {
     renderReaderStage();
     maybePreloadNextChapter();
     switchView("reader");
+    if (autoSwitchedMeta) {
+      showToast("Auto-switched to Webtoon mode");
+    }
   }
 
   function persistReaderProgress() {
@@ -733,6 +887,7 @@ export function createReaderManager(ctx) {
       renderReaderStage();
     });
     card.querySelector("[data-reader-back-end]")?.addEventListener("click", () => {
+      stopAutoScroll({ silent: true });
       state.reader.pageIndex = Math.max(0, state.reader.urls.length - 1);
       state.reader.showingTransition = null;
       persistReaderProgress();
@@ -810,6 +965,28 @@ export function createReaderManager(ctx) {
         img.referrerPolicy = "no-referrer";
         img.src = urls[idx];
         img.alt = `Page ${idx + 1}`;
+        if (
+          state.reader.prefs?.autoDetectWebtoon &&
+          !state.reader.hasManualMode &&
+          !state.reader.autoWebtoonTriggered
+        ) {
+          img.addEventListener("load", () => {
+            if (state.reader.mode === "webtoon" || state.reader.hasManualMode || state.reader.autoWebtoonTriggered) {
+              return;
+            }
+            if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+              if (!Array.isArray(state.reader.sampledDims)) state.reader.sampledDims = [];
+              state.reader.sampledDims.push([img.naturalWidth, img.naturalHeight]);
+              if (shouldAutoSwitchToWebtoon(state.reader.sampledDims)) {
+                state.reader.autoWebtoonTriggered = true;
+                state.reader.mode = "webtoon";
+                if ($("reader-mode")) $("reader-mode").value = "webtoon";
+                renderReaderStage();
+                showToast("Auto-switched to Webtoon mode");
+              }
+            }
+          });
+        }
         container.appendChild(img);
       }
 
@@ -920,5 +1097,8 @@ export function createReaderManager(ctx) {
     renderReaderStage,
     stepReader,
     handleVolumeKey,
+    setUserReadingMode,
+    toggleAutoScroll,
+    stopAutoScroll,
   };
 }
