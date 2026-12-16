@@ -12,6 +12,10 @@ import {
   saveProfileWorkEvents,
   loadProfileSyncConfig,
   saveProfileSyncConfig,
+  loadProfilePeerHeads,
+  saveProfilePeerHeads,
+  loadProfileSyncOpSignatures,
+  saveProfileSyncOpSignatures,
   loadProfilePluginRepos,
   saveProfilePluginRepos,
   loadProfilePluginRepoTombstones,
@@ -114,9 +118,11 @@ export function createSyncManager(ctx) {
     return "other";
   }
 
-  const AUTO_PUSH_DEBOUNCE_MS = 4000;
-  const AUTO_PULL_RESUME_INTERVAL_MS = 30_000;
-  const LIVE_SYNC_POLL_INTERVAL_MS = 30_000;
+  const AUTO_PUSH_DEBOUNCE_MS = 15_000;
+  const AUTO_PULL_RESUME_INTERVAL_MS = 120_000;
+  const LIVE_SYNC_POLL_INTERVAL_MS = 300_000;
+  const DELTA_COMPACTION_FILE_THRESHOLD = 25;
+  const DELTA_COMPACTION_OPS_THRESHOLD = 200;
   let autoPushTimer = null;
   let livePollTimer = null;
   let pushInFlight = false;
@@ -126,6 +132,31 @@ export function createSyncManager(ctx) {
   const peerHeadsByProfile = new Map();
   let autoSyncPhase = "idle"; // "idle" | "pending" | "syncing" | "synced" | "error"
   let lastAutoSyncError = "";
+
+  function getPersistedPeerHeads(profileId) {
+    if (!peerHeadsByProfile.has(profileId)) {
+      peerHeadsByProfile.set(profileId, loadProfilePeerHeads(profileId));
+    }
+    return peerHeadsByProfile.get(profileId) || {};
+  }
+
+  function updatePersistedPeerHeads(profileId, incoming) {
+    const merged = {
+      ...getPersistedPeerHeads(profileId),
+      ...(incoming && typeof incoming === "object" ? incoming : {}),
+    };
+    peerHeadsByProfile.set(profileId, merged);
+    saveProfilePeerHeads(profileId, merged);
+    return merged;
+  }
+
+  function isSaveDataEnabled() {
+    try {
+      return Boolean(navigator?.connection?.saveData);
+    } catch {
+      return false;
+    }
+  }
 
   function updateGlcOAuthStatusUi(cfg) {
     const isGlcConnected = Boolean(
@@ -338,9 +369,15 @@ export function createSyncManager(ctx) {
       delete cfg.glcOidcAccessToken;
       delete cfg.glcRefreshToken;
       delete cfg.glcExpiresAtMs;
+      delete cfg.snapshotFile;
+      delete cfg.snapshotSeq;
+      delete cfg.opFiles;
       // Ensure the next Sign In prompts account.glcode.id so the user can choose a different account.
       cfg.glcForceAccountChooser = true;
       saveProfileSyncConfig(profileId, cfg);
+      peerHeadsByProfile.delete(profileId);
+      saveProfilePeerHeads(profileId, {});
+      saveProfileSyncOpSignatures(profileId, {});
       hydrateSyncForm();
       if (typeof renderStatusFooter === "function") renderStatusFooter();
       showToast("Signed out of GLC Drive");
@@ -744,7 +781,39 @@ export function createSyncManager(ctx) {
     if (typeof renderStatusFooter === "function") renderStatusFooter();
   }
 
-  async function pushSyncSnapshot({ silent = false } = {}) {
+  function buildCanonicalOpKeyAndSig(op) {
+    const type = String(op?.type || "");
+    const mKey = op?.manga ? `${Number(op.manga.source) || 0}|${String(op.manga.url || "")}` : "";
+    const cUrl = op?.chapter?.url ? String(op.chapter.url) : "";
+    let key = type;
+    if (type === "CATEGORY_UPSERT" || type === "CATEGORY_DELETE") {
+      key = `${type}|${String(op.categoryName || "")}`;
+    } else if (type === "MANGA_FAVORITE" || type === "MANGA_CATEGORIES") {
+      key = `${type}|${mKey}`;
+    } else if (type === "CHAPTER_PROGRESS" || type === "HISTORY_UPSERT" || type === "HISTORY_DELETE") {
+      key = `${type}|${mKey}|${cUrl}`;
+    } else if (type === "PORTABLE_REPO_UPSERT" || type === "PORTABLE_REPO_DELETE") {
+      key = `${type}|${String(op.portableRepoUrl || "")}`;
+    } else if (type === "TRACK_UPSERT" || type === "TRACK_DELETE") {
+      key = `${type}|${mKey}|${Number(op.trackerId ?? op.track?.trackerId) || 0}`;
+    } else if (type === "WORK_MERGE" || type === "WORK_SPLIT") {
+      key = `${type}|${op.primaryWorkId || op.splitWorkId || mKey}|${op.absorbedWorkId || op.timestamp || 0}`;
+    } else {
+      key = `${type}|${mKey}|${cUrl}|${op?.seq || 0}`;
+    }
+
+    // Strip ephemeral envelope fields so identical state hashes identically across sync cycles.
+    const normalized = { ...op };
+    delete normalized.opId;
+    delete normalized.seq;
+    if (type === "MANGA_FAVORITE" || type === "CATEGORY_UPSERT" || type === "MANGA_CATEGORIES") {
+      delete normalized.timestamp;
+      delete normalized.favoriteAtMs;
+    }
+    return { key, sig: JSON.stringify(normalized) };
+  }
+
+  async function pushSyncSnapshot({ silent = false, forceSnapshot = false } = {}) {
     if (!state.bridge || !state.session) return { ok: false, skipped: true };
     const active = getActiveProfile();
     const cfg = getEffectiveSyncConfig(active.profileId, { silent });
@@ -775,38 +844,120 @@ export function createSyncManager(ctx) {
         : null;
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
-      const nextSeq = (activeCfg.headSeq || 0) + 1;
       const ops = buildSnapshotOpsFromLibrary();
+      const prevSigs = loadProfileSyncOpSignatures(active.profileId);
+      const nextSigs = {};
+      const changedOps = [];
+      for (const op of ops) {
+        const { key, sig } = buildCanonicalOpKeyAndSig(op);
+        nextSigs[key] = sig;
+        if (prevSigs[key] !== sig) {
+          changedOps.push(op);
+        }
+      }
+      // If any previously pushed entity disappeared (e.g. unfavorited/deleted), compact a fresh snapshot.
+      const hadRemovals = Object.keys(prevSigs).some((k) => !(k in nextSigs));
+      const hasExistingSnapshot = Boolean(activeCfg.snapshotFile && Number(activeCfg.snapshotSeq) > 0);
+      const existingOpFiles = Array.isArray(activeCfg.opFiles) ? activeCfg.opFiles : [];
+
+      if (!forceSnapshot && hasExistingSnapshot && changedOps.length === 0 && !hadRemovals) {
+        setAutoSyncPhase("synced", activeCfg);
+        if (!silent) showToast("Already up to date (0 changes to upload)");
+        return { ok: true, unchanged: true };
+      }
+
       const webProviderConfig = buildSyncedWebProviderConfig();
-      const head =
-        activeCfg.backend === "s3"
-          ? await client.pushSingleSnapshotS3({
-              baseUrl: activeCfg.baseUrl,
-              region: activeCfg.s3Region || "auto",
-              accessKey: activeCfg.username,
-              secretKey: activeCfg.password,
-              devicesPrefix: state.session.activeSyncDevicesPrefix,
-              deviceId: state.deviceId,
-              deviceName: "MSync Web PWA",
-              ops,
-              headSeq: nextSeq,
-              e2eOptions,
-              webProviderConfig,
-            })
-          : await client.pushSingleSnapshot({
-              baseUrl: activeCfg.baseUrl,
-              authHeader: buildWebdavAuthHeader(activeCfg),
-              devicesPrefix: state.session.activeSyncDevicesPrefix,
-              deviceId: state.deviceId,
-              deviceName: "MSync Web PWA",
-              ops,
-              headSeq: nextSeq,
-              e2eOptions,
-              webProviderConfig,
-            });
-      activeCfg.headSeq = nextSeq;
+      const canUseDelta =
+        !forceSnapshot &&
+        hasExistingSnapshot &&
+        !hadRemovals &&
+        changedOps.length > 0 &&
+        changedOps.length < DELTA_COMPACTION_OPS_THRESHOLD &&
+        existingOpFiles.length < DELTA_COMPACTION_FILE_THRESHOLD;
+
+      let head;
+      if (canUseDelta) {
+        const baseSeq = Number(activeCfg.headSeq) || Number(activeCfg.snapshotSeq) || 0;
+        const startSeq = baseSeq + 1;
+        const deltaOps = changedOps.map((op, idx) => ({ ...op, seq: startSeq + idx }));
+        const endSeq = startSeq + deltaOps.length - 1;
+        head =
+          activeCfg.backend === "s3"
+            ? await client.pushDeltaOpsS3({
+                baseUrl: activeCfg.baseUrl,
+                region: activeCfg.s3Region || "auto",
+                accessKey: activeCfg.username,
+                secretKey: activeCfg.password,
+                devicesPrefix: state.session.activeSyncDevicesPrefix,
+                deviceId: state.deviceId,
+                deviceName: "MSync Web PWA",
+                ops: deltaOps,
+                startSeq,
+                endSeq,
+                snapshotSeq: Number(activeCfg.snapshotSeq) || baseSeq,
+                snapshotFile: activeCfg.snapshotFile,
+                existingOpFiles,
+                e2eOptions,
+                webProviderConfig,
+              })
+            : await client.pushDeltaOps({
+                baseUrl: activeCfg.baseUrl,
+                authHeader: buildWebdavAuthHeader(activeCfg),
+                devicesPrefix: state.session.activeSyncDevicesPrefix,
+                deviceId: state.deviceId,
+                deviceName: "MSync Web PWA",
+                ops: deltaOps,
+                startSeq,
+                endSeq,
+                snapshotSeq: Number(activeCfg.snapshotSeq) || baseSeq,
+                snapshotFile: activeCfg.snapshotFile,
+                existingOpFiles,
+                e2eOptions,
+                webProviderConfig,
+              });
+        activeCfg.headSeq = endSeq;
+        activeCfg.opFiles = head.opFiles || [];
+      } else {
+        const nextSeq = Math.max(Number(activeCfg.headSeq) || 0, ops.length) + 1;
+        head =
+          activeCfg.backend === "s3"
+            ? await client.pushSingleSnapshotS3({
+                baseUrl: activeCfg.baseUrl,
+                region: activeCfg.s3Region || "auto",
+                accessKey: activeCfg.username,
+                secretKey: activeCfg.password,
+                devicesPrefix: state.session.activeSyncDevicesPrefix,
+                deviceId: state.deviceId,
+                deviceName: "MSync Web PWA",
+                ops,
+                headSeq: nextSeq,
+                e2eOptions,
+                webProviderConfig,
+                previousSnapshotFile: activeCfg.snapshotFile || null,
+                obsoleteOpFiles: existingOpFiles,
+              })
+            : await client.pushSingleSnapshot({
+                baseUrl: activeCfg.baseUrl,
+                authHeader: buildWebdavAuthHeader(activeCfg),
+                devicesPrefix: state.session.activeSyncDevicesPrefix,
+                deviceId: state.deviceId,
+                deviceName: "MSync Web PWA",
+                ops,
+                headSeq: nextSeq,
+                e2eOptions,
+                webProviderConfig,
+                previousSnapshotFile: activeCfg.snapshotFile || null,
+                obsoleteOpFiles: existingOpFiles,
+              });
+        activeCfg.headSeq = nextSeq;
+        activeCfg.snapshotSeq = nextSeq;
+        activeCfg.snapshotFile = head.snapshotFile;
+        activeCfg.opFiles = [];
+      }
+
       activeCfg.lastSyncedAtMs = Date.now();
       saveProfileSyncConfig(active.profileId, activeCfg);
+      saveProfileSyncOpSignatures(active.profileId, nextSigs);
       setAutoSyncPhase("synced", activeCfg);
       ctx.social?.scheduleLibraryCatalogContribution?.(2500);
       if (!silent) {
@@ -814,9 +965,13 @@ export function createSyncManager(ctx) {
           $("sync-output").textContent = JSON.stringify(head, null, 2);
           $("sync-output").hidden = false;
         }
-        showToast(`Pushed snapshot #${nextSeq} (${head.snapshotFile})`);
+        showToast(
+          canUseDelta
+            ? `Synced ${changedOps.length} delta change(s) (#${head.headSeq})`
+            : `Pushed snapshot #${head.headSeq} (${head.snapshotFile})`,
+        );
       }
-      return { ok: true, head };
+      return { ok: true, head, delta: canUseDelta };
     } catch (err) {
       setAutoSyncPhase("error", cfg, err.message);
       if (!silent) {
@@ -831,7 +986,7 @@ export function createSyncManager(ctx) {
       pushInFlight = false;
       if (pendingAutoPush) {
         pendingAutoPush = false;
-        scheduleAutoPush("trailing", { delayMs: 1200 });
+        scheduleAutoPush("trailing", { delayMs: 2500 });
       }
     }
   }
@@ -898,6 +1053,7 @@ export function createSyncManager(ctx) {
     livePollTimer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (isSaveDataEnabled()) return;
       if (pushInFlight) return;
       const active = getActiveProfile();
       const cfg = loadProfileSyncConfig(active.profileId);
@@ -922,7 +1078,7 @@ export function createSyncManager(ctx) {
     };
   }
 
-  async function pullSyncPeers({ silent = false, incremental = false } = {}) {
+  async function pullSyncPeers({ silent = false, incremental = true } = {}) {
     if (!state.bridge || !state.session) return;
     const active = getActiveProfile();
     const cfg = getEffectiveSyncConfig(active.profileId, { silent });
@@ -933,7 +1089,7 @@ export function createSyncManager(ctx) {
     const e2eSecret = $("sync-e2e-secret")?.value || "";
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions = e2eSecret ? { secret: e2eSecret, saltHex: cfg.e2eSaltHex } : null;
-    const knownPeerHeads = incremental ? peerHeadsByProfile.get(active.profileId) || null : null;
+    const knownPeerHeads = incremental ? getPersistedPeerHeads(active.profileId) : null;
     setAutoSyncPhase("syncing", cfg);
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
@@ -990,10 +1146,7 @@ export function createSyncManager(ctx) {
       }
 
       if (merged.peerHeads && typeof merged.peerHeads === "object") {
-        peerHeadsByProfile.set(active.profileId, {
-          ...(peerHeadsByProfile.get(active.profileId) || {}),
-          ...merged.peerHeads,
-        });
+        updatePersistedPeerHeads(active.profileId, merged.peerHeads);
       }
 
       // Apply non-secret synced provider/CORS relay URLs when peer config is newer

@@ -29,7 +29,7 @@ export class MsyncSyncClient {
     return `${cleanBase}/${devicesPrefix}/${deviceId}/${snapshotFile}`;
   }
 
-  async _encodeSnapshotPayload(ops, headSeq, e2eOptions) {
+  async _encodePayloadFile(ops, baseName, e2eOptions) {
     const needsRawPortableJsonl =
       Array.isArray(ops) &&
       ops.some(
@@ -50,12 +50,11 @@ export class MsyncSyncClient {
     }
     if (!wireBase64) {
       const encodedEnv = JSON.parse(this.bridge.encodeSyncOpsGzipBase64(JSON.stringify(ops)));
-      if (!encodedEnv.ok) throw new Error(encodedEnv.error || "Failed to encode snapshot");
+      if (!encodedEnv.ok) throw new Error(encodedEnv.error || "Failed to encode sync payload");
       wireBase64 = encodedEnv.data;
     }
 
-    const seqPadded = String(headSeq).padStart(8, "0");
-    let snapshotFile = `snapshot-${seqPadded}.jsonl.gz`;
+    let fileName = `${baseName}.jsonl.gz`;
 
     if (e2eOptions?.secret) {
       const format = e2eOptions.format || "mse2";
@@ -66,21 +65,31 @@ export class MsyncSyncClient {
         const encEnv = JSON.parse(
           this.bridge.encryptE2ePayloadBase64(e2eOptions.secret, e2eOptions.saltHex, wireBase64),
         );
-        if (!encEnv.ok) throw new Error(encEnv.error || "Failed to E2E-encrypt snapshot (MSE1)");
+        if (!encEnv.ok) throw new Error(encEnv.error || "Failed to E2E-encrypt sync payload (MSE1)");
         wireBase64 = encEnv.data;
-        snapshotFile = `snapshot-${seqPadded}.jsonl.gz.mse1`;
+        fileName = `${baseName}.jsonl.gz.mse1`;
       } else {
         const encEnv = JSON.parse(this.bridge.encryptE2eMse2Base64(e2eOptions.secret, wireBase64));
-        if (!encEnv.ok) throw new Error(encEnv.error || "Failed to E2E-encrypt snapshot (MSE2)");
+        if (!encEnv.ok) throw new Error(encEnv.error || "Failed to E2E-encrypt sync payload (MSE2)");
         wireBase64 = encEnv.data;
-        snapshotFile = `snapshot-${seqPadded}.jsonl.gz.mse2`;
+        fileName = `${baseName}.jsonl.gz.mse2`;
       }
     }
 
     return {
       bodyBytes: base64ToUint8Array(wireBase64),
       wireBase64,
-      snapshotFile,
+      fileName,
+    };
+  }
+
+  async _encodeSnapshotPayload(ops, headSeq, e2eOptions) {
+    const seqPadded = String(headSeq).padStart(8, "0");
+    const encoded = await this._encodePayloadFile(ops, `snapshot-${seqPadded}`, e2eOptions);
+    return {
+      bodyBytes: encoded.bodyBytes,
+      wireBase64: encoded.wireBase64,
+      snapshotFile: encoded.fileName,
     };
   }
 
@@ -139,24 +148,44 @@ export class MsyncSyncClient {
     };
   }
 
-  _extractHeadFiles(head) {
+  _extractHeadFiles(head, prevKnown = null) {
     const files = [];
-    if (head?.snapshotFile) files.push(head.snapshotFile);
+    const lastSeenSeq = Number(prevKnown?.headSeq) || 0;
+    const snapshotSeq = Number(head?.snapshotSeq) || 0;
+    const needsSnapshot = Boolean(head?.snapshotFile) && (lastSeenSeq <= 0 || snapshotSeq > lastSeenSeq);
+    if (needsSnapshot) {
+      files.push(head.snapshotFile);
+    }
+    const effectiveStartSeq = needsSnapshot ? snapshotSeq : lastSeenSeq;
+
     if (Array.isArray(head?.opFiles)) {
-      for (const entry of head.opFiles) {
+      const entries = [...head.opFiles].sort(
+        (a, b) => (Number(a?.startSeq) || 0) - (Number(b?.startSeq) || 0),
+      );
+      for (const entry of entries) {
         if (typeof entry === "string" && entry) {
           files.push(entry);
         } else if (entry && typeof entry.file === "string" && entry.file) {
-          files.push(entry.file);
+          const endSeq = Number(entry.endSeq);
+          if (!Number.isFinite(endSeq) || endSeq <= 0 || endSeq > effectiveStartSeq) {
+            files.push(entry.file);
+          }
         }
       }
     }
     return files;
   }
 
-  async _ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId }) {
+  async _ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId, subDir = "" }) {
     const cleanBase = String(baseUrl || "").replace(/\/+$/, "");
-    const relDir = `${String(devicesPrefix || "devices").replace(/^\/+|\/+$/g, "")}/${encodeURIComponent(deviceId)}`;
+    const extra = String(subDir || "").replace(/^\/+|\/+$/g, "");
+    const relDir = [
+      String(devicesPrefix || "devices").replace(/^\/+|\/+$/g, ""),
+      encodeURIComponent(deviceId),
+      extra,
+    ]
+      .filter(Boolean)
+      .join("/");
     const segments = relDir.split("/").filter(Boolean);
     let current = cleanBase;
     for (const seg of segments) {
@@ -172,6 +201,17 @@ export class MsyncSyncClient {
     }
   }
 
+  async _deleteWebdavFileBestEffort(url, authHeader) {
+    try {
+      await this.httpFetch(url, {
+        method: "DELETE",
+        headers: authHeader ? { Authorization: authHeader } : {},
+      });
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+
   async pushSingleSnapshot({
     baseUrl,
     authHeader,
@@ -182,6 +222,8 @@ export class MsyncSyncClient {
     headSeq,
     e2eOptions = null,
     webProviderConfig = null,
+    previousSnapshotFile = null,
+    obsoleteOpFiles = [],
     nowMs = Date.now(),
   }) {
     const { bodyBytes, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
@@ -228,12 +270,110 @@ export class MsyncSyncClient {
       throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
     }
 
+    // Best-effort cleanup of replaced snapshot & superseded op files so Drive storage stays lean.
+    const toDelete = [];
+    if (previousSnapshotFile && previousSnapshotFile !== snapshotFile) {
+      toDelete.push(previousSnapshotFile);
+    }
+    for (const entry of obsoleteOpFiles || []) {
+      const rel = typeof entry === "string" ? entry : entry?.file;
+      if (rel) toDelete.push(rel);
+    }
+    if (toDelete.length > 0) {
+      await Promise.all(
+        toDelete.map((rel) =>
+          this._deleteWebdavFileBestEffort(
+            this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, rel),
+            authHeader,
+          ),
+        ),
+      );
+    }
+
     return head;
   }
 
   /**
-   * Discovers peer devices via WebDAV PROPFIND, downloads each peer's snapshot & opFiles
-   * (supporting both Android OpFileEntry objects and plain strings), auto-decrypts `.mse2`/`.mse1`,
+   * Uploads a tiny incremental delta op file under `ops/<startSeq>-<endSeq>.jsonl.gz(.mse2)`
+   * while keeping the existing compacted snapshot intact so peers only download a few KB.
+   */
+  async pushDeltaOps({
+    baseUrl,
+    authHeader,
+    devicesPrefix,
+    deviceId,
+    deviceName,
+    ops,
+    startSeq,
+    endSeq,
+    snapshotSeq,
+    snapshotFile,
+    existingOpFiles = [],
+    e2eOptions = null,
+    webProviderConfig = null,
+    nowMs = Date.now(),
+  }) {
+    const startPad = String(startSeq).padStart(8, "0");
+    const endPad = String(endSeq).padStart(8, "0");
+    const { bodyBytes, fileName } = await this._encodePayloadFile(ops, `${startPad}-${endPad}`, e2eOptions);
+    const relPath = `ops/${fileName}`;
+    const opUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, relPath);
+    const putInit = {
+      method: "PUT",
+      headers: {
+        ...(authHeader ? { Authorization: authHeader } : {}),
+        "Content-Type": "application/octet-stream",
+      },
+      body: bodyBytes,
+    };
+    let opRes = await this.httpFetch(opUrl, putInit);
+    if (!opRes.ok && (opRes.status === 404 || opRes.status === 409)) {
+      await this._ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId, subDir: "ops" });
+      opRes = await this.httpFetch(opUrl, putInit);
+    }
+    if (!opRes.ok) {
+      throw new Error(`Delta op upload failed: HTTP ${opRes.status}`);
+    }
+
+    const opFiles = [
+      ...(Array.isArray(existingOpFiles) ? existingOpFiles : []),
+      {
+        file: relPath,
+        startSeq,
+        endSeq,
+        count: ops.length,
+      },
+    ];
+    const head = {
+      schemaVersion: 1,
+      deviceId,
+      deviceName,
+      headSeq: endSeq,
+      snapshotSeq,
+      snapshotFile,
+      opFiles,
+      updatedAt: nowMs,
+      ...(webProviderConfig ? { webProviderConfig } : {}),
+    };
+
+    const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
+    const headRes = await this.httpFetch(headUrl, {
+      method: "PUT",
+      headers: {
+        ...(authHeader ? { Authorization: authHeader } : {}),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(head),
+    });
+    if (!headRes.ok) {
+      throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+    }
+    return head;
+  }
+
+  /**
+   * Discovers peer devices via WebDAV PROPFIND, checks peer head.json concurrently, downloads ONLY
+   * unseen delta opFiles (or snapshot if peer compacted past lastSeenSeq), auto-decrypts `.mse2`/`.mse1`,
    * and merges operations via `msync-core` LWW engine.
    */
   async pullAndMergeWebdavPeers({
@@ -293,6 +433,21 @@ export class MsyncSyncClient {
       }
     }
 
+    // Fetch all peer head.json descriptors concurrently (1 RTT instead of N sequential RTTs).
+    const peerHeadEntries = (
+      await Promise.all(
+        Array.from(peerIds).map(async (peerId) => {
+          const headRes = await this.httpFetch(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId), {
+            method: "GET",
+            headers: authHeader ? { Authorization: authHeader } : {},
+          });
+          if (!headRes.ok) return null;
+          const head = await headRes.json();
+          return { peerId, head };
+        }),
+      )
+    ).filter(Boolean);
+
     let currentState = initialState;
     const peersSynced = [];
     const peerHeads = {};
@@ -303,16 +458,11 @@ export class MsyncSyncClient {
     let changedPeers = 0;
     let latestWebProviderConfig = null;
 
-    for (const peerId of peerIds) {
-      const headRes = await this.httpFetch(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId), {
-        method: "GET",
-        headers: authHeader ? { Authorization: authHeader } : {},
-      });
-      if (!headRes.ok) continue;
-      const head = await headRes.json();
+    for (const { peerId, head } of peerHeadEntries) {
       const headSeq = Number(head.headSeq) || 0;
+      const snapshotSeq = Number(head.snapshotSeq) || 0;
       const updatedAt = Number(head.updatedAt) || 0;
-      peerHeads[peerId] = { headSeq, updatedAt };
+      peerHeads[peerId] = { headSeq, snapshotSeq, updatedAt };
       if (
         head.webProviderConfig &&
         typeof head.webProviderConfig === "object" &&
@@ -334,7 +484,7 @@ export class MsyncSyncClient {
       }
 
       changedPeers += 1;
-      const files = this._extractHeadFiles(head);
+      const files = this._extractHeadFiles(head, prevKnown);
       for (const fileName of files) {
         const fileRes = await this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
           method: "GET",
@@ -392,6 +542,16 @@ export class MsyncSyncClient {
     return env.data;
   }
 
+  async _deleteS3FileBestEffort(urlStr, region, accessKey, secretKey) {
+    try {
+      const urlObj = new URL(urlStr);
+      const headers = this._signS3("DELETE", urlObj, region, accessKey, secretKey);
+      await this.httpFetch(urlObj.toString(), { method: "DELETE", headers });
+    } catch {
+      // ignore cleanup failures
+    }
+  }
+
   /**
    * Pushes a compacted Sync v1 snapshot + head.json to an S3-compatible bucket (R2 / B2 / MinIO / AWS S3)
    * using pure-Rust AWS Signature V4 signing.
@@ -408,6 +568,8 @@ export class MsyncSyncClient {
     headSeq,
     e2eOptions = null,
     webProviderConfig = null,
+    previousSnapshotFile = null,
+    obsoleteOpFiles = [],
     nowMs = Date.now(),
   }) {
     const { bodyBytes, wireBase64, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
@@ -458,12 +620,119 @@ export class MsyncSyncClient {
     if (!headRes.ok) {
       throw new Error(`S3 head.json upload failed: HTTP ${headRes.status}`);
     }
+
+    const toDelete = [];
+    if (previousSnapshotFile && previousSnapshotFile !== snapshotFile) {
+      toDelete.push(previousSnapshotFile);
+    }
+    for (const entry of obsoleteOpFiles || []) {
+      const rel = typeof entry === "string" ? entry : entry?.file;
+      if (rel) toDelete.push(rel);
+    }
+    if (toDelete.length > 0) {
+      await Promise.all(
+        toDelete.map((rel) =>
+          this._deleteS3FileBestEffort(
+            this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, rel),
+            region,
+            accessKey,
+            secretKey,
+          ),
+        ),
+      );
+    }
+
+    return head;
+  }
+
+  async pushDeltaOpsS3({
+    baseUrl,
+    region = "auto",
+    accessKey,
+    secretKey,
+    devicesPrefix,
+    deviceId,
+    deviceName,
+    ops,
+    startSeq,
+    endSeq,
+    snapshotSeq,
+    snapshotFile,
+    existingOpFiles = [],
+    e2eOptions = null,
+    webProviderConfig = null,
+    nowMs = Date.now(),
+  }) {
+    const startPad = String(startSeq).padStart(8, "0");
+    const endPad = String(endSeq).padStart(8, "0");
+    const { bodyBytes, wireBase64, fileName } = await this._encodePayloadFile(
+      ops,
+      `${startPad}-${endPad}`,
+      e2eOptions,
+    );
+    const relPath = `ops/${fileName}`;
+    const opUrl = new URL(this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, relPath));
+    const opHeaders = this._signS3("PUT", opUrl, region, accessKey, secretKey, wireBase64);
+    const opRes = await this.httpFetch(opUrl.toString(), {
+      method: "PUT",
+      headers: {
+        ...opHeaders,
+        "Content-Type": "application/octet-stream",
+      },
+      body: bodyBytes,
+    });
+    if (!opRes.ok) {
+      throw new Error(`S3 delta op upload failed: HTTP ${opRes.status}`);
+    }
+
+    const opFiles = [
+      ...(Array.isArray(existingOpFiles) ? existingOpFiles : []),
+      {
+        file: relPath,
+        startSeq,
+        endSeq,
+        count: ops.length,
+      },
+    ];
+    const head = {
+      schemaVersion: 1,
+      deviceId,
+      deviceName,
+      headSeq: endSeq,
+      snapshotSeq,
+      snapshotFile,
+      opFiles,
+      updatedAt: nowMs,
+      ...(webProviderConfig ? { webProviderConfig } : {}),
+    };
+    const headBytes = new TextEncoder().encode(JSON.stringify(head));
+    const headUrl = new URL(this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId));
+    const headHeaders = this._signS3(
+      "PUT",
+      headUrl,
+      region,
+      accessKey,
+      secretKey,
+      uint8ArrayToBase64(headBytes),
+    );
+    const headRes = await this.httpFetch(headUrl.toString(), {
+      method: "PUT",
+      headers: {
+        ...headHeaders,
+        "Content-Type": "application/json",
+      },
+      body: headBytes,
+    });
+    if (!headRes.ok) {
+      throw new Error(`S3 head.json upload failed: HTTP ${headRes.status}`);
+    }
     return head;
   }
 
   /**
-   * Discovers peer devices via S3 ListObjectsV2, downloads each peer's head.json and snapshots/ops
-   * with SigV4 signing, auto-decrypts `.mse2`/`.mse1`, and merges via `msync-core`.
+   * Discovers peer devices via S3 ListObjectsV2, checks peer head.json concurrently, downloads ONLY
+   * unseen delta opFiles (or snapshot if peer compacted past lastSeenSeq), auto-decrypts `.mse2`/`.mse1`,
+   * and merges via `msync-core`.
    */
   async pullAndMergeS3Peers({
     baseUrl,
@@ -542,6 +811,22 @@ export class MsyncSyncClient {
       }
     }
 
+    const peerHeadEntries = (
+      await Promise.all(
+        Array.from(peerIds).map(async (peerId) => {
+          const headUrl = new URL(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId));
+          const headHeaders = this._signS3("GET", headUrl, region, accessKey, secretKey);
+          const headRes = await this.httpFetch(headUrl.toString(), {
+            method: "GET",
+            headers: headHeaders,
+          });
+          if (!headRes.ok) return null;
+          const head = await headRes.json();
+          return { peerId, head };
+        }),
+      )
+    ).filter(Boolean);
+
     let currentState = initialState;
     const peersSynced = [];
     const peerHeads = {};
@@ -552,18 +837,11 @@ export class MsyncSyncClient {
     let changedPeers = 0;
     let latestWebProviderConfig = null;
 
-    for (const peerId of peerIds) {
-      const headUrl = new URL(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId));
-      const headHeaders = this._signS3("GET", headUrl, region, accessKey, secretKey);
-      const headRes = await this.httpFetch(headUrl.toString(), {
-        method: "GET",
-        headers: headHeaders,
-      });
-      if (!headRes.ok) continue;
-      const head = await headRes.json();
+    for (const { peerId, head } of peerHeadEntries) {
       const headSeq = Number(head.headSeq) || 0;
+      const snapshotSeq = Number(head.snapshotSeq) || 0;
       const updatedAt = Number(head.updatedAt) || 0;
-      peerHeads[peerId] = { headSeq, updatedAt };
+      peerHeads[peerId] = { headSeq, snapshotSeq, updatedAt };
       if (
         head.webProviderConfig &&
         typeof head.webProviderConfig === "object" &&
@@ -585,7 +863,7 @@ export class MsyncSyncClient {
       }
 
       changedPeers += 1;
-      const files = this._extractHeadFiles(head);
+      const files = this._extractHeadFiles(head, prevKnown);
       for (const fileName of files) {
         const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
         const fileHeaders = this._signS3("GET", fileUrl, region, accessKey, secretKey);

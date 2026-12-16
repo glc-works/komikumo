@@ -240,6 +240,30 @@ export function saveProfileSyncConfig(profileId, cfg) {
   writeJson(`msync.v1.profile.${profileId}.syncConfig`, cfg);
 }
 
+export function loadProfilePeerHeads(profileId) {
+  const val = readJson(`msync.v1.profile.${profileId}.peerHeads`, {});
+  return val && typeof val === "object" && !Array.isArray(val) ? val : {};
+}
+
+export function saveProfilePeerHeads(profileId, heads) {
+  writeJson(
+    `msync.v1.profile.${profileId}.peerHeads`,
+    heads && typeof heads === "object" && !Array.isArray(heads) ? heads : {},
+  );
+}
+
+export function loadProfileSyncOpSignatures(profileId) {
+  const val = readJson(`msync.v1.profile.${profileId}.syncOpSigs`, {});
+  return val && typeof val === "object" && !Array.isArray(val) ? val : {};
+}
+
+export function saveProfileSyncOpSignatures(profileId, sigs) {
+  writeJson(
+    `msync.v1.profile.${profileId}.syncOpSigs`,
+    sigs && typeof sigs === "object" && !Array.isArray(sigs) ? sigs : {},
+  );
+}
+
 export function loadProviderConfig() {
   return readJson("msync.v1.providers", {
     type: "suwayomi",

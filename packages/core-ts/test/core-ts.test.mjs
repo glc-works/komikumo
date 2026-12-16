@@ -1340,4 +1340,79 @@ test("SourcePluginClient host-scoped local auth attaches credentials strictly to
   assert.equal(seen[1].headers.Cookie, undefined);
 });
 
+test("MsyncSyncClient extracts only unseen delta opFiles, pushes delta ops, and cleans up old snapshots", async () => {
+  const { MsyncSyncClient } = await import("../src/index.mjs");
+  const requests = [];
+  const fakeBridge = {
+    encodeSyncOpsGzipBase64: (jsonStr) => JSON.stringify({ ok: true, data: Buffer.from(jsonStr).toString("base64") }),
+  };
+  const fakeFetch = async (url, init = {}) => {
+    requests.push({ method: init.method || "GET", url });
+    return { ok: true, status: 204 };
+  };
+  const client = new MsyncSyncClient({ bridge: fakeBridge, httpFetch: fakeFetch });
+
+  // Incremental delta extraction skips snapshotFile and already-seen opFiles
+  const head = {
+    headSeq: 125,
+    snapshotSeq: 100,
+    snapshotFile: "snapshot-00000100.jsonl.gz",
+    opFiles: [
+      { file: "ops/00000101-00000110.jsonl.gz", startSeq: 101, endSeq: 110, count: 10 },
+      { file: "ops/00000111-00000125.jsonl.gz", startSeq: 111, endSeq: 125, count: 15 },
+    ],
+  };
+  assert.deepEqual(client._extractHeadFiles(head, null), [
+    "snapshot-00000100.jsonl.gz",
+    "ops/00000101-00000110.jsonl.gz",
+    "ops/00000111-00000125.jsonl.gz",
+  ]);
+  assert.deepEqual(client._extractHeadFiles(head, { headSeq: 110 }), [
+    "ops/00000111-00000125.jsonl.gz",
+  ]);
+  assert.deepEqual(client._extractHeadFiles(head, { headSeq: 90 }), [
+    "snapshot-00000100.jsonl.gz",
+    "ops/00000101-00000110.jsonl.gz",
+    "ops/00000111-00000125.jsonl.gz",
+  ]);
+
+  // pushDeltaOps uploads tiny ops/ file and preserves existing snapshotFile
+  const deltaHead = await client.pushDeltaOps({
+    baseUrl: "https://dav.example.com/apps/msync",
+    authHeader: "Basic abc",
+    devicesPrefix: "devices",
+    deviceId: "web-1",
+    deviceName: "MSync Web PWA",
+    ops: [{ opId: "o1", type: "CHAPTER_PROGRESS", seq: 101 }],
+    startSeq: 101,
+    endSeq: 101,
+    snapshotSeq: 100,
+    snapshotFile: "snapshot-00000100.jsonl.gz",
+    existingOpFiles: [],
+  });
+  assert.equal(deltaHead.snapshotFile, "snapshot-00000100.jsonl.gz");
+  assert.equal(deltaHead.headSeq, 101);
+  assert.equal(deltaHead.opFiles.length, 1);
+  assert.equal(deltaHead.opFiles[0].file, "ops/00000101-00000101.jsonl.gz");
+
+  // pushSingleSnapshot deletes previousSnapshotFile and obsoleteOpFiles
+  requests.length = 0;
+  await client.pushSingleSnapshot({
+    baseUrl: "https://dav.example.com/apps/msync",
+    authHeader: "Basic abc",
+    devicesPrefix: "devices",
+    deviceId: "web-1",
+    deviceName: "MSync Web PWA",
+    ops: [{ opId: "o2", type: "CHAPTER_PROGRESS", seq: 102 }],
+    headSeq: 102,
+    previousSnapshotFile: "snapshot-00000100.jsonl.gz",
+    obsoleteOpFiles: [{ file: "ops/00000101-00000101.jsonl.gz" }],
+  });
+  const deletes = requests.filter((r) => r.method === "DELETE").map((r) => r.url);
+  assert.equal(deletes.length, 2);
+  assert.ok(deletes.some((u) => u.endsWith("/snapshot-00000100.jsonl.gz")));
+  assert.ok(deletes.some((u) => u.endsWith("/ops/00000101-00000101.jsonl.gz")));
+});
+
+
 
