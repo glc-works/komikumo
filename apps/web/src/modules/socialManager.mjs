@@ -178,18 +178,166 @@ export function buildChapterSyncPayload(chapters) {
   return Array.from(seen.values());
 }
 
-export function computeCatalogItemDigest(payload, chapters) {
+export function buildOpaqueSourceSignals(work, chapters = []) {
+  const maxCh = Array.isArray(chapters) && chapters.length
+    ? chapters.reduce((m, c) => {
+        const n = Number(c?.chapterNumber);
+        return Number.isFinite(n) && n > m ? n : m;
+      }, -1)
+    : -1;
+  const latestChapter = maxCh >= 0 ? maxCh : null;
+
+  const rawCandidates = [];
+  if (Array.isArray(work?.sourceBindings)) {
+    for (const b of work.sourceBindings) {
+      if (!b || typeof b !== "object") continue;
+      rawCandidates.push({
+        sourceId: b.sourceId ?? b.pluginId ?? b.id,
+        lang: b.lang ?? b.language ?? null,
+      });
+    }
+  }
+  if (work?.sourceId != null || work?.pluginId != null) {
+    rawCandidates.push({
+      sourceId: work.sourceId ?? work.pluginId,
+      lang: work.lang ?? work.language ?? null,
+    });
+  }
+
+  const seen = new Set();
+  const out = [];
+  for (const cand of rawCandidates) {
+    const rawId = String(cand.sourceId ?? "").trim();
+    if (!rawId || rawId === "0" || rawId === "local" || rawId === "local_cbz") continue;
+    // Never emit URLs, slashes, or domains as source identifiers
+    if (rawId.includes("://") || rawId.includes("/") || rawId.includes(" ")) continue;
+
+    let sourceKey = null;
+    if (/^\d{1,24}$/.test(rawId)) {
+      sourceKey = `mihon:${rawId}`;
+    } else if (/^(?:mihon|msync):[a-zA-Z0-9._-]{1,64}$/.test(rawId)) {
+      sourceKey = rawId;
+    } else if (/^[a-zA-Z0-9_-]{2,64}$/.test(rawId)) {
+      sourceKey = `msync:${rawId.toLowerCase()}`;
+    }
+    if (!sourceKey || seen.has(sourceKey)) continue;
+    seen.add(sourceKey);
+
+    const rawLang = String(cand.lang || "").trim().toLowerCase();
+    const lang = /^[a-z0-9_-]{2,16}$/.test(rawLang) ? rawLang : null;
+    out.push({ sourceKey, lang, latestChapter });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+export function buildTrackerListings(work) {
+  const ext = work?.externalIds || {};
+  const title = String(work?.canonicalTitle || work?.title || "").trim().slice(0, 240);
+  const out = [];
+  if (Number.isFinite(Number(ext.anilist)) && Number(ext.anilist) > 0) {
+    const id = String(Math.trunc(Number(ext.anilist)));
+    out.push({
+      tracker: "anilist",
+      remoteId: id,
+      listedTitle: title,
+      url: `https://anilist.co/manga/${id}`,
+    });
+  }
+  if (Number.isFinite(Number(ext.mal)) && Number(ext.mal) > 0) {
+    const id = String(Math.trunc(Number(ext.mal)));
+    out.push({
+      tracker: "mal",
+      remoteId: id,
+      listedTitle: title,
+      url: `https://myanimelist.net/manga/${id}`,
+    });
+  }
+  if (Number.isFinite(Number(ext.kitsu)) && Number(ext.kitsu) > 0) {
+    const id = String(Math.trunc(Number(ext.kitsu)));
+    out.push({
+      tracker: "kitsu",
+      remoteId: id,
+      listedTitle: title,
+      url: `https://kitsu.app/manga/${id}`,
+    });
+  }
+  if (ext.mangadex && String(ext.mangadex).trim()) {
+    const id = String(ext.mangadex).trim();
+    out.push({
+      tracker: "mangadex",
+      remoteId: id,
+      listedTitle: title,
+      url: `https://mangadex.org/title/${encodeURIComponent(id)}`,
+    });
+  }
+  if (ext.mangaupdates && String(ext.mangaupdates).trim()) {
+    const id = String(ext.mangaupdates).trim();
+    out.push({
+      tracker: "mangaupdates",
+      remoteId: id,
+      listedTitle: title,
+      url: `https://www.mangaupdates.com/series/${encodeURIComponent(id)}`,
+    });
+  }
+  return out;
+}
+
+export function computeCatalogItemDigest(payload, chapters, trackerListings = [], sourceSignals = []) {
   const maxCh = chapters.length
     ? chapters.reduce((m, c) => Math.max(m, Number(c.chapterNumber) || 0), 0)
     : 0;
+  const trackerSig = trackerListings.map((t) => `${t.tracker}:${t.remoteId}`).join(",");
+  const sourceSig = sourceSignals.map((s) => s.sourceKey).join(",");
   return [
     payload.fingerprint.normalizedTitle,
     payload.fingerprint.normalizedAuthor || "",
     payload.coverUrl ? "1" : "0",
     payload.synopsis ? "1" : "0",
     chapters.length,
+    trackerSig,
+    sourceSig,
     maxCh,
   ].join("|");
+}
+
+export function trimBatchItemForCatalogCheck(fullItem, check, isFirstContribution = false) {
+  if (!check || !check.exists) return fullItem;
+  const chapters = Array.isArray(fullItem.chapters) ? fullItem.chapters : [];
+  const localMax = chapters.length
+    ? chapters.reduce((m, c) => Math.max(m, Number(c.chapterNumber) || 0), -1)
+    : -1;
+  const serverLatest =
+    check.serverLatestChapter != null && Number.isFinite(Number(check.serverLatestChapter))
+      ? Number(check.serverLatestChapter)
+      : null;
+  const serverCount = Number(check.serverChapterCount) || 0;
+  const deltaChapters =
+    serverCount === 0
+      ? chapters
+      : serverLatest != null
+        ? chapters.filter((c) => Number(c.chapterNumber) > serverLatest + 0.001)
+        : chapters;
+  const needsChapters =
+    Boolean(check.needsChapters) ||
+    (localMax >= 0 && (serverLatest == null || localMax > serverLatest + 0.001));
+  const hasMetadata = Boolean(fullItem.synopsis || fullItem.coverUrl || fullItem.author);
+  const sendMetadata = Boolean(check.needsMetadata) && hasMetadata;
+  const sendChapters = needsChapters && deltaChapters.length > 0;
+  const sendSignalsOnly =
+    Boolean(isFirstContribution) &&
+    ((Array.isArray(fullItem.trackerListings) && fullItem.trackerListings.length > 0) ||
+      (Array.isArray(fullItem.sourceSignals) && fullItem.sourceSignals.length > 0));
+
+  if (!sendMetadata && !sendChapters && !sendSignalsOnly) {
+    return null;
+  }
+  return {
+    ...fullItem,
+    synopsis: sendMetadata ? fullItem.synopsis : null,
+    coverUrl: sendMetadata ? fullItem.coverUrl : null,
+    chapters: sendChapters ? deltaChapters : [],
+  };
 }
 
 export function buildBatchContributeItems(works, progressMap, profile, sentDigests = {}) {
@@ -207,15 +355,21 @@ export function buildBatchContributeItems(works, progressMap, profile, sentDiges
 
     const summary = getWorkProgressSummary(work, safeProgress);
     const chapters = buildChapterSyncPayload(summary.chapters);
-    const digest = computeCatalogItemDigest(payload, chapters);
-    if (sentDigests[key] === digest) continue;
+    const trackerListings = buildTrackerListings(work);
+    const sourceSignals = buildOpaqueSourceSignals(work, chapters);
+    const digest = computeCatalogItemDigest(payload, chapters, trackerListings, sourceSignals);
+    const prevDigest = sentDigests[key] || null;
+    if (prevDigest === digest) continue;
 
     out.push({
       key,
       digest,
+      prevDigest,
       item: {
         ...payload,
         chapters,
+        trackerListings,
+        sourceSignals,
       },
     });
   }
@@ -237,6 +391,12 @@ export function applyCloudNormalizationToLibrary(works, cloudSummaries, profile)
     if (!s || !s.workId) continue;
     const normTitle = normalizeFingerprintText(s.canonicalTitle || "");
     if (normTitle && !byTitle.has(normTitle)) byTitle.set(normTitle, s);
+    if (Array.isArray(s.aliases)) {
+      for (const alias of s.aliases) {
+        const normAlias = normalizeFingerprintText(alias || "");
+        if (normAlias && !byTitle.has(normAlias)) byTitle.set(normAlias, s);
+      }
+    }
     const ext = s.externalIds || {};
     if (ext.anilist) byExt.set(`anilist:${ext.anilist}`, s);
     if (ext.mal) byExt.set(`mal:${ext.mal}`, s);
@@ -661,12 +821,81 @@ export function createSocialManager(ctx) {
     const nextDigests = { ...loadSentContribDigests() };
 
     try {
-      for (let i = 0; i < candidates.length; i += BATCH_CONTRIBUTE_CHUNK_SIZE) {
+      // Phase 1: lightweight catalog-check manifest so existing titles skip full upload
+      const checkByKey = new Map();
+      let checkSupported = true;
+      const CHECK_CHUNK_SIZE = 100;
+      for (let i = 0; i < candidates.length; i += CHECK_CHUNK_SIZE) {
+        if (state.incognitoMode) break;
+        const activeNow = getActiveProfile?.();
+        if (!activeNow || activeNow.profileId !== profile.profileId) break;
+        const slice = candidates.slice(i, i + CHECK_CHUNK_SIZE);
+        const manifest = slice.map((c) => {
+          const chs = Array.isArray(c.item.chapters) ? c.item.chapters : [];
+          const maxCh = chs.length
+            ? chs.reduce((m, ch) => Math.max(m, Number(ch.chapterNumber) || 0), -1)
+            : -1;
+          return {
+            key: c.key,
+            normalizedTitle: c.item.fingerprint.normalizedTitle,
+            normalizedAuthor: c.item.fingerprint.normalizedAuthor,
+            externalIds: c.item.fingerprint.externalIds,
+            localMaxChapter: maxCh >= 0 ? maxCh : null,
+            localChapterCount: chs.length,
+          };
+        });
+        const checkResp = await apiFetch("/v1/works/catalog-check", {
+          method: "POST",
+          body: { items: manifest },
+          requireAuth: false,
+        });
+        if (checkResp.ok) {
+          const data = await checkResp.json().catch(() => ({}));
+          if (Array.isArray(data.results)) {
+            for (const r of data.results) {
+              if (r?.key) checkByKey.set(r.key, r);
+            }
+          }
+        } else {
+          // Gracefully fall back on 404/405/network error against older msync-api
+          checkSupported = false;
+          break;
+        }
+      }
+
+      const toUpload = [];
+      let digestsChanged = false;
+      for (const c of candidates) {
+        const check = checkSupported ? checkByKey.get(c.key) : null;
+        if (check) {
+          if (check.work?.workId) {
+            collectedSummaries.push({
+              ...check.work,
+              aliases: Array.isArray(check.aliases) ? check.aliases : [],
+            });
+          }
+          const trimmed = trimBatchItemForCatalogCheck(c.item, check, !c.prevDigest);
+          if (!trimmed) {
+            nextDigests[c.key] = c.digest;
+            digestsChanged = true;
+          } else {
+            toUpload.push({ ...c, item: trimmed });
+          }
+        } else {
+          toUpload.push(c);
+        }
+      }
+      if (digestsChanged) {
+        saveSentContribDigests(nextDigests);
+      }
+
+      // Phase 2: upload only missing works, missing metadata, delta chapters, or first-time signals
+      for (let i = 0; i < toUpload.length; i += BATCH_CONTRIBUTE_CHUNK_SIZE) {
         if (state.incognitoMode) break;
         const activeNow = getActiveProfile?.();
         if (!activeNow || activeNow.profileId !== profile.profileId) break;
 
-        const chunk = candidates.slice(i, i + BATCH_CONTRIBUTE_CHUNK_SIZE);
+        const chunk = toUpload.slice(i, i + BATCH_CONTRIBUTE_CHUNK_SIZE);
         if (batchSupported) {
           const resp = await apiFetch("/v1/works/contribute-batch", {
             method: "POST",
@@ -695,7 +924,7 @@ export function createSocialManager(ctx) {
         const fallbackSlice = chunk.slice(0, FALLBACK_CONTRIBUTE_MAX_PER_PASS);
         for (const entry of fallbackSlice) {
           if (state.incognitoMode) break;
-          const { chapters, ...resolvePayload } = entry.item;
+          const { chapters, trackerListings: _tl, sourceSignals: _ss, ...resolvePayload } = entry.item;
           const rResp = await apiFetch("/v1/works/resolve", {
             method: "POST",
             body: resolvePayload,

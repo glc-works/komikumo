@@ -1414,5 +1414,82 @@ test("MsyncSyncClient extracts only unseen delta opFiles, pushes delta ops, and 
   assert.ok(deletes.some((u) => u.endsWith("/ops/00000101-00000101.jsonl.gz")));
 });
 
+test("socialManager emits opaque non-URL source signals, trims check-first payloads, and normalizes via aliases", async () => {
+  const {
+    buildOpaqueSourceSignals,
+    trimBatchItemForCatalogCheck,
+    applyCloudNormalizationToLibrary,
+  } = await import("../../../apps/web/src/modules/socialManager.mjs");
+
+  const signals = buildOpaqueSourceSignals(
+    {
+      sourceBindings: [
+        { sourceId: 987654321, lang: "en" },
+        { pluginId: "mangadex", lang: "id" },
+        { sourceId: "https://pirate.invalid/manga/solo", lang: "en" },
+        { sourceId: "local_cbz", lang: "en" },
+      ],
+    },
+    [{ chapterNumber: 12 }, { chapterNumber: 45.5 }],
+  );
+  assert.deepEqual(
+    signals.map((s) => s.sourceKey),
+    ["mihon:987654321", "msync:mangadex"],
+  );
+  assert.equal(signals[0].latestChapter, 45.5);
+
+  const fullItem = {
+    title: "Solo Leveling",
+    author: "Chugong",
+    synopsis: "E-rank hunter.",
+    coverUrl: "https://cdn.example/solo.jpg",
+    chapters: [
+      { chapterNumber: 1, chapterTitle: "Ch 1" },
+      { chapterNumber: 2, chapterTitle: "Ch 2" },
+      { chapterNumber: 3, chapterTitle: "Ch 3" },
+    ],
+    trackerListings: [{ tracker: "anilist", remoteId: "105398", listedTitle: "Solo Leveling" }],
+    sourceSignals: signals,
+  };
+
+  // Existing work with newer chapter: sends delta chapter only and strips synopsis/cover
+  const delta = trimBatchItemForCatalogCheck(
+    fullItem,
+    { exists: true, needsMetadata: false, needsChapters: true, serverLatestChapter: 2, serverChapterCount: 2 },
+    false,
+  );
+  assert.equal(delta.synopsis, null);
+  assert.equal(delta.coverUrl, null);
+  assert.deepEqual(delta.chapters.map((c) => c.chapterNumber), [3]);
+
+  // Existing up-to-date work already contributed before: skipped completely
+  const skipped = trimBatchItemForCatalogCheck(
+    fullItem,
+    { exists: true, needsMetadata: false, needsChapters: false, serverLatestChapter: 3, serverChapterCount: 3 },
+    false,
+  );
+  assert.equal(skipped, null);
+
+  // Alias matching in applyCloudNormalizationToLibrary enriches localized titles
+  const { works: normalized, enrichedCount } = applyCloudNormalizationToLibrary(
+    [{ id: "w1", title: "Ore dake Level Up na Ken", canonicalTags: [] }],
+    [
+      {
+        workId: "wrk_solo",
+        canonicalTitle: "Solo Leveling",
+        aliases: ["Ore dake Level Up na Ken", "나 혼자만 레벨업"],
+        author: "Chugong",
+        externalIds: { anilist: 105398, mal: 121496 },
+        tags: ["action", "fantasy"],
+      },
+    ],
+    { profileId: "default" },
+  );
+  assert.equal(enrichedCount, 1);
+  assert.equal(normalized[0].cloudWorkId, "wrk_solo");
+  assert.equal(normalized[0].externalIds.anilist, 105398);
+  assert.equal(normalized[0].author, "Chugong");
+});
+
 
 
