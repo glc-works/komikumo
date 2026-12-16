@@ -222,6 +222,114 @@ export function buildBatchContributeItems(works, progressMap, profile, sentDiges
   return out;
 }
 
+/**
+ * Applies server-normalized WorkSummary entries back into a local profile's library.
+ * Respects `USER_OVERRIDE` provenance (never overwrites user-edited title/author/synopsis),
+ * skips NSFW/Stealth works, and merges canonical tags, external IDs, and `cloudWorkId` anchors.
+ */
+export function applyCloudNormalizationToLibrary(works, cloudSummaries, profile) {
+  if (!Array.isArray(works) || !works.length || !Array.isArray(cloudSummaries) || !cloudSummaries.length) {
+    return { works: Array.isArray(works) ? works : [], enrichedCount: 0 };
+  }
+  const byTitle = new Map();
+  const byExt = new Map();
+  for (const s of cloudSummaries) {
+    if (!s || !s.workId) continue;
+    const normTitle = normalizeFingerprintText(s.canonicalTitle || "");
+    if (normTitle && !byTitle.has(normTitle)) byTitle.set(normTitle, s);
+    const ext = s.externalIds || {};
+    if (ext.anilist) byExt.set(`anilist:${ext.anilist}`, s);
+    if (ext.mal) byExt.set(`mal:${ext.mal}`, s);
+    if (ext.mangadex) byExt.set(`mangadex:${String(ext.mangadex).toLowerCase()}`, s);
+    if (ext.kitsu) byExt.set(`kitsu:${ext.kitsu}`, s);
+    if (ext.mangaupdates) byExt.set(`mu:${String(ext.mangaupdates)}`, s);
+  }
+
+  let enrichedCount = 0;
+  const nextWorks = works.map((orig) => {
+    if (!isPublicIndexableWork(orig, profile)) return orig;
+    const ext = orig.externalIds || {};
+    let match =
+      (ext.anilist && byExt.get(`anilist:${ext.anilist}`)) ||
+      (ext.mal && byExt.get(`mal:${ext.mal}`)) ||
+      (ext.mangadex && byExt.get(`mangadex:${String(ext.mangadex).toLowerCase()}`)) ||
+      (ext.kitsu && byExt.get(`kitsu:${ext.kitsu}`)) ||
+      (ext.mangaupdates && byExt.get(`mu:${String(ext.mangaupdates)}`)) ||
+      byTitle.get(normalizeFingerprintText(orig.canonicalTitle || orig.title || ""));
+    if (!match) return orig;
+
+    const isUserOverride = orig.provenance === "USER_OVERRIDE";
+    let changed = false;
+    const next = { ...orig };
+
+    if (match.workId && next.cloudWorkId !== match.workId) {
+      next.cloudWorkId = match.workId;
+      changed = true;
+    }
+
+    if (match.externalIds && typeof match.externalIds === "object") {
+      const mergedExt = { ...(next.externalIds || {}) };
+      for (const k of ["mal", "anilist", "kitsu", "mangadex", "mangaupdates"]) {
+        if (mergedExt[k] == null && match.externalIds[k] != null) {
+          mergedExt[k] = match.externalIds[k];
+          changed = true;
+        }
+      }
+      next.externalIds = mergedExt;
+    }
+
+    if (!isUserOverride) {
+      if (!next.author && match.author) {
+        next.author = match.author;
+        changed = true;
+      }
+      if (!next.synopsis && match.synopsis) {
+        next.synopsis = match.synopsis;
+        changed = true;
+      }
+      if (!next.publicationStatus && match.status) {
+        next.publicationStatus = match.status;
+        changed = true;
+      }
+      if (!next.releaseYear && Number.isInteger(Number(match.releaseYear))) {
+        next.releaseYear = Number(match.releaseYear);
+        changed = true;
+      }
+      if (!next.coverUrl && match.coverUrl && String(match.coverUrl).startsWith("https://")) {
+        next.coverUrl = match.coverUrl;
+        changed = true;
+      }
+      if (Array.isArray(match.tags) && match.tags.length > 0) {
+        const existingTags = new Set(
+          (Array.isArray(next.canonicalTags) ? next.canonicalTags : []).map((t) =>
+            String(t || "").trim().toLowerCase(),
+          ),
+        );
+        const mergedTags = Array.isArray(next.canonicalTags) ? [...next.canonicalTags] : [];
+        for (const rawTag of match.tags) {
+          const slug = String(rawTag || "").trim().toLowerCase();
+          if (!slug || PRIVATE_INDEX_TAGS.has(slug) || existingTags.has(slug)) continue;
+          existingTags.add(slug);
+          mergedTags.push(slug);
+          changed = true;
+        }
+        next.canonicalTags = mergedTags;
+      }
+      if (changed && (!next.provenance || next.provenance === "SOURCE_RAW")) {
+        next.provenance = "CATALOG_ENRICHED";
+      }
+    }
+
+    if (changed) {
+      enrichedCount += 1;
+      return next;
+    }
+    return orig;
+  });
+
+  return { works: nextWorks, enrichedCount };
+}
+
 function formatRelativeTime(tsMs) {
   const diffSec = Math.max(0, Math.floor((Date.now() - Number(tsMs || 0)) / 1000));
   if (diffSec < 60) return "just now";
@@ -547,7 +655,9 @@ export function createSocialManager(ctx) {
     isContributingCatalog = true;
     let totalProcessed = 0;
     let totalChapters = 0;
+    let totalEnriched = 0;
     let batchSupported = true;
+    const collectedSummaries = [];
     const nextDigests = { ...loadSentContribDigests() };
 
     try {
@@ -567,6 +677,9 @@ export function createSocialManager(ctx) {
             const data = await resp.json().catch(() => ({}));
             totalProcessed += Number(data.processed) || chunk.length;
             totalChapters += Number(data.chaptersSynced) || 0;
+            if (Array.isArray(data.works)) {
+              for (const w of data.works) collectedSummaries.push(w);
+            }
             for (const c of chunk) nextDigests[c.key] = c.digest;
             saveSentContribDigests(nextDigests);
             continue;
@@ -595,6 +708,7 @@ export function createSocialManager(ctx) {
           const summary = await rResp.json().catch(() => null);
           if (summary?.workId) {
             totalProcessed += 1;
+            collectedSummaries.push(summary);
             if (Array.isArray(chapters) && chapters.length > 0) {
               const chResp = await apiFetch(
                 `/v1/works/${encodeURIComponent(summary.workId)}/chapters/sync`,
@@ -615,14 +729,34 @@ export function createSocialManager(ctx) {
         break;
       }
 
-      if (!silent && totalProcessed > 0) {
+      if (collectedSummaries.length > 0) {
+        const activeNow = getActiveProfile?.();
+        if (activeNow && activeNow.profileId === profile.profileId) {
+          const latestWorks = loadProfileLibrary(profile.profileId);
+          const { works: normalizedWorks, enrichedCount } = applyCloudNormalizationToLibrary(
+            latestWorks,
+            collectedSummaries,
+            profile,
+          );
+          if (enrichedCount > 0) {
+            totalEnriched = enrichedCount;
+            if (typeof ctx.setLibrary === "function") {
+              ctx.setLibrary(normalizedWorks);
+            }
+            ctx.renderLibrary?.();
+            if (state.activeView === "home") ctx.renderHome?.();
+          }
+        }
+      }
+
+      if (!silent && (totalProcessed > 0 || totalEnriched > 0)) {
         showToast(
-          `Catalog updated: ${totalProcessed} work(s)${totalChapters > 0 ? ` · ${totalChapters} ch.` : ""}`,
+          `Normalized ${totalProcessed} title(s)${totalEnriched > 0 ? ` · enriched ${totalEnriched} locally` : ""}${totalChapters > 0 ? ` · ${totalChapters} ch.` : ""}`,
         );
       }
-      return { processed: totalProcessed, chaptersSynced: totalChapters };
+      return { processed: totalProcessed, chaptersSynced: totalChapters, enrichedCount: totalEnriched };
     } catch {
-      return { processed: totalProcessed, chaptersSynced: totalChapters };
+      return { processed: totalProcessed, chaptersSynced: totalChapters, enrichedCount: totalEnriched };
     } finally {
       isContributingCatalog = false;
     }
@@ -788,8 +922,8 @@ export function createSocialManager(ctx) {
       renderCatalogContribBadge();
       showToast(
         next
-          ? "Community catalog indexing enabled (non-NSFW only)."
-          : "Community catalog indexing paused.",
+          ? "Smart Library Normalization enabled (non-NSFW cloud + local)."
+          : "Smart Library Normalization paused (local-only mode).",
       );
       if (next) {
         scheduleLibraryCatalogContribution(500);

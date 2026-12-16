@@ -1168,6 +1168,82 @@ test("socialManager buildBatchContributeItems filters NSFW/Stealth, extracts pro
   assert.equal(second[0].item.chapters.length, 3);
 });
 
+test("socialManager applyCloudNormalizationToLibrary enriches SOURCE_RAW, preserves USER_OVERRIDE, and isolates NSFW", async () => {
+  const { applyCloudNormalizationToLibrary } = await import("../../../apps/web/src/modules/socialManager.mjs");
+
+  const works = [
+    {
+      workId: "w_raw",
+      canonicalTitle: "Solo Leveling",
+      canonicalTags: ["action"],
+      provenance: "SOURCE_RAW",
+    },
+    {
+      workId: "w_override",
+      canonicalTitle: "Omniscient Reader",
+      author: "Custom Author",
+      synopsis: "My custom note",
+      provenance: "USER_OVERRIDE",
+    },
+    {
+      workId: "w_nsfw",
+      canonicalTitle: "Adult Title",
+      isNsfw: true,
+      provenance: "SOURCE_RAW",
+    },
+  ];
+  const summaries = [
+    {
+      workId: "wrk_solo",
+      canonicalTitle: "Solo Leveling",
+      author: "Chugong",
+      synopsis: "Weakest hunter awakens.",
+      status: "completed",
+      releaseYear: 2018,
+      coverUrl: "https://cdn.example/solo.webp",
+      tags: ["action", "fantasy", "manhwa"],
+      externalIds: { anilist: 105398, mal: 121496 },
+    },
+    {
+      workId: "wrk_orv",
+      canonicalTitle: "Omniscient Reader",
+      author: "singNsong",
+      synopsis: "Server synopsis",
+      externalIds: { anilist: 119257 },
+    },
+    {
+      workId: "wrk_adult",
+      canonicalTitle: "Adult Title",
+      author: "Someone",
+    },
+  ];
+
+  const { works: out, enrichedCount } = applyCloudNormalizationToLibrary(works, summaries, { isStealth: false });
+  assert.equal(enrichedCount, 2);
+
+  // SOURCE_RAW work receives full enrichment + cloudWorkId + externalIds
+  assert.equal(out[0].cloudWorkId, "wrk_solo");
+  assert.equal(out[0].author, "Chugong");
+  assert.equal(out[0].synopsis, "Weakest hunter awakens.");
+  assert.equal(out[0].publicationStatus, "completed");
+  assert.equal(out[0].releaseYear, 2018);
+  assert.equal(out[0].coverUrl, "https://cdn.example/solo.webp");
+  assert.deepEqual(out[0].canonicalTags, ["action", "fantasy", "manhwa"]);
+  assert.equal(out[0].externalIds.anilist, 105398);
+  assert.equal(out[0].provenance, "CATALOG_ENRICHED");
+
+  // USER_OVERRIDE preserves custom author & synopsis while attaching cloudWorkId & externalIds
+  assert.equal(out[1].cloudWorkId, "wrk_orv");
+  assert.equal(out[1].author, "Custom Author");
+  assert.equal(out[1].synopsis, "My custom note");
+  assert.equal(out[1].externalIds.anilist, 119257);
+  assert.equal(out[1].provenance, "USER_OVERRIDE");
+
+  // NSFW work stays untouched
+  assert.equal(out[2].cloudWorkId, undefined);
+  assert.equal(out[2].author, undefined);
+});
+
 test("creatorsManager builds msync_creator work bindings and resolves media URLs", async () => {
   const { buildWorkFromCreatorSeries, resolveCreatorAssetUrl } = await import(
     "../../../apps/web/src/modules/creatorsManager.mjs"

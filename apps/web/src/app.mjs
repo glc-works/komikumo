@@ -1419,11 +1419,18 @@ function bindEvents() {
   $("btn-enrich-builtin-catalog")?.addEventListener("click", async () => {
     try {
       const res = await fetch("./catalog/anchor-snapshot.json");
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const snapshot = await res.json();
-      enrichActiveLibraryFromCatalog(snapshot);
+      if (res.ok) {
+        const snapshot = await res.json();
+        enrichActiveLibraryFromCatalog(snapshot);
+      }
+      const cloudRes = await social.contributeLibraryToCatalog({ force: true, silent: false });
+      const statusEl = $("catalog-enrich-status");
+      if (statusEl && (cloudRes.processed > 0 || cloudRes.enrichedCount > 0)) {
+        statusEl.textContent = `Smart Normalization synced ${cloudRes.processed} title(s) · enriched ${cloudRes.enrichedCount || 0} locally${cloudRes.chaptersSynced ? ` · ${cloudRes.chaptersSynced} ch.` : ""}.`;
+        statusEl.hidden = false;
+      }
     } catch (err) {
-      showToast(`Failed to load built-in anchor snapshot: ${err.message}`);
+      showToast(`Failed to normalize library: ${err.message}`);
     }
   });
 
