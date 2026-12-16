@@ -1702,7 +1702,7 @@ export function createSyncManager(ctx) {
           : cfg.baseUrl || "not configured";
 
     return formatSyncDiagnostics({
-      appVersion: "0.9.2",
+      appVersion: "0.9.3",
       platform,
       flavor,
       coreVersion: state.coreVersion || "unknown",
