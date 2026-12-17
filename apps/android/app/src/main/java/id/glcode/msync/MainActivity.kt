@@ -12,6 +12,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
+import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -29,9 +31,11 @@ import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -80,6 +84,15 @@ class MainActivity : ComponentActivity() {
     private var immersiveActive: Boolean = false
     @Volatile
     private var notifPermAsked: Boolean = false
+    @Volatile
+    private var appReady: Boolean = false
+    private var launchStartMs: Long = 0L
+
+    private var lastSafeTopDp: Float = 0f
+    private var lastSafeBottomDp: Float = 0f
+    private var lastSafeLeftDp: Float = 0f
+    private var lastSafeRightDp: Float = 0f
+    private var lastImeBottomDp: Float = 0f
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -146,31 +159,53 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        launchStartMs = SystemClock.elapsedRealtime()
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition {
+            !appReady && (SystemClock.elapsedRealtime() - launchStartMs) < SPLASH_MAX_HOLD_MS
+        }
         super.onCreate(savedInstanceState)
 
         NotificationHelper.ensureChannels(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        applySystemBarAppearance(isLight = false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        val uiPrefs = getSharedPreferences(UI_PREFS_NAME, MODE_PRIVATE)
+        val initialLight = uiPrefs.getBoolean(PREF_THEME_LIGHT, false)
+        val initialBg = uiPrefs.getInt(PREF_THEME_BG, if (initialLight) LIGHT_BG else DARK_BG)
 
         rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(DARK_BG)
+            setBackgroundColor(initialBg)
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            // True edge-to-edge: keep container unpadded and forward exact system bar & IME insets to CSS.
+            view.setPadding(0, 0, 0, 0)
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
             if (immersiveActive) {
-                view.setPadding(0, 0, 0, 0)
+                lastSafeTopDp = 0f
+                lastSafeBottomDp = 0f
+                lastSafeLeftDp = 0f
+                lastSafeRightDp = 0f
+                lastImeBottomDp = 0f
             } else {
                 val bars = insets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or
-                        WindowInsetsCompat.Type.displayCutout() or
-                        WindowInsetsCompat.Type.ime(),
+                    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
                 )
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                lastSafeTopDp = bars.top / density
+                lastSafeBottomDp = bars.bottom / density
+                lastSafeLeftDp = bars.left / density
+                lastSafeRightDp = bars.right / density
+                lastImeBottomDp = ime.bottom / density
             }
+            pushSafeAreaCssInsets()
             insets
         }
 
@@ -179,11 +214,13 @@ class MainActivity : ComponentActivity() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             )
-            setBackgroundColor(DARK_BG)
+            setBackgroundColor(initialBg)
             overScrollMode = WebView.OVER_SCROLL_NEVER
+            isHapticFeedbackEnabled = true
         }
         rootContainer.addView(webView)
         setContentView(rootContainer)
+        applySystemBarAppearance(isLight = initialLight, bgColor = initialBg)
 
         configureWebView(webView)
         registerBackNavigation()
@@ -193,6 +230,27 @@ class MainActivity : ComponentActivity() {
         } else {
             webView.loadUrl(AssetMimeResolver.APP_ORIGIN)
         }
+    }
+
+    private fun pushSafeAreaCssInsets() {
+        if (isDestroyed || isFinishing || !::webView.isInitialized) return
+        val top = String.format(java.util.Locale.US, "%.1fpx", lastSafeTopDp)
+        val bottom = String.format(java.util.Locale.US, "%.1fpx", lastSafeBottomDp)
+        val left = String.format(java.util.Locale.US, "%.1fpx", lastSafeLeftDp)
+        val right = String.format(java.util.Locale.US, "%.1fpx", lastSafeRightDp)
+        val ime = String.format(java.util.Locale.US, "%.1fpx", lastImeBottomDp)
+        val js = """
+            (function(){
+              var s = document.documentElement && document.documentElement.style;
+              if (!s) return;
+              s.setProperty('--safe-top', '$top');
+              s.setProperty('--safe-bottom', '$bottom');
+              s.setProperty('--safe-left', '$left');
+              s.setProperty('--safe-right', '$right');
+              s.setProperty('--ime-bottom', '$ime');
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -217,6 +275,15 @@ class MainActivity : ComponentActivity() {
         wv.addJavascriptInterface(MsyncAndroidBridge(), "__MSYNC_ANDROID_BRIDGE__")
 
         wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                pushSafeAreaCssInsets()
+                // Release splash screen even if landing on external OAuth host.
+                if (url != null && !AssetMimeResolver.isAppAssetUrl(url)) {
+                    appReady = true
+                }
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest,
@@ -228,13 +295,18 @@ class MainActivity : ComponentActivity() {
                 val resolved = AssetMimeResolver.resolveAppAsset(url.path) ?: return null
                 return try {
                     val stream = assets.open(resolved.assetPath)
+                    val cacheHeader = if (resolved.assetPath.endsWith(".html")) {
+                        "no-cache"
+                    } else {
+                        "public, max-age=3600"
+                    }
                     WebResourceResponse(
                         resolved.mimeType,
                         resolved.encoding,
                         200,
                         "OK",
                         mapOf(
-                            "Cache-Control" to "no-store",
+                            "Cache-Control" to cacheHeader,
                             "X-Content-Type-Options" to "nosniff",
                         ),
                         stream,
@@ -347,6 +419,26 @@ class MainActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
+                override fun handleOnBackProgressed(backEvent: BackEventCompat) {
+                    if (!::webView.isInitialized) return
+                    val currentUrl = webView.url ?: ""
+                    if (!AssetMimeResolver.isAppAssetUrl(currentUrl)) return
+                    val p = String.format(java.util.Locale.US, "%.3f", backEvent.progress.coerceIn(0f, 1f))
+                    val edge = backEvent.swipeEdge
+                    webView.evaluateJavascript(
+                        "window.__MSYNC_ANDROID_BACK_PROGRESS__ && window.__MSYNC_ANDROID_BACK_PROGRESS__($p, $edge);",
+                        null,
+                    )
+                }
+
+                override fun handleOnBackCancelled() {
+                    if (!::webView.isInitialized) return
+                    webView.evaluateJavascript(
+                        "window.__MSYNC_ANDROID_BACK_CANCEL__ && window.__MSYNC_ANDROID_BACK_CANCEL__();",
+                        null,
+                    )
+                }
+
                 override fun handleOnBackPressed() {
                     val currentUrl = webView.url ?: ""
                     if (!AssetMimeResolver.isAppAssetUrl(currentUrl)) {
@@ -387,12 +479,12 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun applySystemBarAppearance(isLight: Boolean) {
-        val bg = if (isLight) LIGHT_BG else DARK_BG
+    private fun applySystemBarAppearance(isLight: Boolean, bgColor: Int? = null) {
+        val bg = bgColor ?: if (isLight) LIGHT_BG else DARK_BG
         @Suppress("DEPRECATION")
-        window.statusBarColor = bg
+        window.statusBarColor = Color.TRANSPARENT
         @Suppress("DEPRECATION")
-        window.navigationBarColor = bg
+        window.navigationBarColor = Color.TRANSPARENT
         val controller = WindowInsetsControllerCompat(window, window.decorView)
         controller.isAppearanceLightStatusBars = isLight
         controller.isAppearanceLightNavigationBars = isLight
@@ -402,6 +494,10 @@ class MainActivity : ComponentActivity() {
         if (::webView.isInitialized) {
             webView.setBackgroundColor(bg)
         }
+        getSharedPreferences(UI_PREFS_NAME, MODE_PRIVATE).edit()
+            .putBoolean(PREF_THEME_LIGHT, isLight)
+            .putInt(PREF_THEME_BG, bg)
+            .apply()
     }
 
     private fun applyImmersiveMode(enabled: Boolean) {
@@ -605,6 +701,32 @@ class MainActivity : ComponentActivity() {
         fun setThemeMode(isLight: Boolean) {
             runOnUiThread {
                 applySystemBarAppearance(isLight)
+            }
+        }
+
+        @JavascriptInterface
+        fun setThemeSurface(isLight: Boolean, bgHex: String) {
+            val parsed = runCatching { Color.parseColor(bgHex.trim()) }.getOrNull()
+            runOnUiThread {
+                applySystemBarAppearance(isLight, parsed)
+            }
+        }
+
+        @JavascriptInterface
+        fun notifyAppReady() {
+            appReady = true
+            runOnUiThread {
+                pushSafeAreaCssInsets()
+            }
+        }
+
+        @JavascriptInterface
+        fun haptic(kind: String) {
+            val code = resolveHapticConstant(kind)
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+                    webView.performHapticFeedback(code)
+                }
             }
         }
 
@@ -824,9 +946,50 @@ class MainActivity : ComponentActivity() {
         solverWebView.loadUrl(targetUrl)
     }
 
+    private fun resolveHapticConstant(kind: String): Int {
+        return when (kind.lowercase()) {
+            "tick", "tab", "segment" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    HapticFeedbackConstants.SEGMENT_TICK
+                } else {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+            }
+            "long_press" -> HapticFeedbackConstants.LONG_PRESS
+            "threshold", "snap" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    HapticFeedbackConstants.TEXT_HANDLE_MOVE
+                } else {
+                    HapticFeedbackConstants.CLOCK_TICK
+                }
+            }
+            "confirm", "success" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.CONFIRM
+                } else {
+                    HapticFeedbackConstants.VIRTUAL_KEY
+                }
+            }
+            "reject", "error" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    HapticFeedbackConstants.REJECT
+                } else {
+                    HapticFeedbackConstants.LONG_PRESS
+                }
+            }
+            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        }
+    }
+
     companion object {
         private val DARK_BG = Color.parseColor("#0F1116")
         private val LIGHT_BG = Color.parseColor("#F5F6F8")
+        private const val UI_PREFS_NAME = "msync_ui_prefs"
+        private const val PREF_THEME_LIGHT = "theme_light"
+        private const val PREF_THEME_BG = "theme_bg"
+        private const val SPLASH_MAX_HOLD_MS = 1400L
         private const val DEFAULT_SOLVER_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }

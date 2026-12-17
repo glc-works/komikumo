@@ -4,6 +4,7 @@ import { loadProfileCategories, peekProfileProgress } from "../store.mjs";
 import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { triggerHaptic } from "./haptics.mjs";
 
 export function buildTagCatalog(works) {
   const catalog = {};
@@ -414,6 +415,7 @@ export function createLibraryView(ctx) {
         longPressed = false;
         longPressTimer = setTimeout(() => {
           longPressed = true;
+          triggerHaptic("long_press");
           state.selectionMode = true;
           state.selectedWorkIds.add(work.workId);
           renderLibrary();
@@ -431,6 +433,7 @@ export function createLibraryView(ctx) {
       card.addEventListener("touchcancel", cancelLongPress, { passive: true });
       card.addEventListener("contextmenu", (ev) => {
         ev.preventDefault();
+        triggerHaptic("long_press");
         state.selectionMode = true;
         state.selectedWorkIds.add(work.workId);
         renderLibrary();
@@ -441,6 +444,7 @@ export function createLibraryView(ctx) {
           return;
         }
         if (state.selectionMode) {
+          triggerHaptic("tick");
           const isNowSelected = !state.selectedWorkIds.has(work.workId);
           if (isNowSelected) state.selectedWorkIds.add(work.workId);
           else state.selectedWorkIds.delete(work.workId);
@@ -546,6 +550,7 @@ export function createLibraryView(ctx) {
 
     const selectedWork = filtered.find((w) => w.workId === state.selectedWorkId) || null;
     renderLibraryInspector(selectedWork, progressList);
+    ctx.sourceAssistant?.renderMissingBanners?.();
     ctx.renderTopbarSubtitle();
     ctx.renderStatusFooter();
   }

@@ -19,6 +19,7 @@ import {
   loadProfileReaderPrefs,
   saveProfileReaderPrefs,
 } from "../store.mjs";
+import { triggerHaptic } from "./haptics.mjs";
 import {
   saveCbzForProfile,
   listCbzForProfile,
@@ -1019,11 +1020,13 @@ export function createReaderManager(ctx) {
     const { urls, mode, pageIndex, showingTransition } = state.reader;
     if (!urls.length) return;
     if (showingTransition === "next" && delta < 0) {
+      triggerHaptic("tick");
       state.reader.showingTransition = null;
       renderReaderStage();
       return;
     }
     if (showingTransition === "prev" && delta > 0) {
+      triggerHaptic("tick");
       state.reader.showingTransition = null;
       renderReaderStage();
       return;
@@ -1036,6 +1039,7 @@ export function createReaderManager(ctx) {
       skipFirstPageInSpread: skipFirst,
     });
     if (delta > 0 && spread.isLastSpread) {
+      triggerHaptic("threshold");
       state.reader.pageIndex = urls.length - 1;
       persistReaderProgress();
       state.reader.showingTransition = "next";
@@ -1045,13 +1049,17 @@ export function createReaderManager(ctx) {
     if (delta < 0 && pageIndex <= 0) {
       const hasPrevCh = Array.isArray(state.reader.chapterQueue) && state.reader.chapterQueueIndex > 0;
       if (hasPrevCh) {
+        triggerHaptic("threshold");
         state.reader.showingTransition = "prev";
         renderReaderStage();
+      } else {
+        triggerHaptic("reject");
       }
       return;
     }
     const next = delta > 0 ? spread.nextIndex : spread.prevIndex;
     if (next !== pageIndex) {
+      triggerHaptic("tick");
       state.reader.pageIndex = next;
       state.reader.showingTransition = null;
       persistReaderProgress();

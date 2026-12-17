@@ -953,6 +953,7 @@ export function createPluginsManager(ctx) {
 
     const syncedApkStores = loadProfileSyncedExtensionStores(profile.profileId);
     if (syncedApkStores.length > 0) {
+      const canApkHost = typeof ctx.isApkExtensionsSupported === "function" ? ctx.isApkExtensionsSupported() : false;
       const apkCard = document.createElement("div");
       apkCard.className = "panel stack";
       apkCard.style.padding = "12px 14px";
@@ -971,14 +972,32 @@ export function createPluginsManager(ctx) {
         )
         .join("");
       apkCard.innerHTML = `
-        <div class="row-between">
-          <div>
+        <div class="row-between" style="gap:10px; flex-wrap:wrap;">
+          <div style="min-width:0; flex:1 1 200px;">
             <div style="font-weight:600; font-size:13.5px;">Synced Android Extension Repos (${syncedApkStores.length})</div>
-            <div class="muted" style="font-size:12px;">Web browsers cannot execute Android <code>.apk</code> extensions directly. Use a Portable Plugin Repo above or connect Suwayomi in <strong>Online</strong> to stream these sources.</div>
+            <div class="muted" style="font-size:12px;">${
+              canApkHost
+                ? "Auto-import these repos and install only the extensions used by your synced library, or migrate titles to Non-APK Portable Plugins."
+                : "Web &amp; Store builds cannot execute Android <code>.apk</code> extensions directly. Use a Portable Plugin Repo above or migrate titles to Non-APK sources."
+            }</div>
+          </div>
+          <div class="row" style="gap:6px; flex-shrink:0;">
+            ${
+              canApkHost
+                ? `<button class="btn btn-primary btn-sm" type="button" data-sa-import-apk="1">Import &amp; Match Sources</button>`
+                : ""
+            }
+            <button class="btn btn-sm" type="button" data-sa-migrate-nonapk="1">Migrate to Non-APK</button>
           </div>
         </div>
         <div class="profile-list">${rowsHtml}</div>
       `;
+      apkCard.querySelector("[data-sa-import-apk]")?.addEventListener("click", () => {
+        ctx.sourceAssistant?.openModal?.({ preferredTab: "apk", autoScanApk: true });
+      });
+      apkCard.querySelector("[data-sa-migrate-nonapk]")?.addEventListener("click", () => {
+        ctx.sourceAssistant?.openModal?.({ preferredTab: "migrate" });
+      });
       repoListEl.appendChild(apkCard);
     }
 

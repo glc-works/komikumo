@@ -73,6 +73,8 @@ import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
 import { createBackupManager } from "./modules/backupManager.mjs";
 import { createMigrationManager } from "./modules/migrationManager.mjs";
+import { createSourceAssistant } from "./modules/sourceAssistant.mjs";
+import { isHapticsEnabled, setHapticsEnabled, triggerHaptic } from "./modules/haptics.mjs";
 import { computeReadingStats, formatReadingWrappedText } from "./modules/readingStats.mjs";
 import { saveSavedSearch, saveSourceGroup } from "./modules/searchGroups.mjs";
 
@@ -138,6 +140,50 @@ function showToast(message) {
   showToast._timer = setTimeout(() => el.classList.remove("show"), 2800);
 }
 
+function showConfirmSheet({ title = "Confirm Action", message = "", confirmLabel = "Confirm" } = {}) {
+  const modal = $("modal-confirm-sheet");
+  if (!modal) {
+    return Promise.resolve(window.confirm(message || title));
+  }
+  return new Promise((resolve) => {
+    const titleEl = $("confirm-sheet-title");
+    const msgEl = $("confirm-sheet-message");
+    const okBtn = $("btn-confirm-sheet-ok");
+    const cancelBtn = $("btn-confirm-sheet-cancel");
+    if (titleEl) titleEl.textContent = title;
+    if (msgEl) msgEl.textContent = message;
+    if (okBtn) okBtn.textContent = confirmLabel;
+
+    let settled = false;
+    const finish = (val) => {
+      if (settled) return;
+      settled = true;
+      modal.classList.remove("open");
+      okBtn?.removeEventListener("click", onOk);
+      cancelBtn?.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      resolve(val);
+    };
+    const onOk = () => {
+      triggerHaptic("light");
+      finish(true);
+    };
+    const onCancel = () => {
+      triggerHaptic("tick");
+      finish(false);
+    };
+    const onBackdrop = (ev) => {
+      if (ev.target === modal) finish(false);
+    };
+
+    okBtn?.addEventListener("click", onOk);
+    cancelBtn?.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    triggerHaptic("light");
+    modal.classList.add("open");
+  });
+}
+
 function applyTheme(theme) {
   const normalized = VALID_THEMES[theme] ? theme : "charcoal";
   const cfg = VALID_THEMES[normalized];
@@ -154,7 +200,12 @@ function applyTheme(theme) {
     btn.setAttribute("aria-pressed", String(btn.dataset.themePick === normalized));
   });
   try {
-    window.__MSYNC_ANDROID_BRIDGE__?.setThemeMode?.(cfg.light);
+    const bridge = window.__MSYNC_ANDROID_BRIDGE__;
+    if (typeof bridge?.setThemeSurface === "function") {
+      bridge.setThemeSurface(cfg.light, cfg.meta);
+    } else {
+      bridge?.setThemeMode?.(cfg.light);
+    }
   } catch {
     // ignore outside native Android
   }
@@ -661,13 +712,13 @@ function checkNativeAppUpdate({ silent = false } = {}) {
           }
           showToast(`Update available: ${res.latestTag}`);
           if (!silent && res.downloadUrl) {
-            if (
-              window.confirm(
-                `MSync Android ${res.latestTag} is available (current: v${res.currentVersion}). Download APK now?`,
-              )
-            ) {
-              window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(res.downloadUrl);
-            }
+            void showConfirmSheet({
+              title: `Update ${res.latestTag} Available`,
+              message: `MSync Android ${res.latestTag} is available (current: v${res.currentVersion}). Download APK now?`,
+              confirmLabel: "Download APK",
+            }).then((ok) => {
+              if (ok) window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(res.downloadUrl);
+            });
           }
         } else {
           if (badge) {
@@ -691,6 +742,7 @@ const appCtx = {
   state,
   $,
   showToast,
+  showConfirmSheet,
   getActiveProfile,
   getLibrary,
   setLibrary,
@@ -709,6 +761,7 @@ const appCtx = {
   openWorkDetail,
   handleTachibkBytes,
   getAndroidDistributionFlavor,
+  isApkExtensionsSupported,
   showNativeNotification,
   updateNativeDownloadProgress,
   requestNativeNotificationPermission,
@@ -756,6 +809,11 @@ appCtx.social = social;
 appCtx.trackers = trackers;
 appCtx.backups = backups;
 appCtx.migration = migration;
+const sourceAssistant = createSourceAssistant({
+  ...appCtx,
+  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+});
+appCtx.sourceAssistant = sourceAssistant;
 
 const {
   openCbzBytes,
@@ -1651,6 +1709,21 @@ function bindEvents() {
     const binding = getOnlineProviderBinding(work);
     if (binding) loadWorkOnlineChapters(work, binding);
   });
+  $("btn-detail-restore-source")?.addEventListener("click", () => {
+    triggerHaptic("light");
+    detailModal?.classList.remove("open");
+    sourceAssistant.openModal({ preferredTab: "apk", autoScanApk: true });
+  });
+  $("btn-detail-migrate-nonapk")?.addEventListener("click", () => {
+    triggerHaptic("light");
+    if (state.detailWork) {
+      detailModal?.classList.remove("open");
+      migration.openMigrateSourceModal(state.detailWork);
+    } else {
+      detailModal?.classList.remove("open");
+      sourceAssistant.openModal({ preferredTab: "migrate" });
+    }
+  });
   $("btn-detail-enable-apk")?.addEventListener("click", () => {
     setApkExtensionsOptedIn(true);
     apkExt.renderPanelVisibility();
@@ -1841,18 +1914,43 @@ function bindEvents() {
     exitSelectionMode();
     showToast(`Marked next chapter read on ${ids.length} title(s)`);
   });
-  $("btn-bulk-delete")?.addEventListener("click", () => {
+  $("btn-bulk-delete")?.addEventListener("click", async () => {
     const ids = Array.from(state.selectedWorkIds);
     if (!ids.length) return;
-    if (!window.confirm(`Remove ${ids.length} selected title(s) from this profile?`)) return;
+    const confirmed = await showConfirmSheet({
+      title: `Remove ${ids.length} ${ids.length === 1 ? "Title" : "Titles"}?`,
+      message: `Remove ${ids.length} selected title(s) from this profile? Synced reading history can still be restored from backup.`,
+      confirmLabel: "Remove",
+    });
+    if (!confirmed) return;
     const idSet = new Set(ids);
     setLibrary(getLibrary().filter((w) => !idSet.has(w.workId)));
     exitSelectionMode();
     renderHome();
+    triggerHaptic("confirm");
     showToast(`Removed ${ids.length} title(s)`);
   });
 
-  // Native-feeling swipe-to-dismiss gesture for all bottom sheets
+  // Haptic feedback preference toggle
+  const renderHapticsBadge = () => {
+    const badge = $("account-haptics-badge");
+    if (badge) badge.textContent = isHapticsEnabled() ? "On" : "Off";
+  };
+  renderHapticsBadge();
+  $("btn-toggle-haptics")?.addEventListener("click", () => {
+    const next = !isHapticsEnabled();
+    setHapticsEnabled(next);
+    renderHapticsBadge();
+    if (next) triggerHaptic("confirm");
+    showToast(next ? "Haptic feedback enabled" : "Haptic feedback muted");
+  });
+
+  // Tactile tick on primary navigation switches
+  document.querySelectorAll("[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => triggerHaptic("tick"), { passive: true });
+  });
+
+  // Native-feeling swipe-to-dismiss gesture for all bottom sheets with threshold haptic
   document.querySelectorAll(".backdrop.backdrop-sheet").forEach((backdrop) => {
     const sheet = backdrop.querySelector(".modal");
     if (!sheet) return;
@@ -1860,6 +1958,7 @@ function bindEvents() {
     let startTs = 0;
     let dragging = false;
     let currentDy = 0;
+    let crossedThreshold = false;
 
     sheet.addEventListener(
       "touchstart",
@@ -1871,6 +1970,7 @@ function bindEvents() {
         startTs = Date.now();
         dragging = true;
         currentDy = 0;
+        crossedThreshold = false;
       },
       { passive: true },
     );
@@ -1883,6 +1983,7 @@ function bindEvents() {
         if (dy <= 0 || sheet.scrollTop > 2) {
           if (currentDy > 0) {
             currentDy = 0;
+            crossedThreshold = false;
             sheet.style.transform = "";
             backdrop.style.opacity = "";
           }
@@ -1891,6 +1992,12 @@ function bindEvents() {
         if (dy > 8) {
           ev.preventDefault();
           currentDy = dy;
+          if (!crossedThreshold && dy >= 96) {
+            crossedThreshold = true;
+            triggerHaptic("threshold");
+          } else if (crossedThreshold && dy < 82) {
+            crossedThreshold = false;
+          }
           sheet.style.transition = "none";
           sheet.style.transform = `translateY(${dy.toFixed(1)}px)`;
           backdrop.style.opacity = String(Math.max(0.25, 1 - dy / 420));
@@ -1907,6 +2014,7 @@ function bindEvents() {
       sheet.style.transition = "";
       backdrop.style.opacity = "";
       if (currentDy >= 96 || (currentDy >= 36 && velocity > 0.55)) {
+        triggerHaptic("tick");
         backdrop.classList.remove("open");
         setTimeout(() => {
           sheet.style.transform = "";
@@ -1915,10 +2023,114 @@ function bindEvents() {
         sheet.style.transform = "";
       }
       currentDy = 0;
+      crossedThreshold = false;
     };
     sheet.addEventListener("touchend", endDrag, { passive: true });
     sheet.addEventListener("touchcancel", endDrag, { passive: true });
   });
+
+  // Spring Pull-to-Refresh on Home & Library views
+  (() => {
+    const ptrEl = $("ptr-indicator");
+    const ptrLabel = $("ptr-label");
+    if (!ptrEl) return;
+    let ptrStartY = 0;
+    let ptrPull = 0;
+    let ptrActive = false;
+    let ptrReady = false;
+    let ptrBusy = false;
+    const PTR_THRESHOLD = 72;
+
+    const resetPtr = () => {
+      ptrEl.classList.remove("visible", "ready", "refreshing");
+      ptrEl.style.transform = "";
+      ptrActive = false;
+      ptrReady = false;
+      ptrPull = 0;
+    };
+
+    document.addEventListener(
+      "touchstart",
+      (ev) => {
+        if (ptrBusy || ev.touches.length !== 1) return;
+        if (state.activeView !== "home" && state.activeView !== "library") return;
+        if (document.querySelector(".backdrop.open")) return;
+        const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+        if (scrollTop > 2) return;
+        ptrStartY = ev.touches[0].clientY;
+        ptrActive = true;
+        ptrReady = false;
+        ptrPull = 0;
+      },
+      { passive: true },
+    );
+
+    document.addEventListener(
+      "touchmove",
+      (ev) => {
+        if (!ptrActive || ptrBusy || ev.touches.length !== 1) return;
+        const rawDy = ev.touches[0].clientY - ptrStartY;
+        if (rawDy <= 8) {
+          if (ptrPull > 0) resetPtr();
+          return;
+        }
+        const scrollTop = window.scrollY || document.documentElement.scrollTop || 0;
+        if (scrollTop > 2) {
+          resetPtr();
+          return;
+        }
+        // Damped spring pull curve
+        ptrPull = Math.min(110, rawDy * 0.48);
+        ptrEl.classList.add("visible");
+        const isReadyNow = ptrPull >= PTR_THRESHOLD;
+        if (isReadyNow !== ptrReady) {
+          ptrReady = isReadyNow;
+          ptrEl.classList.toggle("ready", ptrReady);
+          if (ptrReady) triggerHaptic("threshold");
+        }
+        if (ptrLabel) ptrLabel.textContent = ptrReady ? "Release to sync" : "Pull to sync";
+        ptrEl.style.transition = "none";
+        ptrEl.style.transform = `translate3d(-50%, ${(-26 + ptrPull * 0.55).toFixed(1)}px, 0) scale(${(0.92 + Math.min(0.08, ptrPull / 900)).toFixed(3)})`;
+      },
+      { passive: true },
+    );
+
+    const endPtr = async () => {
+      if (!ptrActive) return;
+      const shouldRefresh = ptrReady && !ptrBusy;
+      ptrActive = false;
+      ptrEl.style.transition = "";
+      if (!shouldRefresh) {
+        resetPtr();
+        return;
+      }
+      ptrBusy = true;
+      ptrEl.classList.add("visible", "refreshing");
+      ptrEl.classList.remove("ready");
+      if (ptrLabel) ptrLabel.textContent = "Syncing…";
+      ptrEl.style.transform = "translate3d(-50%, 10px, 0) scale(1)";
+      try {
+        const profileId = getActiveProfile().profileId;
+        if (isSyncConfiguredForProfile(profileId)) {
+          await pullSyncPeers({ silent: true, incremental: true });
+        } else {
+          if (state.activeView === "home") renderHome();
+          else if (state.activeView === "library") renderLibrary();
+          triggerHaptic("confirm");
+        }
+      } catch {
+        triggerHaptic("reject");
+      } finally {
+        setTimeout(() => {
+          ptrBusy = false;
+          resetPtr();
+        }, 320);
+      }
+    };
+
+    document.addEventListener("touchend", () => void endPtr(), { passive: true });
+    document.addEventListener("touchcancel", resetPtr, { passive: true });
+  })();
 
   trackers.bindEvents();
 
@@ -2171,31 +2383,78 @@ function bindEvents() {
   plugins.bindPluginAuthEvents();
   apkExt.bindEvents();
   creators.bindEvents();
+  sourceAssistant.bindEvents();
 
   // Native Android volume-key reader handler
   window.__MSYNC_ANDROID_VOLUME__ = (direction) => reader.handleVolumeKey(direction);
 
+  const BACK_MODAL_PRIORITY = [
+    "modal-confirm-sheet",
+    "modal-source-assistant",
+    "modal-onboarding",
+    "modal-chapter-comments",
+    "modal-download-queue",
+    "modal-downloads",
+    "modal-migrate-source",
+    "modal-apk-source-prefs",
+    "modal-reading-stats",
+    "modal-work-detail",
+    "modal-profile",
+    "modal-pin",
+    "modal-account",
+    "modal-reader-display",
+  ];
+
+  const getTopOpenModal = () => {
+    for (const id of BACK_MODAL_PRIORITY) {
+      const el = $(id);
+      if (el?.classList.contains("open")) return el;
+    }
+    return null;
+  };
+
+  const resetPredictiveBackStyles = () => {
+    for (const id of BACK_MODAL_PRIORITY) {
+      const el = $(id);
+      if (!el) continue;
+      el.style.opacity = "";
+      const sheet = el.querySelector(".modal");
+      if (sheet) {
+        sheet.style.transition = "";
+        sheet.style.transform = "";
+      }
+    }
+  };
+
+  // Android 14+ predictive back live gesture feedback on open bottom sheets
+  window.__MSYNC_ANDROID_BACK_PROGRESS__ = (progress, edge) => {
+    const top = getTopOpenModal();
+    if (!top) return;
+    const sheet = top.querySelector(".modal");
+    if (!sheet) return;
+    const p = Math.max(0, Math.min(1, Number(progress) || 0));
+    const dir = edge === 1 ? -1 : 1;
+    sheet.style.transition = "none";
+    sheet.style.transform = `translate3d(${(dir * p * 36).toFixed(1)}px, ${(p * 42).toFixed(1)}px, 0) scale(${(1 - p * 0.06).toFixed(3)})`;
+    top.style.opacity = String(Math.max(0.35, 1 - p * 0.55));
+  };
+
+  window.__MSYNC_ANDROID_BACK_CANCEL__ = () => {
+    resetPredictiveBackStyles();
+  };
+
   // Native Android back gesture / hardware back handler (returns true if consumed in-app)
   window.__MSYNC_ANDROID_BACK__ = () => {
+    resetPredictiveBackStyles();
     if (document.body.classList.contains("privacy-shield")) {
       document.body.classList.remove("privacy-shield");
       setNativePrivacyMode(Boolean(state.session?.activeProfile?.flagSecure));
       return true;
     }
-    const openModals = [
-      "modal-onboarding",
-      "modal-chapter-comments",
-      "modal-download-queue",
-      "modal-downloads",
-      "modal-work-detail",
-      "modal-profile",
-      "modal-pin",
-      "modal-account",
-      "modal-reader-display",
-    ];
-    for (const id of openModals) {
+    for (const id of BACK_MODAL_PRIORITY) {
       const el = $(id);
       if (el?.classList.contains("open")) {
+        triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
         else if (id === "modal-account") closeAccountSheet();
         else el.classList.remove("open");
@@ -2208,6 +2467,7 @@ function bindEvents() {
       return true;
     }
     if (state.activeView === "reader") {
+      triggerHaptic("tick");
       document.body.classList.remove("reader-chrome-hidden");
       setNativeImmersiveMode(false);
       switchView(state.previousView && state.previousView !== "reader" ? state.previousView : "library");
@@ -2215,6 +2475,7 @@ function bindEvents() {
     }
     const startTab = loadStartTab();
     if (state.activeView !== startTab) {
+      triggerHaptic("tick");
       switchView(startTab);
       return true;
     }
@@ -2240,6 +2501,14 @@ async function boot() {
   hydrateProviderForm();
   bindEvents();
   switchView(loadStartTab());
+  // Signal native Android SplashScreen that the themed shell is painted and ready.
+  requestAnimationFrame(() => {
+    try {
+      window.__MSYNC_ANDROID_BRIDGE__?.notifyAppReady?.();
+    } catch {
+      // ignore outside native Android
+    }
+  });
   loadAnchorCatalogOnce();
 
   if (isAndroidBiometricAvailable()) {

@@ -473,3 +473,121 @@ test("large synced library (500 works x 25,000 chapters) summarizes and deduplic
   // Previously O(W * P) took 5,000ms+ on desktop and 15,000ms+ on mobile WebView.
   assert.ok(elapsedMs < 500, `Expected O(W + P) pass under 500ms, got ${elapsedMs.toFixed(1)}ms`);
 });
+
+test("Source Assistant detects missing Mihon APK sources and matches exact minimal APK extensions", async () => {
+  const { analyzeMissingLibrarySources, matchMissingSourcesInApkCatalogs } = await import(
+    "../../../apps/web/src/modules/sourceAssistant.mjs"
+  );
+
+  const works = [
+    {
+      workId: "w1",
+      canonicalTitle: "Solo Leveling",
+      sourceBindings: [{ sourceId: 6970911198, url: "/manga/solo" }],
+    },
+    {
+      workId: "w2",
+      canonicalTitle: "Omniscient Reader",
+      sourceBindings: [{ sourceId: 6970911198, url: "/manga/orv" }],
+    },
+    {
+      workId: "w3",
+      canonicalTitle: "Blue Lock",
+      sourceBindings: [{ sourceId: 999999, url: "/manga/bluelock" }],
+    },
+    {
+      workId: "w4",
+      canonicalTitle: "Already Active Plugin Work",
+      sourceBindings: [{ provider: "msync_plugin", pluginId: "mangadex", url: "/title/1" }],
+    },
+    {
+      workId: "w5",
+      canonicalTitle: "Local CBZ Work",
+      sourceBindings: [{ provider: "local", sourceId: 0, url: "/local/ch1.cbz" }],
+    },
+  ];
+
+  const analysis = analyzeMissingLibrarySources({
+    works,
+    installedPlugins: [{ manifest: { pluginId: "mangadex", name: "MangaDex" } }],
+    installedApkSources: [],
+    syncedApkStores: [{ name: "Keiyoushi", url: "https://example.com/index.min.json" }],
+  });
+
+  assert.equal(analysis.missingWorkCount, 3);
+  assert.equal(analysis.groups.length, 2);
+  assert.equal(analysis.groups[0].sourceId, "6970911198");
+  assert.equal(analysis.groups[0].count, 2);
+  assert.deepEqual(analysis.missingApkSourceIds, ["6970911198", "999999"]);
+
+  const catalog = [
+    {
+      pkg: "eu.kanade.tachiyomi.extension.en.asura",
+      name: "Asura Scans",
+      apkUrl: "https://example.com/apk/asura.apk",
+      lang: "en",
+      version: "1.4.30",
+      code: 30,
+      nsfw: false,
+      sources: [{ id: "6970911198", name: "Asura Scans", lang: "en" }],
+    },
+    {
+      pkg: "eu.kanade.tachiyomi.extension.en.unrelated",
+      name: "Unrelated Source",
+      apkUrl: "https://example.com/apk/unrelated.apk",
+      lang: "en",
+      version: "1.0.0",
+      code: 1,
+      nsfw: false,
+      sources: [{ id: "123456", name: "Unrelated", lang: "en" }],
+    },
+  ];
+  const counts = new Map([
+    ["6970911198", 2],
+    ["999999", 1],
+  ]);
+  const { matchedExtensions, unmatchedSourceIds } = matchMissingSourcesInApkCatalogs(
+    analysis.missingApkSourceIds,
+    catalog,
+    counts,
+  );
+  assert.equal(matchedExtensions.length, 1);
+  assert.equal(matchedExtensions[0].pkg, "eu.kanade.tachiyomi.extension.en.asura");
+  assert.equal(matchedExtensions[0].affectedWorkCount, 2);
+  assert.deepEqual(unmatchedSourceIds, ["999999"]);
+});
+
+test("haptics helper respects opt-out preference and routes to native Android bridge", async () => {
+  const prevWin = globalThis.window;
+  const prevStorage = globalThis.localStorage;
+  const backing = new Map();
+  const fired = [];
+  globalThis.localStorage = {
+    getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+    setItem: (k, v) => backing.set(k, String(v)),
+    removeItem: (k) => backing.delete(k),
+  };
+  globalThis.window = {
+    __MSYNC_ANDROID_BRIDGE__: {
+      haptic: (kind) => fired.push(kind),
+    },
+  };
+  try {
+    const { isHapticsEnabled, setHapticsEnabled, triggerHaptic } = await import(
+      "../../../apps/web/src/modules/haptics.mjs"
+    );
+    assert.equal(isHapticsEnabled(), true);
+    assert.equal(triggerHaptic("confirm"), true);
+    assert.deepEqual(fired, ["confirm"]);
+    setHapticsEnabled(false);
+    assert.equal(isHapticsEnabled(), false);
+    assert.equal(triggerHaptic("light"), false);
+    assert.deepEqual(fired, ["confirm"]);
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+  }
+});
+

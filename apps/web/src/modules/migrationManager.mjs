@@ -196,9 +196,9 @@ export function createMigrationManager(ctx) {
     return [];
   }
 
-  async function executeMigration(work, candidate, chapters, matchReport) {
+  async function executeMigration(work, candidate, chapters, matchReport, { silent = false } = {}) {
     const profileId = getActiveProfile().profileId;
-    const works = getLibrary();
+    const works = [...getLibrary()];
     const idx = works.findIndex((w) => w.workId === work.workId);
     if (idx < 0) return;
 
@@ -268,13 +268,15 @@ export function createMigrationManager(ctx) {
     saveProfileProgress(profileId, progressMap);
     ctx.sync?.scheduleAutoPush?.("migrate_source");
 
-    $("modal-migrate-source")?.classList.remove("open");
-    renderLibrary();
-    if (state.activeView === "home") renderHome();
-    openWorkDetail(updatedWork, { autoLoadChapters: true });
-    showToast(
-      `Migrated "${updatedWork.canonicalTitle}" to ${candidate.sourceLabel} (${matchReport.matchedReadCount} read transferred)`,
-    );
+    if (!silent) {
+      $("modal-migrate-source")?.classList.remove("open");
+      renderLibrary();
+      if (state.activeView === "home") renderHome();
+      openWorkDetail(updatedWork, { autoLoadChapters: true });
+      showToast(
+        `Migrated "${updatedWork.canonicalTitle}" to ${candidate.sourceLabel} (${matchReport.matchedReadCount} read transferred)`,
+      );
+    }
   }
 
   async function runSearch(query) {
@@ -400,5 +402,6 @@ export function createMigrationManager(ctx) {
   return {
     openMigrateSourceModal,
     wireMigrationEvents,
+    executeMigration,
   };
 }

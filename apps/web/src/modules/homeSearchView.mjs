@@ -476,6 +476,7 @@ export function createHomeSearchView(ctx) {
         <div class="pulse-stat"><strong>${escapeHtml(topGenreName)}</strong><span>Top Genre</span></div>
       `;
     }
+    ctx.sourceAssistant?.renderMissingBanners?.();
   }
 
   function renderBrowseSummary() {

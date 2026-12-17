@@ -34,6 +34,7 @@ import {
   saveOnboardingSeen,
 } from "../store.mjs";
 import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
+import { triggerHaptic } from "./haptics.mjs";
 
 export function isAutoSyncBlockedByNetwork(connection, wifiOnly = false) {
   if (connection?.saveData) return true;
@@ -1663,7 +1664,11 @@ export function createSyncManager(ctx) {
         } else {
           state.homeDirty = true;
         }
+        ctx.sourceAssistant?.renderMissingBanners?.();
         if (typeof renderStatusFooter === "function") renderStatusFooter();
+        if (added > 0 || progressMerged > 0 || historyMerged > 0) {
+          triggerHaptic("confirm");
+        }
       }
       if (reposChanged || activeExtensionStores.length > 0) {
         ctx.plugins?.renderPortablePluginsPanel?.();
@@ -1765,7 +1770,7 @@ export function createSyncManager(ctx) {
           : cfg.baseUrl || "not configured";
 
     return formatSyncDiagnostics({
-      appVersion: "0.9.5",
+      appVersion: "0.9.6",
       platform,
       flavor,
       coreVersion: state.coreVersion || "unknown",

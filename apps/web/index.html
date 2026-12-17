@@ -125,6 +125,7 @@
 
             <!-- Populated Home Hub -->
             <div class="home-dashboard" id="home-dashboard" hidden>
+              <div class="source-assistant-banner" id="home-source-assistant-banner" hidden></div>
               <!-- 1. Continue Reading Hero -->
               <section class="home-block" id="home-continue-block" aria-label="Continue Reading">
                 <div class="home-section-head">
@@ -195,6 +196,7 @@
           </div>
 
           <div class="active-filters-bar" id="library-active-filters" hidden></div>
+          <div class="source-assistant-banner" id="library-source-assistant-banner" hidden></div>
           <div class="panel stack" id="library-merge-banner" style="margin-bottom:14px; padding:14px 16px;" hidden></div>
 
           <div class="library-workspace" id="library-workspace">
@@ -790,6 +792,11 @@
             <span class="account-row-text" data-i18n="accountSyncWifiOnly">Sync on Wi-Fi only</span>
             <span class="account-row-meta" id="account-sync-wifi-badge">Off</span>
           </button>
+          <button class="account-row" type="button" id="btn-toggle-haptics">
+            <span class="account-row-icon">〰</span>
+            <span class="account-row-text">Haptic Feedback</span>
+            <span class="account-row-meta" id="account-haptics-badge">On</span>
+          </button>
           <button class="account-row" type="button" id="btn-toggle-privacy-shield">
             <span class="account-row-icon">◌</span>
             <span class="account-row-text" data-i18n="accountHideScreen">Hide Screen (Privacy)</span>
@@ -1333,6 +1340,8 @@
               <span class="muted detail-callout-text" id="detail-apk-notice-text">Web browsers cannot run Android .apk extensions directly. Continue reading on your native MSync app — progress stays synced automatically.</span>
             </div>
             <div class="detail-callout-actions">
+              <button class="btn btn-primary btn-sm" id="btn-detail-restore-source" type="button" hidden>Install Original Source</button>
+              <button class="btn btn-sm" id="btn-detail-migrate-nonapk" type="button" hidden>Migrate to Non-APK</button>
               <button class="btn btn-primary btn-sm" id="btn-detail-enable-apk" type="button" hidden>Enable APK Mode</button>
               <a class="btn btn-primary btn-sm" id="btn-detail-native-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
               <button class="btn btn-sm" id="btn-detail-all-devices" type="button">All Devices</button>
@@ -1667,6 +1676,94 @@
       <div class="row-between" style="gap:8px; padding-top:4px;">
         <span class="muted" style="font-size:11.5px;">Computed 100% locally · Never shares vault titles</span>
         <button class="btn btn-primary btn-sm" id="btn-copy-reading-wrapped" type="button" data-i18n="statsCopyWrapped">Copy Wrapped Card</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pull-to-Refresh Indicator -->
+  <div class="ptr-indicator" id="ptr-indicator" aria-hidden="true">
+    <span class="ptr-spinner"></span>
+    <span id="ptr-label">Pull to sync</span>
+  </div>
+
+  <!-- Post-Sign-In Source Assistant (1-Click APK Restore + Batch Non-APK Migration Wizard) -->
+  <div class="backdrop backdrop-sheet" id="modal-source-assistant" role="dialog" aria-modal="true" aria-labelledby="sa-modal-title">
+    <div class="modal sheet-modal stack" style="max-width:540px; gap:14px;">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="row-between">
+        <div style="min-width:0;">
+          <h3 id="sa-modal-title" style="margin:0; font-size:18px;">Restore &amp; Migrate Sources</h3>
+          <div class="muted" style="font-size:12px;">Install matching Mihon APK sources or switch to Non-APK Portable Plugins</div>
+        </div>
+        <button class="icon-close-circle" id="btn-close-source-assistant" type="button" aria-label="Close source assistant">×</button>
+      </div>
+
+      <div class="source-assistant-tabs" role="tablist">
+        <button class="source-assistant-tab" id="sa-tab-apk" type="button" role="tab" aria-selected="true">Install Same Sources (APK)</button>
+        <button class="source-assistant-tab" id="sa-tab-migrate" type="button" role="tab" aria-selected="false">Migrate to Non-APK</button>
+      </div>
+
+      <div id="sa-progress-wrap" class="stack" style="gap:5px;" hidden>
+        <div class="muted" id="sa-progress-label" style="font-size:12px;">Working…</div>
+        <div class="source-assistant-progress"><div class="source-assistant-progress-fill" id="sa-progress-fill"></div></div>
+      </div>
+
+      <!-- Path A: 1-Click Android APK Extension Auto-Matcher -->
+      <div id="sa-pane-apk" class="stack" style="gap:10px;">
+        <div class="panel" id="sa-apk-summary" style="padding:10px 12px; font-size:12.5px;"></div>
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <input class="input" id="sa-apk-extra-repo" type="url" placeholder="Optional: paste index.min.json repo URL…" style="flex:1 1 200px; font-size:12.5px;" />
+          <button class="btn btn-primary btn-sm" id="btn-sa-apk-scan" type="button">Scan Repos &amp; Match</button>
+        </div>
+        <div class="source-assistant-list" id="sa-apk-matches"></div>
+        <div class="row-between" style="gap:8px;">
+          <span class="muted" style="font-size:11.5px;">Loaded privately in MSync sandbox</span>
+          <button class="btn btn-primary btn-sm" id="btn-sa-apk-install" type="button" hidden>Install Selected</button>
+        </div>
+      </div>
+
+      <!-- Path B: Cross-Platform Batch Migration to Non-APK Portable Plugins -->
+      <div id="sa-pane-migrate" class="stack" style="gap:10px;" hidden>
+        <div class="panel stack" id="sa-migrate-no-plugins" style="padding:12px; gap:8px;" hidden>
+          <strong style="font-size:13px;">No Non-APK Portable Plugins installed yet</strong>
+          <span class="muted" style="font-size:12px;">Add a Portable Plugin Repo in Browse first (works on Android, Web, Desktop &amp; iOS without .apk files), then return here for 1-click batch migration.</span>
+          <div>
+            <button class="btn btn-primary btn-sm" id="btn-sa-open-browse-plugins" type="button">Open Browse → Portable Plugins</button>
+          </div>
+        </div>
+        <div id="sa-migrate-controls" class="stack" style="gap:10px;">
+          <div class="stack" style="gap:6px;">
+            <label class="muted" for="sa-migrate-group" style="font-size:11.5px; font-weight:600;">SOURCE TO MIGRATE</label>
+            <select class="select" id="sa-migrate-group" style="font-size:12.5px;"></select>
+          </div>
+          <div class="stack" style="gap:6px;">
+            <label class="muted" for="sa-migrate-target-plugin" style="font-size:11.5px; font-weight:600;">TARGET NON-APK PLUGIN</label>
+            <select class="select" id="sa-migrate-target-plugin" style="font-size:12.5px;"></select>
+          </div>
+          <div class="row-between" style="gap:8px;">
+            <span class="muted" style="font-size:11.5px;">Preserves read progress, bookmarks &amp; categories</span>
+            <button class="btn btn-primary btn-sm" id="btn-sa-migrate-scan" type="button">Scan &amp; Match Titles</button>
+          </div>
+          <div class="source-assistant-list" id="sa-migrate-results"></div>
+          <div class="row" style="justify-content:flex-end;">
+            <button class="btn btn-primary btn-sm" id="btn-sa-migrate-apply" type="button" hidden>Migrate Selected</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Confirmation Sheet (replaces legacy system AlertDialog / window.confirm) -->
+  <div class="backdrop backdrop-sheet" id="modal-confirm-sheet" role="dialog" aria-modal="true" aria-labelledby="confirm-sheet-title">
+    <div class="modal sheet-modal stack" style="max-width:420px; gap:14px;">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="stack" style="gap:6px;">
+        <h3 id="confirm-sheet-title" style="margin:0; font-size:18px;">Confirm Action</h3>
+        <div class="muted" id="confirm-sheet-message" style="font-size:13.5px; line-height:1.45;"></div>
+      </div>
+      <div class="row" style="gap:8px; justify-content:flex-end;">
+        <button class="btn btn-ghost btn-sm" id="btn-confirm-sheet-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary btn-sm" id="btn-confirm-sheet-ok" type="button">Confirm</button>
       </div>
     </div>
   </div>

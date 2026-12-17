@@ -155,23 +155,31 @@ export function createWorkDetailView(ctx) {
         const noticeText = $("detail-apk-notice-text");
         const nativeCta = $("btn-detail-native-cta");
         const enableApkBtn = $("btn-detail-enable-apk");
+        const restoreSrcBtn = $("btn-detail-restore-source");
+        const migrateNonApkBtn = $("btn-detail-migrate-nonapk");
         const supportsApk = isApkExtensionsSupported();
         if (noticeTitle) {
-          noticeTitle.textContent = supportsApk ? "Enable Android APK Mode" : "Best read in the native app";
+          noticeTitle.textContent = supportsApk ? "Source Not Installed Yet" : "Best read in the native app";
         }
         if (noticeText) {
           if (supportsApk) {
-            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Enable APK Mode to install or reuse this extension directly inside MSync Android Full.`;
+            noticeText.textContent = `This title uses Mihon source #${androidApkBinding.sourceId}. Install the matching APK extension in 1 click, or migrate it to a Non-APK Portable Plugin.`;
           } else if (rec.os === "android") {
-            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}. Read it natively in MSync Android Full (APK Mode) or Mihon Sync — your progress stays synced automatically.`;
+            noticeText.textContent = `This title uses Mihon source #${androidApkBinding.sourceId}. Migrate to a Non-APK Portable Plugin right here, or read in MSync Android Full.`;
           } else if (rec.os === "ios") {
-            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which Safari on iOS cannot run directly. Continue reading on Android or MSync Desktop.`;
+            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which Safari on iOS cannot run directly. Migrate to a Non-APK Portable Plugin or read on Android.`;
           } else {
-            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which browsers cannot run directly. Read on Android or install ${rec.appName} for unrestricted reading.`;
+            noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which browsers cannot run directly. Migrate to a Non-APK Portable Plugin or install ${rec.appName}.`;
           }
         }
+        if (restoreSrcBtn) {
+          restoreSrcBtn.hidden = !supportsApk;
+        }
+        if (migrateNonApkBtn) {
+          migrateNonApkBtn.hidden = false;
+        }
         if (enableApkBtn) {
-          enableApkBtn.hidden = !supportsApk;
+          enableApkBtn.hidden = true;
         }
         if (nativeCta) {
           const needsMihonSync = rec.os === "android" || rec.isNativeApp;

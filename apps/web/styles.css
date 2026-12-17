@@ -1951,20 +1951,20 @@ body.privacy-shield .privacy-curtain {
   /* Apple Books-inspired Floating Translucent Glass Pill Dock (4 Tabs) */
   .mobile-nav {
     position: fixed;
-    left: 14px;
-    right: 14px;
-    bottom: calc(10px + env(safe-area-inset-bottom));
+    left: calc(14px + var(--safe-left, 0px));
+    right: calc(14px + var(--safe-right, 0px));
+    bottom: calc(10px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
     z-index: 40;
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 2px;
     padding: 5px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--bg-elevated) 80%, transparent);
-    backdrop-filter: blur(22px) saturate(165%);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+    backdrop-filter: blur(10px) saturate(140%);
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
     border: 1px solid var(--hairline-strong);
-    box-shadow: 0 12px 34px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .mobile-nav button {
@@ -3691,10 +3691,190 @@ body.immersive-reader .download-status-bar {
   margin-bottom: 10px;
 }
 
+/* ==================== Native Edge-to-Edge, Pull-to-Refresh & Source Assistant ==================== */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --ime-bottom: 0px;
+}
+
+.topbar {
+  padding-top: calc(14px + var(--safe-top));
+  padding-left: calc(20px + var(--safe-left));
+  padding-right: calc(20px + var(--safe-right));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+}
+
+.view-container {
+  padding-bottom: calc(92px + var(--safe-bottom) + var(--ime-bottom));
+}
+
+.backdrop {
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  background: rgba(8, 8, 10, 0.78);
+}
+
+.backdrop-sheet .modal {
+  padding-bottom: calc(22px + var(--safe-bottom) + var(--ime-bottom));
+}
+
+.toast {
+  bottom: calc(82px + var(--safe-bottom));
+}
+
+.bulk-action-bar {
+  bottom: calc(78px + var(--safe-bottom));
+}
+
+/* Crisp tactile micro-interactions */
+.chip:active,
+.activity-row:active,
+.collection-card:active,
+.pick-card:active,
+.account-row:active,
+.source-assistant-row:active {
+  transform: scale(0.975);
+}
+
+.work-card:active {
+  transform: scale(0.965);
+  transition-duration: 90ms;
+}
+
+/* Pull-to-Refresh spring pill */
+.ptr-indicator {
+  position: fixed;
+  top: calc(56px + var(--safe-top));
+  left: 50%;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-elevated) 95%, transparent);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(-50%, -26px, 0) scale(0.92);
+  transition: transform 200ms var(--ease-spring), opacity 160ms ease;
+  will-change: transform, opacity;
+}
+
+.ptr-indicator.visible {
+  opacity: 1;
+}
+
+.ptr-indicator.ready {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ptr-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  border: 2px solid var(--hairline-strong);
+  border-top-color: var(--accent);
+  transition: transform 80ms linear;
+}
+
+.ptr-indicator.refreshing .ptr-spinner {
+  animation: msync-spin 0.75s linear infinite;
+}
+
+/* Post-Sign-In Source Assistant Banner & Wizard */
+.source-assistant-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, var(--bg-surface)) 0%, var(--bg-surface) 100%);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--hairline));
+}
+
+.source-assistant-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+}
+
+.source-assistant-tab {
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-md) - 3px);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  text-align: center;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.source-assistant-tab[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.source-assistant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 44vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.source-assistant-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--hairline);
+  transition: border-color 140ms ease, transform 120ms var(--ease-spring);
+}
+
+.source-assistant-row.matched {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--hairline));
+}
+
+.source-assistant-progress {
+  height: 5px;
+  border-radius: 999px;
+  background: var(--bg-surface);
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+}
+
+.source-assistant-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  transition: width 180ms var(--ease-spring);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view.active,
   [data-cover-host].is-loading::after,
-  .sync-ring-btn.syncing svg {
+  .sync-ring-btn.syncing svg,
+  .ptr-indicator.refreshing .ptr-spinner {
     animation: none !important;
   }
 
@@ -3707,7 +3887,8 @@ body.immersive-reader .download-status-bar {
   .btn,
   .chip,
   .mobile-nav button,
-  .activity-row {
+  .activity-row,
+  .ptr-indicator {
     transition-duration: 0.01ms !important;
   }
 }
