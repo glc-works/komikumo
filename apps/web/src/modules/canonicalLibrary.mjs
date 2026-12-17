@@ -6,36 +6,140 @@ import {
 } from "../store.mjs";
 import { bindingKey, escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 
+const progressIndexCache = new WeakMap();
+
+/**
+ * Builds an O(P) lookup index over a profile's progress map so summarizing
+ * all W works takes O(P + W) instead of O(W * P).
+ */
+export function buildProgressIndex(progressMap) {
+  const byWorkId = new Map();
+  const byMangaUrl = new Map();
+  const byTitlePrefix = new Map();
+
+  const pushTo = (map, key, entry) => {
+    let bucket = map.get(key);
+    if (!bucket) {
+      bucket = [];
+      map.set(key, bucket);
+    }
+    bucket.push(entry);
+  };
+
+  const addEntry = (entry) => {
+    if (!entry) return;
+    if (entry.workId) {
+      pushTo(byWorkId, entry.workId, entry);
+    }
+    const entryMangaUrl = entry.mangaUrl || entry.manga?.url;
+    if (entryMangaUrl) {
+      pushTo(byMangaUrl, String(entryMangaUrl), entry);
+    }
+    if (entry.key) {
+      const keyStr = String(entry.key);
+      const dashIdx = keyStr.indexOf(" — ");
+      if (dashIdx > 0) {
+        pushTo(byTitlePrefix, keyStr.slice(0, dashIdx).toLowerCase(), entry);
+      }
+    }
+  };
+
+  if (Array.isArray(progressMap)) {
+    for (let i = 0; i < progressMap.length; i += 1) {
+      addEntry(progressMap[i]);
+    }
+  } else if (progressMap && typeof progressMap === "object") {
+    for (const key in progressMap) {
+      if (!Object.prototype.hasOwnProperty.call(progressMap, key)) continue;
+      const val = progressMap[key];
+      const entry =
+        typeof val === "object" && val !== null
+          ? { key, ...val }
+          : { key, page: Number(val) || 0, read: false };
+      addEntry(entry);
+    }
+  }
+
+  return { byWorkId, byMangaUrl, byTitlePrefix };
+}
+
+function getOrBuildProgressIndex(progressMap) {
+  if (!progressMap || typeof progressMap !== "object") {
+    return buildProgressIndex(null);
+  }
+  let cached = progressIndexCache.get(progressMap);
+  if (!cached) {
+    cached = buildProgressIndex(progressMap);
+    progressIndexCache.set(progressMap, cached);
+  }
+  return cached;
+}
+
 /**
  * Pure progress summary calculation for a canonical work against a profile's progress map.
  */
-export function getWorkProgressSummary(work, progressMap) {
-  const bindingUrls = new Set((work.sourceBindings || []).map((b) => String(b.url || "")).filter(Boolean));
+export function getWorkProgressSummary(work, progressMap, explicitIndex = null) {
+  const idx = explicitIndex || getOrBuildProgressIndex(progressMap);
   const titlePrefix = String(work.canonicalTitle || "").toLowerCase();
 
-  const rawEntries = Array.isArray(progressMap)
-    ? progressMap
-    : Object.entries(progressMap || {}).map(([key, val]) =>
-        typeof val === "object" && val !== null
-          ? { key, ...val }
-          : { key, page: Number(val) || 0, read: false },
-      );
+  let entries = null;
+  let seen = null;
+  const collect = (bucket) => {
+    if (!bucket || bucket.length === 0) return;
+    if (entries === null) {
+      // Fast common case: only one bucket matches (zero Set allocation).
+      entries = bucket;
+      return;
+    }
+    if (seen === null) {
+      seen = new Set(entries);
+      entries = entries.slice();
+    }
+    for (let i = 0; i < bucket.length; i += 1) {
+      const item = bucket[i];
+      if (!seen.has(item)) {
+        seen.add(item);
+        entries.push(item);
+      }
+    }
+  };
 
-  const entries = rawEntries.filter((p) => {
-    if (p.workId && p.workId === work.workId) return true;
-    const entryMangaUrl = p.mangaUrl || p.manga?.url;
-    if (entryMangaUrl && bindingUrls.has(String(entryMangaUrl))) return true;
-    if (titlePrefix && p.key && String(p.key).toLowerCase().startsWith(`${titlePrefix} — `)) return true;
-    return false;
-  });
+  if (work.workId) {
+    collect(idx.byWorkId.get(work.workId));
+  }
+  const bindings = work.sourceBindings;
+  if (Array.isArray(bindings)) {
+    for (let i = 0; i < bindings.length; i += 1) {
+      const url = bindings[i]?.url;
+      if (url) collect(idx.byMangaUrl.get(String(url)));
+    }
+  }
+  if (titlePrefix) {
+    collect(idx.byTitlePrefix.get(titlePrefix));
+  }
 
-  const sorted = [...entries].sort((a, b) => {
-    const na = Number(a.chapterNumber ?? a.chapter ?? 0);
-    const nb = Number(b.chapterNumber ?? b.chapter ?? 0);
-    return nb - na;
-  });
+  const sorted =
+    entries && entries.length > 1
+      ? entries.slice().sort((a, b) => {
+          const na = Number(a.chapterNumber ?? a.chapter ?? 0);
+          const nb = Number(b.chapterNumber ?? b.chapter ?? 0);
+          return nb - na;
+        })
+      : entries
+        ? entries.slice()
+        : [];
 
-  const readCount = sorted.filter((c) => Boolean(c.read)).length;
+  let readCount = 0;
+  let hasInProgressPage = false;
+  for (let i = 0; i < sorted.length; i += 1) {
+    const c = sorted[i];
+    if (c.read) {
+      readCount += 1;
+    } else if (!hasInProgressPage && Number(c.lastPageRead ?? c.page ?? 0) > 0) {
+      hasInProgressPage = true;
+    }
+  }
+
   const declaredTotal = Number(work.totalChapters || 0);
   const totalCount = Math.max(declaredTotal, sorted.length);
   const unreadCount = Math.max(0, totalCount - readCount);
@@ -44,7 +148,7 @@ export function getWorkProgressSummary(work, progressMap) {
   let status = "unread";
   if (totalCount > 0 && readCount >= totalCount) {
     status = "completed";
-  } else if (readCount > 0 || sorted.some((c) => Number(c.lastPageRead ?? c.page ?? 0) > 0)) {
+  } else if (readCount > 0 || hasInProgressPage) {
     status = "reading";
   } else if (String(work.readingStatus || "").toLowerCase() === "completed") {
     status = "completed";
@@ -290,40 +394,127 @@ export function createCanonicalLibraryController(ctx) {
     return { works: next, action: "added", target: candidate };
   }
 
+  let cachedDupSig = "";
+  let cachedDupPairs = [];
+  let pendingDupTimer = null;
+
+  function computeLibrarySignature(works) {
+    if (!Array.isArray(works) || works.length === 0) return "";
+    let sig = String(works.length);
+    for (let i = 0; i < works.length; i += 1) {
+      sig += `|${works[i].workId || ""}:${works[i].canonicalTitle || ""}`;
+    }
+    return sig;
+  }
+
   function findSuggestedDuplicatePairs(works) {
-    if (!state.bridge || works.length < 2 || works.length > 200) return [];
-    const payloads = works.map(toCanonicalWorkPayload);
+    if (!state.bridge || !Array.isArray(works) || works.length < 2 || works.length > 200) return [];
+    const sig = computeLibrarySignature(works);
+    if (sig === cachedDupSig) return cachedDupPairs;
+
+    // Fast O(W) candidate pre-filter: only invoke WASM matcher when a work shares a normalized
+    // title token (len >= 3) or an external ID with an earlier work.
+    const seenTokens = new Map();
+    const seenExtIds = new Map();
+    const byId = new Map(works.map((w) => [w.workId, w]));
+    const payloadCache = new Map();
+    const getPayload = (w) => {
+      let p = payloadCache.get(w.workId);
+      if (!p) {
+        p = toCanonicalWorkPayload(w);
+        payloadCache.set(w.workId, p);
+      }
+      return p;
+    };
+    const extractTokens = (title) =>
+      String(title || "")
+        .toLowerCase()
+        .split(/[^a-z0-9\p{L}]+/u)
+        .filter((t) => t.length >= 3);
+    const extractExtKeys = (ext) => {
+      if (!ext || typeof ext !== "object") return [];
+      const keys = [];
+      for (const k in ext) {
+        const v = ext[k];
+        if (v !== null && v !== undefined && v !== "") keys.push(`${k}:${v}`);
+      }
+      return keys;
+    };
+
     const pairs = [];
     const used = new Set();
 
-    for (let i = 1; i < works.length; i++) {
-      if (used.has(works[i].workId)) continue;
+    for (let i = 0; i < works.length; i += 1) {
       const candidate = works[i];
-      const prior = payloads.slice(0, i);
-      try {
-        const res = unwrapEnvelope(
-          state.bridge.matchCanonicalWork(
-            JSON.stringify({
-              existing: prior,
-              candidateTitle: candidate.canonicalTitle || "",
-              candidateAuthor: candidate.author || null,
-              candidateIds: candidate.externalIds || {},
-              candidateBinding: null,
-            }),
-          ),
-        );
-        if ((res.decision === "SUGGEST_MERGE" || res.decision === "AUTO_LINK") && res.workId && !used.has(res.workId)) {
-          const primary = works.find((w) => w.workId === res.workId);
-          if (primary) {
-            used.add(primary.workId);
-            used.add(candidate.workId);
-            pairs.push({ primary, duplicate: candidate, reason: res.decision });
+      const tokens = extractTokens(candidate.canonicalTitle);
+      const extKeys = extractExtKeys(candidate.externalIds);
+
+      if (i > 0 && !used.has(candidate.workId)) {
+        const neighborSet = new Set();
+        for (const ek of extKeys) {
+          const prevList = seenExtIds.get(ek);
+          if (prevList) {
+            for (const pw of prevList) {
+              if (!used.has(pw.workId)) neighborSet.add(pw);
+            }
           }
         }
-      } catch {
-        // ignore individual match failure
+        for (const tok of tokens) {
+          const prevList = seenTokens.get(tok);
+          if (prevList && prevList.length <= 25) {
+            for (const pw of prevList) {
+              if (!used.has(pw.workId)) neighborSet.add(pw);
+            }
+          }
+        }
+        if (neighborSet.size > 0) {
+          const prior = Array.from(neighborSet).map(getPayload);
+          try {
+            const res = unwrapEnvelope(
+              state.bridge.matchCanonicalWork(
+                JSON.stringify({
+                  existing: prior,
+                  candidateTitle: candidate.canonicalTitle || "",
+                  candidateAuthor: candidate.author || null,
+                  candidateIds: candidate.externalIds || {},
+                  candidateBinding: null,
+                }),
+              ),
+            );
+            if ((res.decision === "SUGGEST_MERGE" || res.decision === "AUTO_LINK") && res.workId && !used.has(res.workId)) {
+              const primary = byId.get(res.workId);
+              if (primary) {
+                used.add(primary.workId);
+                used.add(candidate.workId);
+                pairs.push({ primary, duplicate: candidate, reason: res.decision });
+              }
+            }
+          } catch {
+            // ignore individual match failure
+          }
+        }
+      }
+
+      for (const ek of extKeys) {
+        let bucket = seenExtIds.get(ek);
+        if (!bucket) {
+          bucket = [];
+          seenExtIds.set(ek, bucket);
+        }
+        bucket.push(candidate);
+      }
+      for (const tok of tokens) {
+        let bucket = seenTokens.get(tok);
+        if (!bucket) {
+          bucket = [];
+          seenTokens.set(tok, bucket);
+        }
+        bucket.push(candidate);
       }
     }
+
+    cachedDupSig = sig;
+    cachedDupPairs = pairs;
     return pairs;
   }
 
@@ -337,10 +528,7 @@ export function createCanonicalLibraryController(ctx) {
     saveProfileWorkEvents(profileId, events.slice(-200));
   }
 
-  function renderMergeSuggestionsBanner(works) {
-    const banner = $("library-merge-banner");
-    if (!banner) return;
-    const pairs = findSuggestedDuplicatePairs(works);
+  function paintMergeSuggestionsBanner(banner, pairs) {
     if (!pairs.length) {
       banner.hidden = true;
       banner.innerHTML = "";
@@ -391,6 +579,29 @@ export function createCanonicalLibraryController(ctx) {
       });
       banner.appendChild(row);
     }
+  }
+
+  function renderMergeSuggestionsBanner(works) {
+    const banner = $("library-merge-banner");
+    if (!banner) return;
+    if (!state.bridge || !Array.isArray(works) || works.length < 2 || works.length > 200) {
+      banner.hidden = true;
+      banner.innerHTML = "";
+      return;
+    }
+    const sig = computeLibrarySignature(works);
+    if (sig === cachedDupSig) {
+      paintMergeSuggestionsBanner(banner, cachedDupPairs);
+      return;
+    }
+    if (pendingDupTimer) clearTimeout(pendingDupTimer);
+    const snapshot = works.slice();
+    pendingDupTimer = setTimeout(() => {
+      pendingDupTimer = null;
+      const pairs = findSuggestedDuplicatePairs(snapshot);
+      const targetBanner = $("library-merge-banner");
+      if (targetBanner) paintMergeSuggestionsBanner(targetBanner, pairs);
+    }, 120);
   }
 
   function splitMergedWork(workId) {

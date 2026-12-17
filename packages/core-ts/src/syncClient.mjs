@@ -93,9 +93,7 @@ export class MsyncSyncClient {
     };
   }
 
-  async _decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions) {
-    let gzipBase64 = uint8ArrayToBase64(rawBytes);
-
+  async _decodePayloadFileToOps(rawBytes, fileName, peerId, e2eOptions) {
     const isMse1 =
       fileName.endsWith(".mse1") ||
       (rawBytes.length >= 4 &&
@@ -111,40 +109,63 @@ export class MsyncSyncClient {
         rawBytes[2] === 0x45 &&
         rawBytes[3] === 0x32);
 
+    let gzipBytes = rawBytes;
+    let gzipBase64 = null;
+
     if (isMse1 || isMse2) {
       if (!e2eOptions?.secret || (isMse1 && !e2eOptions?.saltHex)) {
         throw new Error(`Peer ${peerId} uses E2E encryption; enter passphrase to decrypt`);
       }
       const decEnv = JSON.parse(
-        this.bridge.decryptE2ePayloadBase64(e2eOptions.secret, e2eOptions.saltHex || "", gzipBase64),
+        this.bridge.decryptE2ePayloadBase64(
+          e2eOptions.secret,
+          e2eOptions.saltHex || "",
+          uint8ArrayToBase64(rawBytes),
+        ),
       );
       if (!decEnv.ok) throw new Error(decEnv.error || `Failed to decrypt ${fileName}`);
       gzipBase64 = decEnv.data;
+      gzipBytes = base64ToUint8Array(gzipBase64);
     }
 
-    const opsEnv = JSON.parse(this.bridge.decodeSyncOpsGzipBase64(gzipBase64));
+    // Prefer single-pass native DecompressionStream gunzip + JSONL parse (avoids base64 + double JSON parse
+    // and preserves additive fields like portableRepoUrl/portableRepoName/portableRepoSigningKey).
+    const rawText = await gunzipUtf8(gzipBytes);
+    if (rawText !== null) {
+      return parseRawSyncOpsJsonl(rawText);
+    }
+
+    const b64 = gzipBase64 ?? uint8ArrayToBase64(gzipBytes);
+    const opsEnv = JSON.parse(this.bridge.decodeSyncOpsGzipBase64(b64));
     if (!opsEnv.ok) throw new Error(opsEnv.error || `Failed to decode ${fileName}`);
-    const ops = opsEnv.data || [];
+    return opsEnv.data || [];
+  }
 
-    // Also parse raw JSONL when DecompressionStream is available so additive fields like
-    // portableRepoUrl/portableRepoName/portableRepoSigningKey are preserved before WASM struct upgrades.
-    let rawOps = ops;
-    const rawText = await gunzipUtf8(base64ToUint8Array(gzipBase64));
-    if (rawText) {
-      const parsed = parseRawSyncOpsJsonl(rawText);
-      if (parsed.length > 0) rawOps = parsed;
+  _mergeBatchedOps(ops, currentState) {
+    if (!Array.isArray(ops) || ops.length === 0) {
+      return { state: currentState, applied: 0, skippedStale: 0, skippedTombstoned: 0 };
     }
-
     const mergeEnv = JSON.parse(
       this.bridge.applySyncBatch(JSON.stringify({ state: currentState, ops })),
     );
     if (!mergeEnv.ok) throw new Error(mergeEnv.error || "Failed to merge sync batch");
     return {
-      ops: rawOps,
       state: mergeEnv.data.state,
       applied: mergeEnv.data.applied,
       skippedStale: mergeEnv.data.skippedStale,
       skippedTombstoned: mergeEnv.data.skippedTombstoned,
+    };
+  }
+
+  async _decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions) {
+    const ops = await this._decodePayloadFileToOps(rawBytes, fileName, peerId, e2eOptions);
+    const merged = this._mergeBatchedOps(ops, currentState);
+    return {
+      ops,
+      state: merged.state,
+      applied: merged.applied,
+      skippedStale: merged.skippedStale,
+      skippedTombstoned: merged.skippedTombstoned,
     };
   }
 
@@ -485,21 +506,36 @@ export class MsyncSyncClient {
 
       changedPeers += 1;
       const files = this._extractHeadFiles(head, prevKnown);
-      for (const fileName of files) {
-        const fileRes = await this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
-          method: "GET",
-          headers: authHeader ? { Authorization: authHeader } : {},
-        });
-        if (!fileRes.ok) continue;
-        const rawBytes = new Uint8Array(await fileRes.arrayBuffer());
-        const merged = await this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
-        collectedOps.push(...merged.ops);
-        currentState = merged.state;
-        totalApplied += merged.applied;
-        skippedStale += merged.skippedStale;
-        skippedTombstoned += merged.skippedTombstoned;
+      const FETCH_BATCH = 4;
+      for (let i = 0; i < files.length; i += FETCH_BATCH) {
+        const batch = files.slice(i, i + FETCH_BATCH);
+        const downloaded = await Promise.all(
+          batch.map(async (fileName) => {
+            const fileRes = await this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
+              method: "GET",
+              headers: authHeader ? { Authorization: authHeader } : {},
+            });
+            if (!fileRes.ok) return null;
+            return { fileName, rawBytes: new Uint8Array(await fileRes.arrayBuffer()) };
+          }),
+        );
+        for (const item of downloaded) {
+          if (!item) continue;
+          const fileOps = await this._decodePayloadFileToOps(item.rawBytes, item.fileName, peerId, e2eOptions);
+          for (let j = 0; j < fileOps.length; j += 1) {
+            collectedOps.push(fileOps[j]);
+          }
+        }
       }
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
+    }
+
+    if (collectedOps.length > 0) {
+      const merged = this._mergeBatchedOps(collectedOps, currentState);
+      currentState = merged.state;
+      totalApplied += merged.applied;
+      skippedStale += merged.skippedStale;
+      skippedTombstoned += merged.skippedTombstoned;
     }
 
     const { portableRepos, portablePlugins, extensionStores, tracks } =
@@ -864,23 +900,38 @@ export class MsyncSyncClient {
 
       changedPeers += 1;
       const files = this._extractHeadFiles(head, prevKnown);
-      for (const fileName of files) {
-        const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
-        const fileHeaders = this._signS3("GET", fileUrl, region, accessKey, secretKey);
-        const fileRes = await this.httpFetch(fileUrl.toString(), {
-          method: "GET",
-          headers: fileHeaders,
-        });
-        if (!fileRes.ok) continue;
-        const rawBytes = new Uint8Array(await fileRes.arrayBuffer());
-        const merged = await this._decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions);
-        collectedOps.push(...merged.ops);
-        currentState = merged.state;
-        totalApplied += merged.applied;
-        skippedStale += merged.skippedStale;
-        skippedTombstoned += merged.skippedTombstoned;
+      const FETCH_BATCH = 4;
+      for (let i = 0; i < files.length; i += FETCH_BATCH) {
+        const batch = files.slice(i, i + FETCH_BATCH);
+        const downloaded = await Promise.all(
+          batch.map(async (fileName) => {
+            const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
+            const fileHeaders = this._signS3("GET", fileUrl, region, accessKey, secretKey);
+            const fileRes = await this.httpFetch(fileUrl.toString(), {
+              method: "GET",
+              headers: fileHeaders,
+            });
+            if (!fileRes.ok) return null;
+            return { fileName, rawBytes: new Uint8Array(await fileRes.arrayBuffer()) };
+          }),
+        );
+        for (const item of downloaded) {
+          if (!item) continue;
+          const fileOps = await this._decodePayloadFileToOps(item.rawBytes, item.fileName, peerId, e2eOptions);
+          for (let j = 0; j < fileOps.length; j += 1) {
+            collectedOps.push(fileOps[j]);
+          }
+        }
       }
       peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
+    }
+
+    if (collectedOps.length > 0) {
+      const merged = this._mergeBatchedOps(collectedOps, currentState);
+      currentState = merged.state;
+      totalApplied += merged.applied;
+      skippedStale += merged.skippedStale;
+      skippedTombstoned += merged.skippedTombstoned;
     }
 
     const { portableRepos, portablePlugins, extensionStores, tracks } =

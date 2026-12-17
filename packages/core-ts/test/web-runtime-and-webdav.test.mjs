@@ -428,4 +428,48 @@ test("extracted canonicalLibrary helpers compute progress summary and merge bind
   assert.equal(summary.percent, 50);
 });
 
+test("large synced library (500 works x 25,000 chapters) summarizes and deduplicates history in O(W + P)", async () => {
+  const { getWorkProgressSummary } = await import("../../../apps/web/src/modules/canonicalLibrary.mjs");
+  const { buildDedupedHistoryItems } = await import("../../../apps/web/src/modules/homeSearchView.mjs");
 
+  const works = [];
+  const progressMap = {};
+  const now = 1_750_000_000_000;
+  for (let w = 0; w < 500; w += 1) {
+    const workId = `msw_scale_${w}`;
+    const url = `/manga/series-${w}`;
+    works.push({
+      workId,
+      canonicalTitle: `Scale Series ${w}`,
+      sourceBindings: [{ sourceId: 7, url }],
+    });
+    for (let c = 1; c <= 50; c += 1) {
+      progressMap[`7|${url}|ch-${c}`] = {
+        workId,
+        mangaUrl: url,
+        mangaSource: 7,
+        chapterName: `Chapter ${c}`,
+        chapterNumber: c,
+        read: c <= 40,
+        page: c === 41 ? 5 : 0,
+        readAtMs: now - (500 - w) * 60_000 + c * 100,
+        updatedAt: now - (500 - w) * 60_000 + c * 100,
+      };
+    }
+  }
+
+  const t0 = performance.now();
+  let totalUnread = 0;
+  for (const w of works) {
+    totalUnread += getWorkProgressSummary(w, progressMap).unreadCount;
+  }
+  const history = buildDedupedHistoryItems(works, progressMap);
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(totalUnread, 500 * 10);
+  assert.equal(history.length, 500);
+  assert.equal(history[0].work.workId, "msw_scale_499");
+  assert.equal(history[0].chapter, "Chapter 50");
+  // Previously O(W * P) took 5,000ms+ on desktop and 15,000ms+ on mobile WebView.
+  assert.ok(elapsedMs < 500, `Expected O(W + P) pass under 500ms, got ${elapsedMs.toFixed(1)}ms`);
+});

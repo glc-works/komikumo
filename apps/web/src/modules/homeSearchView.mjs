@@ -1,13 +1,13 @@
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
   loadProfileInstalledPlugins,
-  loadProfileProgress,
   loadProfileRecentSearches,
   loadProviderConfig,
+  peekProfileProgress,
 } from "../store.mjs";
 import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
-import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { buildProgressIndex, getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { buildTagCatalog } from "./libraryView.mjs";
 import {
   deleteSavedSearch,
@@ -27,6 +27,79 @@ export function formatRelativeDay(tsMs) {
   if (diffDays <= 0) return "Today";
   if (diffDays === 1) return "Yesterday";
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function getLatestChapterTs(chapters, preferReadAt = true) {
+  let maxTs = 0;
+  if (!Array.isArray(chapters)) return 0;
+  for (let i = 0; i < chapters.length; i += 1) {
+    const c = chapters[i];
+    const ts = preferReadAt ? Number(c.readAtMs || c.updatedAt || 0) : Number(c.updatedAt || c.readAtMs || 0);
+    if (ts > maxTs) maxTs = ts;
+  }
+  return maxTs;
+}
+
+/**
+ * Computes deduplicated latest reading history items in O(W + P) time instead of O(P * W).
+ */
+export function buildDedupedHistoryItems(works, progressMap) {
+  const workById = new Map();
+  const workByUrl = new Map();
+  const workByLowerTitle = new Map();
+
+  for (let i = 0; i < works.length; i += 1) {
+    const w = works[i];
+    if (w.workId) workById.set(w.workId, w);
+    const bindings = w.sourceBindings;
+    if (Array.isArray(bindings)) {
+      for (let j = 0; j < bindings.length; j += 1) {
+        const u = bindings[j]?.url;
+        if (u && !workByUrl.has(u)) workByUrl.set(u, w);
+      }
+    }
+    const lowerTitle = String(w.canonicalTitle || "").toLowerCase();
+    if (lowerTitle && !workByLowerTitle.has(lowerTitle)) {
+      workByLowerTitle.set(lowerTitle, w);
+    }
+  }
+
+  const latestByGroup = new Map();
+  for (const key in progressMap) {
+    if (!Object.prototype.hasOwnProperty.call(progressMap, key)) continue;
+    const val = progressMap[key];
+    if (!val || typeof val !== "object") continue;
+
+    const ts = Number(val.readAtMs || val.updatedAt || 0);
+    let work = (val.workId && workById.get(val.workId)) || null;
+    if (!work) {
+      const entryMangaUrl = val.mangaUrl || val.manga?.url || "";
+      if (entryMangaUrl) work = workByUrl.get(entryMangaUrl) || null;
+    }
+    if (!work) {
+      const dashIdx = key.indexOf(" — ");
+      if (dashIdx > 0) {
+        work = workByLowerTitle.get(key.slice(0, dashIdx).toLowerCase()) || null;
+      }
+    }
+
+    const title = work?.canonicalTitle || val.mangaTitle || key.split(" — ")[0] || "Unknown Title";
+    const idKey = work?.workId || title.toLowerCase();
+    const prev = latestByGroup.get(idKey);
+    if (prev && prev.ts >= ts) continue;
+
+    latestByGroup.set(idKey, {
+      key,
+      work,
+      title,
+      chapter: val.chapterName || (val.chapterNumber ? `Ch. ${val.chapterNumber}` : "Chapter"),
+      page: Number(val.page || val.lastPageRead || 0),
+      read: Boolean(val.read),
+      ts,
+    });
+  }
+
+  return Array.from(latestByGroup.values()).sort((a, b) => b.ts - a.ts);
 }
 
 /**
@@ -58,7 +131,7 @@ export function createHomeSearchView(ctx) {
 
     const works = getLibrary();
     const profileId = getActiveProfile().profileId;
-    const rawProgress = loadProfileProgress(profileId);
+    const rawProgress = peekProfileProgress(profileId);
     const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
 
     if (works.length === 0) {
@@ -70,29 +143,41 @@ export function createHomeSearchView(ctx) {
     onboarding.hidden = true;
     dashboard.hidden = false;
 
+    const progressIdx = buildProgressIndex(progressMap);
     const summaries = new Map();
+    const latestReadTsByWork = new Map();
     let totalCompleted = 0;
     let totalUnreadChapters = 0;
-    for (const w of works) {
-      const s = getWorkProgressSummary(w, progressMap);
+    for (let i = 0; i < works.length; i += 1) {
+      const w = works[i];
+      const s = getWorkProgressSummary(w, progressMap, progressIdx);
       summaries.set(w.workId, s);
+      latestReadTsByWork.set(w.workId, getLatestChapterTs(s.chapters, true));
       if (s.status === "completed") totalCompleted += 1;
       totalUnreadChapters += s.unreadCount;
     }
 
-    const continueWork =
-      [...works]
-        .sort((a, b) => {
-          const sa = summaries.get(a.workId);
-          const sb = summaries.get(b.workId);
-          const ta = Math.max(0, ...sa.chapters.map((c) => Number(c.readAtMs || c.updatedAt || 0)));
-          const tb = Math.max(0, ...sb.chapters.map((c) => Number(c.readAtMs || c.updatedAt || 0)));
-          if (tb !== ta) return tb - ta;
-          const ra = sa.status === "reading" ? 1 : 0;
-          const rb = sb.status === "reading" ? 1 : 0;
-          if (rb !== ra) return rb - ra;
-          return sb.unreadCount - sa.unreadCount;
-        })[0] || works[0];
+    let continueWork = works[0];
+    let bestScoreTs = -1;
+    let bestReading = -1;
+    let bestUnread = -1;
+    for (let i = 0; i < works.length; i += 1) {
+      const w = works[i];
+      const s = summaries.get(w.workId);
+      const ts = latestReadTsByWork.get(w.workId) || 0;
+      const readingFlag = s.status === "reading" ? 1 : 0;
+      const unread = s.unreadCount;
+      if (
+        ts > bestScoreTs ||
+        (ts === bestScoreTs && readingFlag > bestReading) ||
+        (ts === bestScoreTs && readingFlag === bestReading && unread > bestUnread)
+      ) {
+        bestScoreTs = ts;
+        bestReading = readingFlag;
+        bestUnread = unread;
+        continueWork = w;
+      }
+    }
 
     const continueCard = $("home-continue-card");
     if (continueCard && continueWork) {
@@ -142,44 +227,24 @@ export function createHomeSearchView(ctx) {
       });
     }
 
-    const updatesItems = works
-      .map((w) => {
-        const s = summaries.get(w.workId);
-        const latestTs = Math.max(0, ...s.chapters.map((c) => Number(c.updatedAt || c.readAtMs || 0)));
-        const nextUnread = [...s.chapters].reverse().find((c) => !c.read) || s.chapters[0];
-        return { work: w, summary: s, latestTs, nextUnread };
-      })
-      .filter((x) => x.summary.unreadCount > 0)
-      .sort((a, b) => b.latestTs - a.latestTs || b.summary.unreadCount - a.summary.unreadCount);
-
-    const historyItems = Object.entries(progressMap)
-      .filter(([, val]) => val && typeof val === "object")
-      .map(([key, val]) => {
-        const entryMangaUrl = val.mangaUrl || val.manga?.url || "";
-        const work =
-          works.find((w) => w.workId === val.workId) ||
-          works.find((w) => (w.sourceBindings || []).some((b) => b.url && b.url === entryMangaUrl)) ||
-          works.find((w) => key.toLowerCase().startsWith(`${String(w.canonicalTitle || "").toLowerCase()} — `));
-        return {
-          key,
-          work,
-          title: work?.canonicalTitle || val.mangaTitle || key.split(" — ")[0] || "Unknown Title",
-          chapter: val.chapterName || (val.chapterNumber ? `Ch. ${val.chapterNumber}` : "Chapter"),
-          page: Number(val.page || val.lastPageRead || 0),
-          read: Boolean(val.read),
-          ts: Number(val.readAtMs || val.updatedAt || 0),
-        };
-      })
-      .sort((a, b) => b.ts - a.ts);
-
-    const dedupedHistory = [];
-    const seenHistoryTitles = new Set();
-    for (const item of historyItems) {
-      const idKey = item.work?.workId || item.title.toLowerCase();
-      if (seenHistoryTitles.has(idKey)) continue;
-      seenHistoryTitles.add(idKey);
-      dedupedHistory.push(item);
+    const updatesItems = [];
+    for (let i = 0; i < works.length; i += 1) {
+      const w = works[i];
+      const s = summaries.get(w.workId);
+      if (s.unreadCount <= 0) continue;
+      const latestTs = getLatestChapterTs(s.chapters, false);
+      let nextUnread = s.chapters[0];
+      for (let j = s.chapters.length - 1; j >= 0; j -= 1) {
+        if (!s.chapters[j].read) {
+          nextUnread = s.chapters[j];
+          break;
+        }
+      }
+      updatesItems.push({ work: w, summary: s, latestTs, nextUnread });
     }
+    updatesItems.sort((a, b) => b.latestTs - a.latestTs || b.summary.unreadCount - a.summary.unreadCount);
+
+    const dedupedHistory = buildDedupedHistoryItems(works, progressMap);
 
     if ($("home-updates-count")) $("home-updates-count").textContent = updatesItems.length ? String(updatesItems.length) : "";
     if ($("home-history-count")) $("home-history-count").textContent = dedupedHistory.length ? String(dedupedHistory.length) : "";
@@ -448,7 +513,7 @@ export function createHomeSearchView(ctx) {
 
     const works = getLibrary();
     const profileId = getActiveProfile().profileId;
-    const progressList = loadProfileProgress(profileId);
+    const progressList = peekProfileProgress(profileId);
     const catalog = buildTagCatalog(works);
 
     const savedSearches = loadSavedSearches(profileId);

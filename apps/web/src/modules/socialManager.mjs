@@ -1,8 +1,8 @@
 import { GlcOAuthPkceClient } from "../../../../packages/core-ts/src/index.mjs";
 import {
-  loadProfileLibrary,
-  loadProfileProgress,
   loadProfileSyncConfig,
+  peekProfileLibrary,
+  peekProfileProgress,
   saveProfileSyncConfig,
 } from "../store.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
@@ -829,9 +829,9 @@ export function createSocialManager(ctx) {
       return { processed: 0, skipped: 0 };
     }
 
-    const works = loadProfileLibrary(profile.profileId);
+    const works = peekProfileLibrary(profile.profileId);
     if (!Array.isArray(works) || works.length === 0) return { processed: 0, skipped: 0 };
-    const progressMap = loadProfileProgress(profile.profileId);
+    const progressMap = peekProfileProgress(profile.profileId);
     const sentDigests = force ? {} : loadSentContribDigests();
     const candidates = buildBatchContributeItems(works, progressMap, profile, sentDigests);
     if (candidates.length === 0) return { processed: 0, skipped: 0 };
@@ -985,7 +985,7 @@ export function createSocialManager(ctx) {
       if (collectedSummaries.length > 0) {
         const activeNow = getActiveProfile?.();
         if (activeNow && activeNow.profileId === profile.profileId) {
-          const latestWorks = loadProfileLibrary(profile.profileId);
+          const latestWorks = peekProfileLibrary(profile.profileId);
           const { works: normalizedWorks, enrichedCount } = applyCloudNormalizationToLibrary(
             latestWorks,
             collectedSummaries,
@@ -996,7 +996,12 @@ export function createSocialManager(ctx) {
             if (typeof ctx.setLibrary === "function") {
               ctx.setLibrary(normalizedWorks);
             }
-            ctx.renderLibrary?.();
+            if (state.activeView === "library") {
+              state.libraryDirty = false;
+              ctx.renderLibrary?.();
+            } else {
+              state.libraryDirty = true;
+            }
             if (state.activeView === "home") ctx.renderHome?.();
           }
         }

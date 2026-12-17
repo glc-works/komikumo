@@ -14,8 +14,14 @@ const THEME_KEY = "msync.v1.theme";
 const DEVICE_ID_KEY = "msync.v1.deviceId";
 const LOCALSTORAGE_MIRROR_MAX_CHARS = 1_500_000;
 
+const LOCALSTORAGE_MIRROR_MAX_WORKS = 1500;
+const LOCALSTORAGE_MIRROR_MAX_PROGRESS = 2500;
+const DEFERRED_MIRROR_ITEM_THRESHOLD = 250;
+
 const profileDataCache = new Map();
 const hydratedProfiles = new Set();
+const pendingMirrorTimers = new Map();
+const pendingIdbTimers = new Map();
 
 function readJson(key, fallback) {
   try {
@@ -35,6 +41,14 @@ function writeJson(key, value) {
 function mirrorLargeJsonToLocalStorage(key, value) {
   if (typeof localStorage === "undefined") return;
   try {
+    const isArr = Array.isArray(value);
+    const count = isArr ? value.length : value && typeof value === "object" ? Object.keys(value).length : 0;
+    const maxItems = isArr ? LOCALSTORAGE_MIRROR_MAX_WORKS : LOCALSTORAGE_MIRROR_MAX_PROGRESS;
+    if (count > maxItems) {
+      // Fast-path: skip expensive JSON.stringify when entry count guarantees exceeding mirror budget.
+      localStorage.removeItem(key);
+      return;
+    }
     const serialized = JSON.stringify(value);
     if (serialized.length <= LOCALSTORAGE_MIRROR_MAX_CHARS) {
       localStorage.setItem(key, serialized);
@@ -52,13 +66,40 @@ function mirrorLargeJsonToLocalStorage(key, value) {
   }
 }
 
-function cloneValue(val, fallback) {
-  if (val === null || val === undefined) return fallback;
-  try {
-    return typeof structuredClone === "function" ? structuredClone(val) : JSON.parse(JSON.stringify(val));
-  } catch {
-    return fallback;
+function scheduleLargePersist(key, value, itemCount) {
+  if (itemCount <= DEFERRED_MIRROR_ITEM_THRESHOLD) {
+    mirrorLargeJsonToLocalStorage(key, value);
+    void putProfileDataRecord(key, value).catch(() => {});
+    return;
   }
+  const prevMirror = pendingMirrorTimers.get(key);
+  if (prevMirror) clearTimeout(prevMirror);
+  pendingMirrorTimers.set(
+    key,
+    setTimeout(() => {
+      pendingMirrorTimers.delete(key);
+      const latest = profileDataCache.get(key);
+      if (latest !== undefined) mirrorLargeJsonToLocalStorage(key, latest);
+    }, 0),
+  );
+
+  const prevIdb = pendingIdbTimers.get(key);
+  if (prevIdb) clearTimeout(prevIdb);
+  pendingIdbTimers.set(
+    key,
+    setTimeout(() => {
+      pendingIdbTimers.delete(key);
+      const latest = profileDataCache.get(key);
+      if (latest !== undefined) void putProfileDataRecord(key, latest).catch(() => {});
+    }, 50),
+  );
+}
+
+function shallowContainerCopy(val, fallback) {
+  if (val === null || val === undefined) return fallback;
+  if (Array.isArray(val)) return val.slice();
+  if (typeof val === "object") return { ...val };
+  return fallback;
 }
 
 function libraryKey(profileId) {
@@ -83,38 +124,31 @@ export async function hydrateProfileDataFromIdb(profileId) {
       getProfileDataRecord(progK).catch(() => null),
     ]);
 
-    const legacyLib = readJson(libK, null);
-    if (idbLib && Array.isArray(idbLib.value)) {
-      if (idbLib.value.length === 0 && Array.isArray(legacyLib) && legacyLib.length > 0) {
-        profileDataCache.set(libK, cloneValue(legacyLib, []));
+    if (idbLib && Array.isArray(idbLib.value) && idbLib.value.length > 0) {
+      profileDataCache.set(libK, idbLib.value);
+    } else {
+      const legacyLib = readJson(libK, null);
+      if (Array.isArray(legacyLib) && legacyLib.length > 0) {
+        profileDataCache.set(libK, legacyLib);
         void putProfileDataRecord(libK, legacyLib).catch(() => {});
-      } else {
-        profileDataCache.set(libK, cloneValue(idbLib.value, []));
-      }
-    } else if (Array.isArray(legacyLib)) {
-      profileDataCache.set(libK, cloneValue(legacyLib, []));
-      if (legacyLib.length > 0) {
-        void putProfileDataRecord(libK, legacyLib).catch(() => {});
+      } else if (idbLib && Array.isArray(idbLib.value)) {
+        profileDataCache.set(libK, idbLib.value);
       }
     }
 
-    const legacyProg = readJson(progK, null);
-    if (idbProg && idbProg.value && typeof idbProg.value === "object" && !Array.isArray(idbProg.value)) {
-      const idbCount = Object.keys(idbProg.value).length;
-      const legacyCount =
-        legacyProg && typeof legacyProg === "object" && !Array.isArray(legacyProg)
-          ? Object.keys(legacyProg).length
-          : 0;
-      if (idbCount === 0 && legacyCount > 0) {
-        profileDataCache.set(progK, cloneValue(legacyProg, {}));
-        void putProfileDataRecord(progK, legacyProg).catch(() => {});
-      } else {
-        profileDataCache.set(progK, cloneValue(idbProg.value, {}));
-      }
-    } else if (legacyProg && typeof legacyProg === "object" && !Array.isArray(legacyProg)) {
-      profileDataCache.set(progK, cloneValue(legacyProg, {}));
-      if (Object.keys(legacyProg).length > 0) {
-        void putProfileDataRecord(progK, legacyProg).catch(() => {});
+    const idbProgValid = idbProg && idbProg.value && typeof idbProg.value === "object" && !Array.isArray(idbProg.value);
+    const idbProgCount = idbProgValid ? Object.keys(idbProg.value).length : 0;
+    if (idbProgValid && idbProgCount > 0) {
+      profileDataCache.set(progK, idbProg.value);
+    } else {
+      const legacyProg = readJson(progK, null);
+      if (legacyProg && typeof legacyProg === "object" && !Array.isArray(legacyProg)) {
+        profileDataCache.set(progK, legacyProg);
+        if (Object.keys(legacyProg).length > 0) {
+          void putProfileDataRecord(progK, legacyProg).catch(() => {});
+        }
+      } else if (idbProgValid) {
+        profileDataCache.set(progK, idbProg.value);
       }
     }
 
@@ -129,12 +163,26 @@ export function clearProfileDataMemoryCache(profileId = null) {
   if (!profileId) {
     profileDataCache.clear();
     hydratedProfiles.clear();
+    for (const t of pendingMirrorTimers.values()) clearTimeout(t);
+    for (const t of pendingIdbTimers.values()) clearTimeout(t);
+    pendingMirrorTimers.clear();
+    pendingIdbTimers.clear();
     return;
   }
   const pid = String(profileId);
-  profileDataCache.delete(libraryKey(pid));
-  profileDataCache.delete(progressKey(pid));
+  const libK = libraryKey(pid);
+  const progK = progressKey(pid);
+  profileDataCache.delete(libK);
+  profileDataCache.delete(progK);
   hydratedProfiles.delete(pid);
+  for (const k of [libK, progK]) {
+    const tm = pendingMirrorTimers.get(k);
+    if (tm) clearTimeout(tm);
+    pendingMirrorTimers.delete(k);
+    const ti = pendingIdbTimers.get(k);
+    if (ti) clearTimeout(ti);
+    pendingIdbTimers.delete(k);
+  }
 }
 
 export function getOrCreateDeviceId() {
@@ -164,41 +212,58 @@ export function saveRegistry(registry) {
   writeJson(REGISTRY_KEY, registry);
 }
 
-export function loadProfileLibrary(profileId) {
+/**
+ * O(1) read-only view of the cached profile library (do not mutate the returned array).
+ */
+export function peekProfileLibrary(profileId) {
   const key = libraryKey(profileId);
   if (profileDataCache.has(key)) {
-    return cloneValue(profileDataCache.get(key), []);
+    return profileDataCache.get(key);
   }
   const legacy = readJson(key, []);
-  return Array.isArray(legacy) ? legacy : [];
+  const safe = Array.isArray(legacy) ? legacy : [];
+  if (safe.length > 0) profileDataCache.set(key, safe);
+  return safe;
+}
+
+export function loadProfileLibrary(profileId) {
+  return shallowContainerCopy(peekProfileLibrary(profileId), []);
 }
 
 export function saveProfileLibrary(profileId, works) {
   const key = libraryKey(profileId);
-  const safeWorks = Array.isArray(works) ? cloneValue(works, []) : [];
+  const safeWorks = Array.isArray(works) ? works.slice() : [];
   profileDataCache.set(key, safeWorks);
-  mirrorLargeJsonToLocalStorage(key, safeWorks);
-  void putProfileDataRecord(key, safeWorks).catch(() => {});
+  scheduleLargePersist(key, safeWorks, safeWorks.length);
+}
+
+/**
+ * O(1) read-only view of the cached profile progress map (do not mutate the returned object).
+ * Preserving object identity allows WeakMap-indexed progress summaries to stay warm across renders.
+ */
+export function peekProfileProgress(profileId) {
+  const key = progressKey(profileId);
+  if (profileDataCache.has(key)) {
+    return profileDataCache.get(key);
+  }
+  const legacy = readJson(key, {});
+  const safe = legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy : {};
+  if (Object.keys(safe).length > 0) profileDataCache.set(key, safe);
+  return safe;
 }
 
 export function loadProfileProgress(profileId) {
-  const key = progressKey(profileId);
-  if (profileDataCache.has(key)) {
-    return cloneValue(profileDataCache.get(key), {});
-  }
-  const legacy = readJson(key, {});
-  return legacy && typeof legacy === "object" && !Array.isArray(legacy) ? legacy : {};
+  return shallowContainerCopy(peekProfileProgress(profileId), {});
 }
 
 export function saveProfileProgress(profileId, progressMap) {
   const key = progressKey(profileId);
   const safeProgress =
     progressMap && typeof progressMap === "object" && !Array.isArray(progressMap)
-      ? cloneValue(progressMap, {})
+      ? { ...progressMap }
       : {};
   profileDataCache.set(key, safeProgress);
-  mirrorLargeJsonToLocalStorage(key, safeProgress);
-  void putProfileDataRecord(key, safeProgress).catch(() => {});
+  scheduleLargePersist(key, safeProgress, Object.keys(safeProgress).length);
 }
 
 export function loadProfileWorkEvents(profileId) {

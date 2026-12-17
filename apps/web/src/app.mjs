@@ -15,7 +15,7 @@ import {
   saveOnboardingSeen,
   loadRegistry,
   saveRegistry,
-  loadProfileLibrary,
+  peekProfileLibrary,
   saveProfileLibrary,
   loadProfileProgress,
   saveProfileProgress,
@@ -340,8 +340,15 @@ function switchView(rawViewId) {
   if (tools) tools.hidden = viewId !== "library";
 
   renderTopbarSubtitle();
-  if (viewId === "home") renderHome();
-  else if (viewId === "search") renderSearchView();
+  if (viewId === "home") {
+    state.homeDirty = false;
+    renderHome();
+  } else if (viewId === "library") {
+    if (state.libraryDirty) {
+      state.libraryDirty = false;
+      renderLibrary();
+    }
+  } else if (viewId === "search") renderSearchView();
   else if (viewId === "browse") {
     renderBrowseSummary();
     if (typeof appCtx !== "undefined") appCtx?.plugins?.maybeAutoLoadBrowseFeed?.();
@@ -353,7 +360,7 @@ function getActiveProfile() {
 }
 
 function getLibrary() {
-  return loadProfileLibrary(getActiveProfile().profileId);
+  return peekProfileLibrary(getActiveProfile().profileId);
 }
 
 function setLibrary(works) {

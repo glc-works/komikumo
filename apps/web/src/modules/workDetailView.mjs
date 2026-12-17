@@ -1,4 +1,4 @@
-import { loadProfileInstalledPlugins, loadProfileProgress } from "../store.mjs";
+import { loadProfileInstalledPlugins, peekProfileProgress } from "../store.mjs";
 import {
   detectDeviceDownloadRecommendation,
   escapeHtml,
@@ -70,7 +70,7 @@ export function createWorkDetailView(ctx) {
     if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
 
     const profileId = getActiveProfile().profileId;
-    const rawProgress = loadProfileProgress(profileId);
+    const rawProgress = peekProfileProgress(profileId);
     const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
     const summary = getWorkProgressSummary(work, progressMap);
 

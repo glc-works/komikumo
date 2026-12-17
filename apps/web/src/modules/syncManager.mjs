@@ -1637,7 +1637,8 @@ export function createSyncManager(ctx) {
       }
       lastPullAtMs = Date.now();
       setAutoSyncPhase("synced", activeCfg);
-      ctx.social?.scheduleLibraryCatalogContribution?.(2500);
+      // Let the freshly synced UI settle and scroll smoothly before starting background catalog normalization.
+      ctx.social?.scheduleLibraryCatalogContribution?.(added > 20 ? 8000 : 3000);
       if (
         added > 0 ||
         removedCount > 0 ||
@@ -1648,8 +1649,20 @@ export function createSyncManager(ctx) {
         historyMerged > 0 ||
         tracksMerged > 0
       ) {
-        renderLibrary();
-        if (typeof renderHome === "function") renderHome();
+        // Yield a frame before painting so the sync toast and status bar update smoothly.
+        await new Promise((r) => setTimeout(r, 0));
+        if (state.activeView === "library") {
+          state.libraryDirty = false;
+          renderLibrary();
+        } else {
+          state.libraryDirty = true;
+        }
+        if (state.activeView === "home" && typeof renderHome === "function") {
+          state.homeDirty = false;
+          renderHome();
+        } else {
+          state.homeDirty = true;
+        }
         if (typeof renderStatusFooter === "function") renderStatusFooter();
       }
       if (reposChanged || activeExtensionStores.length > 0) {

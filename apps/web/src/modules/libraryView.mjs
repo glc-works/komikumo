@@ -1,6 +1,6 @@
 import { computeGridWindow } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
-import { loadProfileCategories, loadProfileProgress } from "../store.mjs";
+import { loadProfileCategories, peekProfileProgress } from "../store.mjs";
 import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
@@ -114,7 +114,7 @@ export function createLibraryView(ctx) {
 
   function renderLibrary() {
     const works = getLibrary();
-    const progressList = loadProfileProgress(getActiveProfile().profileId);
+    const progressList = peekProfileProgress(getActiveProfile().profileId);
     const q = state.searchQuery.trim();
     const catalog = buildTagCatalog(works);
 
@@ -441,9 +441,19 @@ export function createLibraryView(ctx) {
           return;
         }
         if (state.selectionMode) {
-          if (state.selectedWorkIds.has(work.workId)) state.selectedWorkIds.delete(work.workId);
-          else state.selectedWorkIds.add(work.workId);
-          renderLibrary();
+          const isNowSelected = !state.selectedWorkIds.has(work.workId);
+          if (isNowSelected) state.selectedWorkIds.add(work.workId);
+          else state.selectedWorkIds.delete(work.workId);
+          card.classList.toggle("bulk-selected", isNowSelected);
+          card.setAttribute("aria-selected", String(isNowSelected));
+          const checkBadge = card.querySelector(".work-select-check");
+          if (checkBadge) {
+            checkBadge.classList.toggle("checked", isNowSelected);
+            checkBadge.textContent = isNowSelected ? "✓" : "";
+          }
+          if ($("bulk-selected-count")) {
+            $("bulk-selected-count").textContent = `${state.selectedWorkIds.size} selected`;
+          }
           return;
         }
         state.selectedWorkId = work.workId;
@@ -469,7 +479,7 @@ export function createLibraryView(ctx) {
         const win = computeGridWindow({
           totalItems: filtered.length,
           renderedCount,
-          batchSize: 96,
+          batchSize: 36,
         });
         if (win.end <= win.start) return;
         const frag = document.createDocumentFragment();
