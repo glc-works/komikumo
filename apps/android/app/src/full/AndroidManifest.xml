@@ -2,10 +2,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Full sideload flavor only: allows detecting already-installed shared Tachiyomi/Mihon extensions.
-         Private installs under app filesDir/exts/ do not require REQUEST_INSTALL_PACKAGES. -->
+    <!-- Full sideload flavor only: allows detecting already-installed shared Tachiyomi/Mihon extensions
+         and launching Android's package installer for in-app MSync APK updates.
+         Never included in the Play Store flavor. -->
     <uses-permission
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_file_paths" />
+        </provider>
+    </application>
 
 </manifest>

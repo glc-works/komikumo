@@ -37,11 +37,172 @@ import {
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
+import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { triggerHaptic } from "./haptics.mjs";
 import { createUpdateCircuitBreaker } from "./updateDiagnostics.mjs";
+
+const SMART_UPDATE_SKIP_COMPLETED_KEY = "msync.v1.smartUpdateSkipCompleted";
+
+export function isSmartUpdateSkipCompletedEnabled() {
+  try {
+    if (typeof localStorage === "undefined") return true;
+    const raw = localStorage.getItem(SMART_UPDATE_SKIP_COMPLETED_KEY);
+    if (raw === null) return true;
+    return raw !== "false" && raw !== "0";
+  } catch {
+    return true;
+  }
+}
+
+export function setSmartUpdateSkipCompletedEnabled(enabled) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(SMART_UPDATE_SKIP_COMPLETED_KEY, enabled ? "true" : "false");
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function compareVersionStrings(a = "", b = "") {
+  const pa = String(a || "").replace(/^v/i, "").split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split("-")[0].split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va !== vb) return va > vb ? 1 : -1;
+  }
+  return 0;
+}
+
+/**
+ * Pure detector: compares installed Portable Plugins against saved repo indexes
+ * and returns plugins with a newer semver version or updated verified SHA-256 bundle.
+ */
+export function findAvailablePortablePluginUpdates(installedPlugins = [], savedRepos = []) {
+  const entryByPluginId = new Map();
+  for (const repo of savedRepos || []) {
+    const repoUrl = String(repo?.indexUrl || "").trim();
+    for (const entry of repo?.plugins || []) {
+      const pid = String(entry?.manifest?.pluginId || "").trim();
+      if (!pid) continue;
+      const prev = entryByPluginId.get(pid);
+      const nextVer = String(entry?.manifest?.version || "0.0.0");
+      if (!prev || compareVersionStrings(nextVer, prev.entry?.manifest?.version || "0.0.0") > 0) {
+        entryByPluginId.set(pid, { entry, repoIndexUrl: repoUrl });
+      }
+    }
+  }
+
+  const updates = [];
+  for (const rec of installedPlugins || []) {
+    const pid = String(rec?.manifest?.pluginId || "").trim();
+    if (!pid) continue;
+    const match = entryByPluginId.get(pid);
+    if (!match) continue;
+    const curVer = String(rec?.manifest?.version || "0.0.0");
+    const nextVer = String(match.entry?.manifest?.version || "0.0.0");
+    const curHash = String(rec?.sha256Hex || "").toLowerCase();
+    const nextHash = String(match.entry?.sha256Hex || "").toLowerCase();
+    const verNewer = compareVersionStrings(nextVer, curVer) > 0;
+    const hashChanged = Boolean(curHash && nextHash && curHash !== nextHash && compareVersionStrings(nextVer, curVer) >= 0);
+    if (verNewer || hashChanged) {
+      updates.push({
+        pluginId: pid,
+        name: String(match.entry?.manifest?.name || rec?.manifest?.name || pid),
+        currentVersion: curVer,
+        latestVersion: nextVer,
+        repoIndexUrl: match.repoIndexUrl,
+        entry: match.entry,
+      });
+    }
+  }
+  return updates;
+}
+
+/**
+ * Pure selector for chapter update checks:
+ * - Supports Portable Plugins, MSync Creators, Suwayomi/Komga, explicit `android_apk`,
+ *   AND Mihon Sync bindings with numeric `sourceId` (even when `provider` is omitted)
+ *   whenever the matching APK extension is installed on the device.
+ * - Supports Smart Update filtering (`skipCompleted`).
+ */
+export function selectChapterUpdateCandidates({
+  works = [],
+  installedPlugins = [],
+  installedApkSources = [],
+  providerConfig = null,
+  progressMap = {},
+  skipCompleted = true,
+  onlyWorkIds = null,
+  maxWorks = 50,
+} = {}) {
+  const filterSet = Array.isArray(onlyWorkIds) && onlyWorkIds.length ? new Set(onlyWorkIds) : null;
+  const pluginIds = new Set(
+    (installedPlugins || []).map((r) => String(r?.manifest?.pluginId || r?.pluginId || "").trim()).filter(Boolean),
+  );
+  const apkSourceIds = new Set(
+    (installedApkSources || []).map((s) => String(s?.sourceId ?? s?.id ?? "").trim()).filter((id) => id && id !== "0"),
+  );
+  const provUrl = String(providerConfig?.baseUrl || "").trim();
+  const hasServer = Boolean(provUrl && provUrl !== "http://127.0.0.1:4567");
+
+  const candidates = [];
+  let skippedCompletedCount = 0;
+
+  for (const w of works || []) {
+    if (filterSet && !filterSet.has(w.workId)) continue;
+
+    let chosenBinding = null;
+    let resolvedType = "";
+    for (const b of w.sourceBindings || []) {
+      if (!b || typeof b !== "object") continue;
+      if (b.provider === "msync_plugin" && b.pluginId && pluginIds.has(String(b.pluginId))) {
+        chosenBinding = b;
+        resolvedType = "msync_plugin";
+        break;
+      }
+      const sidNum = Number(b.sourceId);
+      const sidStr = Number.isFinite(sidNum) && sidNum > 0 ? String(Math.trunc(sidNum)) : "";
+      if ((b.provider === "android_apk" || (!b.provider && sidStr)) && sidStr && apkSourceIds.has(sidStr)) {
+        chosenBinding = { ...b, provider: "android_apk", sourceId: sidStr };
+        resolvedType = "android_apk";
+        break;
+      }
+      if (b.provider === "msync_creator") {
+        chosenBinding = b;
+        resolvedType = "msync_creator";
+        break;
+      }
+      if ((b.provider === "suwayomi" || b.provider === "komga") && hasServer) {
+        chosenBinding = b;
+        resolvedType = b.provider;
+        break;
+      }
+    }
+    if (!chosenBinding) continue;
+
+    if (skipCompleted && !filterSet) {
+      const pubStatus = String(w.publicationStatus || w.status || "").toLowerCase();
+      const summary = getWorkProgressSummary(w, progressMap);
+      if (pubStatus === "completed" && summary.unreadCount === 0 && summary.readCount > 0) {
+        skippedCompletedCount += 1;
+        continue;
+      }
+    }
+
+    candidates.push({ work: w, binding: chosenBinding, resolvedType });
+    if (candidates.length >= maxWorks) break;
+  }
+
+  return { candidates, skippedCompletedCount };
+}
 
 export function createPluginsManager(ctx) {
   const updateBreaker = createUpdateCircuitBreaker({ failureThreshold: 3, cooldownMs: 10 * 60 * 1000 });
   let lastFailedUpdateWorkIds = [];
+  let chapterUpdateInFlight = false;
+  let chapterUpdateCancelled = false;
   const {
     state,
     $,
@@ -1006,6 +1167,51 @@ export function createPluginsManager(ctx) {
     if (emptyGuide) emptyGuide.hidden = installed.length > 0;
     if (repoPanel) repoPanel.hidden = installed.length === 0 && repos.length === 0;
 
+    const updatesBannerEl = $("plugin-updates-banner");
+    if (updatesBannerEl) {
+      const availableUpdates = findAvailablePortablePluginUpdates(installed, repos);
+      if (availableUpdates.length === 0) {
+        updatesBannerEl.hidden = true;
+        updatesBannerEl.innerHTML = "";
+      } else {
+        updatesBannerEl.hidden = false;
+        const names = availableUpdates
+          .slice(0, 3)
+          .map((u) => `${u.name} (v${u.currentVersion} → v${u.latestVersion})`)
+          .join(", ");
+        updatesBannerEl.innerHTML = `
+          <div style="min-width:0; flex:1 1 180px;">
+            <div style="font-weight:700; font-size:13px;">${availableUpdates.length} plugin ${availableUpdates.length === 1 ? "update" : "updates"} available</div>
+            <div class="muted" style="font-size:12px;">${escapeHtml(names)}${availableUpdates.length > 3 ? ` +${availableUpdates.length - 3} more` : ""}</div>
+          </div>
+          <button class="btn btn-primary btn-sm" type="button" data-plugin-update-all="1">Update All (${availableUpdates.length})</button>
+        `;
+        updatesBannerEl.querySelector("[data-plugin-update-all]")?.addEventListener("click", async (ev) => {
+          const btn = ev.currentTarget;
+          btn.disabled = true;
+          triggerHaptic("light");
+          let updatedOk = 0;
+          for (let i = 0; i < availableUpdates.length; i += 1) {
+            const u = availableUpdates[i];
+            btn.textContent = `Updating ${i + 1} / ${availableUpdates.length}…`;
+            try {
+              await installPluginFromRepoEntry(u.entry, { repoIndexUrl: u.repoIndexUrl, silent: true });
+              updatedOk += 1;
+            } catch {
+              // continue remaining plugin updates
+            }
+          }
+          renderPortablePluginsPanel();
+          triggerHaptic(updatedOk > 0 ? "confirm" : "reject");
+          showToast(
+            updatedOk > 0
+              ? `Updated ${updatedOk} portable plugin(s)!`
+              : "Could not update portable plugins right now.",
+          );
+        });
+      }
+    }
+
     installedListEl.innerHTML = "";
     const prevSelected = selectEl.value;
     selectEl.innerHTML = "";
@@ -1550,48 +1756,79 @@ export function createPluginsManager(ctx) {
    * records newly discovered unread chapters in profile progress so Home -> Updates reflects them,
    * and optionally dispatches an opt-in browser Notification.
    */
-  async function checkOnlineChapterUpdates({ silent = false, maxWorks = 12, onlyWorkIds = null } = {}) {
+  async function checkOnlineChapterUpdates({ silent = false, maxWorks = 50, onlyWorkIds = null } = {}) {
     if (!state.bridge) return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
+    if (chapterUpdateInFlight) {
+      if (!silent) showToast("Chapter update check is already running…");
+      return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
+    }
     const profileId = getActiveProfile().profileId;
     const works = getLibrary();
     const filterSet = Array.isArray(onlyWorkIds) && onlyWorkIds.length ? new Set(onlyWorkIds) : null;
     if (filterSet) {
       updateBreaker.reset();
     }
-    const candidates = works
-      .filter((w) => !filterSet || filterSet.has(w.workId))
-      .map((w) => {
-        const binding = (w.sourceBindings || []).find(
-          (b) =>
-            b.provider === "msync_plugin" ||
-            b.provider === "suwayomi" ||
-            b.provider === "komga" ||
-            b.provider === "msync_creator" ||
-            b.provider === "android_apk",
-        );
-        return binding ? { work: w, binding } : null;
-      })
-      .filter(Boolean)
-      .slice(0, maxWorks);
-
-    if (candidates.length === 0) {
-      if (!silent) showToast("No online-linked titles to check yet.");
-      return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
-    }
-    if (!silent) showToast(`Checking ${candidates.length} online title(s) for new chapters…`);
 
     const progressMap = loadProfileProgress(profileId);
+    const installedPlugins = getInstalledPluginsList(profileId);
+    const installedApkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
+    const providerConfig = loadProviderConfig();
+    const skipCompleted = isSmartUpdateSkipCompletedEnabled();
+
+    const { candidates, skippedCompletedCount } = selectChapterUpdateCandidates({
+      works,
+      installedPlugins,
+      installedApkSources,
+      providerConfig,
+      progressMap,
+      skipCompleted,
+      onlyWorkIds,
+      maxWorks,
+    });
+
+    if (candidates.length === 0) {
+      if (!silent) {
+        showToast(
+          skippedCompletedCount > 0
+            ? `All ${skippedCompletedCount} completed title(s) skipped by Smart Update.`
+            : "No active online sources found — use Restore / Migrate Sources first.",
+        );
+      }
+      return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
+    }
+
+    chapterUpdateInFlight = true;
+    chapterUpdateCancelled = false;
+    const progWrap = $("home-update-progress-wrap");
+    const progFill = $("home-update-progress-fill");
+    const progLabel = $("home-update-progress-label");
+    const showProgress = !silent && Boolean(progWrap);
+    const updateProgressUi = (doneCount, currentTitle = "") => {
+      if (!showProgress) return;
+      progWrap.hidden = false;
+      const pct = Math.max(4, Math.min(100, Math.round((doneCount / candidates.length) * 100)));
+      if (progFill) progFill.style.width = `${pct}%`;
+      if (progLabel) {
+        progLabel.textContent = currentTitle
+          ? `Checking ${doneCount} / ${candidates.length} · ${currentTitle}`
+          : `Checking ${doneCount} / ${candidates.length} title(s)…`;
+      }
+    };
+    updateProgressUi(0, candidates[0]?.work?.canonicalTitle || "");
+
     const dlPrefs = ctx.downloads?.getDownloadPrefs?.(profileId);
     const autoDownload = Boolean(dlPrefs?.autoDownloadNewChapters);
     const rawHttp = getRuntimeHttpFetch();
     let checked = 0;
+    let processed = 0;
     let newChapters = 0;
     const autoDownloadQueue = [];
     const updatedTitles = [];
     const failures = [];
     let skippedByBreaker = 0;
 
-    for (const { work, binding } of candidates) {
+    const processCandidate = async ({ work, binding, resolvedType }) => {
+      if (chapterUpdateCancelled) return;
       const sourceKey = String(binding.pluginId || binding.sourceId || binding.provider || "source");
       if (!updateBreaker.canAttempt(sourceKey)) {
         skippedByBreaker += 1;
@@ -1602,25 +1839,28 @@ export function createPluginsManager(ctx) {
           kind: "circuit_open",
           label: "Paused (Circuit Open)",
         });
-        continue;
+        processed += 1;
+        updateProgressUi(processed, work.canonicalTitle);
+        return;
       }
       try {
-        const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
+        const { type: cfgType, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
+        const type = resolvedType || cfgType;
         let pluginRec = null;
         let chapters = [];
         if (type === "msync_creator") {
           const slugOrId = binding.slug || binding.seriesId || binding.mangaId || binding.url;
-          if (!slugOrId) continue;
+          if (!slugOrId) return;
           chapters = await ctx.creators.fetchCreatorChapters(slugOrId, binding.baseUrl || baseUrl);
         } else if (type === "android_apk") {
           const mangaUrl = binding.mangaId || binding.url;
-          if (!mangaUrl || !binding.sourceId || !ctx.apkExt?.fetchApkChapters) continue;
+          if (!mangaUrl || !binding.sourceId || !ctx.apkExt?.fetchApkChapters) return;
           chapters = await ctx.apkExt.fetchApkChapters(binding.sourceId, mangaUrl, work.canonicalTitle);
         } else if (type === "msync_plugin") {
           pluginRec = getInstalledPluginRecord(binding.pluginId);
-          if (!pluginRec) continue;
+          if (!pluginRec) return;
           const mangaId = binding.mangaId || binding.url;
-          if (!mangaId) continue;
+          if (!mangaId) return;
           chapters = await new SourcePluginClient({
             bridge: state.bridge,
             httpFetch: getPluginFetchFor(pluginRec),
@@ -1631,17 +1871,17 @@ export function createPluginsManager(ctx) {
           });
         } else if (type === "komga" && baseUrl) {
           const seriesId = binding.seriesId || binding.url;
-          if (!seriesId) continue;
+          if (!seriesId) return;
           chapters = await new KomgaProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listBooks(seriesId);
         } else if (type === "suwayomi" && baseUrl) {
           const mangaId =
             binding.mangaId ||
             (typeof binding.url === "string" && binding.url.match(/\/manga\/(\d+)/)?.[1]) ||
             null;
-          if (!mangaId) continue;
+          if (!mangaId) return;
           chapters = await new SuwayomiProvider({ baseUrl, authHeader, httpFetch: rawHttp }).listChapters(mangaId);
         } else {
-          continue;
+          return;
         }
         updateBreaker.recordSuccess(sourceKey);
         checked += 1;
@@ -1696,7 +1936,27 @@ export function createPluginsManager(ctx) {
           kind: diag.kind,
           label: diag.tripped ? `${diag.label} · Breaker tripped` : diag.label,
         });
+      } finally {
+        processed += 1;
+        updateProgressUi(processed, work.canonicalTitle);
       }
+    };
+
+    try {
+      // Bounded concurrency (3 workers) speeds up large library checks without tripping source rate limits.
+      const CONCURRENCY = 3;
+      let cursor = 0;
+      const worker = async () => {
+        while (!chapterUpdateCancelled && cursor < candidates.length) {
+          const idx = cursor;
+          cursor += 1;
+          await processCandidate(candidates[idx]);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, () => worker()));
+    } finally {
+      chapterUpdateInFlight = false;
+      if (progWrap) progWrap.hidden = true;
     }
 
     lastFailedUpdateWorkIds = failures.map((f) => f.workId);
@@ -1725,7 +1985,8 @@ export function createPluginsManager(ctx) {
 
     if (newChapters > 0) {
       saveProfileProgress(profileId, progressMap);
-      renderLibrary();
+      if (state.activeView === "library") renderLibrary();
+      else state.libraryDirty = true;
       ctx.renderHome?.();
       if (autoDownloadQueue.length > 0) {
         ctx.downloads?.enqueueBulkChapters?.(autoDownloadQueue);
@@ -1733,6 +1994,7 @@ export function createPluginsManager(ctx) {
       const summary = `${newChapters} new chapter(s) across ${updatedTitles.length} title(s)${
         autoDownloadQueue.length > 0 ? ` · auto-downloading ${autoDownloadQueue.length}` : ""
       }`;
+      triggerHaptic("confirm");
       showToast(summary);
       if (alertCfg.enabled) {
         const body = updatedTitles
@@ -1761,13 +2023,17 @@ export function createPluginsManager(ctx) {
         }
       }
     } else if (!silent) {
+      triggerHaptic(failures.length > 0 ? "reject" : "confirm");
+      const skipSuffix = skippedCompletedCount > 0 ? ` · ${skippedCompletedCount} completed skipped` : "";
       showToast(
-        failures.length > 0
-          ? `Checked ${checked} title(s) · ${failures.length} failed`
-          : `Checked ${checked} title(s) — up to date`,
+        chapterUpdateCancelled
+          ? `Stopped after checking ${checked} title(s)`
+          : failures.length > 0
+            ? `Checked ${checked} title(s) · ${failures.length} failed`
+            : `Checked ${checked} title(s) — up to date${skipSuffix}`,
       );
     }
-    return { checked, newChapters, updatedTitles, failures };
+    return { checked, newChapters, updatedTitles, failures, skippedCompletedCount };
   }
 
   async function retryFailedChapterUpdates() {
@@ -1969,6 +2235,30 @@ export function createPluginsManager(ctx) {
       $("modal-plugin-auth")?.classList.remove("open");
       renderPortablePluginsPanel();
       showToast(`Signed out of "${activeAuthPluginRec.manifest.name}"`);
+    });
+
+    const smartToggleBtn = $("btn-home-smart-update-toggle");
+    const syncSmartToggleUi = () => {
+      if (!smartToggleBtn) return;
+      const on = isSmartUpdateSkipCompletedEnabled();
+      smartToggleBtn.classList.toggle("selected", on);
+      smartToggleBtn.textContent = on ? "Smart: Skip Done" : "Check All";
+    };
+    syncSmartToggleUi();
+    smartToggleBtn?.addEventListener("click", () => {
+      const next = !isSmartUpdateSkipCompletedEnabled();
+      setSmartUpdateSkipCompletedEnabled(next);
+      syncSmartToggleUi();
+      triggerHaptic("tick");
+      showToast(next ? "Smart Update: skipping completed titles" : "Smart Update off: checking all titles");
+    });
+
+    $("btn-home-update-cancel")?.addEventListener("click", () => {
+      chapterUpdateCancelled = true;
+      triggerHaptic("tick");
+      if ($("home-update-progress-label")) {
+        $("home-update-progress-label").textContent = "Stopping…";
+      }
     });
   }
 

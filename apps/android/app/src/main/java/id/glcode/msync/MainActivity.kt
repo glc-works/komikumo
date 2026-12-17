@@ -42,11 +42,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import id.glcode.msync.bridge.ApkExtensionHost
+import id.glcode.msync.bridge.AppSelfUpdater
 import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeHttpClient
 import id.glcode.msync.bridge.NotificationHelper
 import id.glcode.msync.bridge.PlatformApkExtensionHost
+import id.glcode.msync.bridge.PlatformAppSelfUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,6 +77,7 @@ class MainActivity : ComponentActivity() {
         )
     }
     private val apkExtHost: ApkExtensionHost by lazy { PlatformApkExtensionHost(this, nativeHttp) }
+    private val selfUpdater: AppSelfUpdater by lazy { PlatformAppSelfUpdater(this) }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportBytes: ByteArray? = null
@@ -659,6 +662,38 @@ class MainActivity : ComponentActivity() {
                     });",
                     null,
                 )
+            }
+        }
+
+        @JavascriptInterface
+        fun canInstallInAppUpdate(): Boolean = selfUpdater.isSupported
+
+        @JavascriptInterface
+        fun startInAppUpdate(downloadUrl: String, versionTag: String) {
+            if (!selfUpdater.isSupported) {
+                runOnUiThread { openExternalUri(downloadUrl) }
+                return
+            }
+            lifecycleScope.launch {
+                selfUpdater.downloadAndInstall(downloadUrl, versionTag) { phase, done, total, message ->
+                    if (isDestroyed || isFinishing || !::webView.isInitialized) return@downloadAndInstall
+                    val json = JSONObject().apply {
+                        put("phase", phase)
+                        put("downloadedBytes", done)
+                        put("totalBytes", total)
+                        put("message", message)
+                    }.toString()
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+                            webView.evaluateJavascript(
+                                "window.__MSYNC_ANDROID_APP_UPDATE_PROGRESS__ && window.__MSYNC_ANDROID_APP_UPDATE_PROGRESS__(${
+                                    JSONObject.quote(json)
+                                });",
+                                null,
+                            )
+                        }
+                    }
+                }
             }
         }
 

@@ -403,7 +403,7 @@ export function createSourceAssistant(ctx) {
       // Import synced/extra repos into native APK host & collect all saved repos
       let activeRepos = [];
       try {
-        const listRes = await invokeAndroidApkExt("listInstalled", {});
+        const listRes = await invokeAndroidApkExt("listRepos", {});
         if (Array.isArray(listRes?.repos)) {
           for (const r of listRes.repos) repoUrls.add(String(r).trim());
         }
@@ -494,13 +494,14 @@ export function createSourceAssistant(ctx) {
           `Installing ${ext.name} (${i + 1} / ${queue.length})…`,
         );
         try {
-          await invokeAndroidApkExt("installFromRepo", {
-            apkUrl: ext.apkUrl,
-            pkgName: ext.pkg,
-            name: ext.name,
-            versionName: ext.version,
-            nsfw: Boolean(ext.nsfw),
-          });
+          await invokeAndroidApkExt(
+            "installPrivate",
+            {
+              apkUrl: ext.apkUrl,
+              pkgName: ext.pkg,
+            },
+            120000,
+          );
           installedOk += 1;
         } catch {
           // continue installing remaining extensions

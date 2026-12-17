@@ -125,6 +125,7 @@
 
             <!-- Populated Home Hub -->
             <div class="home-dashboard" id="home-dashboard" hidden>
+              <div class="source-assistant-banner" id="home-app-update-banner" hidden></div>
               <div class="source-assistant-banner" id="home-source-assistant-banner" hidden></div>
               <!-- 1. Continue Reading Hero -->
               <section class="home-block" id="home-continue-block" aria-label="Continue Reading">
@@ -148,8 +149,18 @@
                       <span class="home-seg-count" id="home-history-count"></span>
                     </button>
                   </div>
-                  <button class="link-btn" id="btn-home-check-updates" type="button" data-i18n="checkUpdates">Check updates</button>
-                  <button class="link-btn" id="btn-home-clear-history" type="button" data-i18n="clearHistory" hidden>Clear history</button>
+                  <div class="row" style="gap:8px; align-items:center;">
+                    <button class="chip" id="btn-home-smart-update-toggle" type="button" style="padding:3px 9px; font-size:11.5px;" title="Skip completed titles during chapter checks">Smart: Skip Done</button>
+                    <button class="link-btn" id="btn-home-check-updates" type="button" data-i18n="checkUpdates">Check updates</button>
+                    <button class="link-btn" id="btn-home-clear-history" type="button" data-i18n="clearHistory" hidden>Clear history</button>
+                  </div>
+                </div>
+                <div id="home-update-progress-wrap" class="panel stack" style="padding:10px 12px; gap:6px; margin-bottom:10px;" hidden>
+                  <div class="row-between" style="gap:8px;">
+                    <span class="muted" id="home-update-progress-label" style="font-size:12px;">Checking chapters…</span>
+                    <button class="btn btn-ghost btn-sm" id="btn-home-update-cancel" type="button">Cancel</button>
+                  </div>
+                  <div class="source-assistant-progress"><div class="source-assistant-progress-fill" id="home-update-progress-fill"></div></div>
                 </div>
                 <div class="update-diag-banner" id="home-update-diagnostics" hidden>
                   <div style="min-width:0; flex:1;" id="home-update-diagnostics-text"></div>
@@ -326,6 +337,7 @@
                   <h2 style="font-size:17px; margin:0;" data-i18n="browseInstalledTitle">Your Comic Sources</h2>
                   <span class="muted" id="plugin-nsfw-badge" style="font-size:12px;"></span>
                 </div>
+                <div class="source-assistant-banner" id="plugin-updates-banner" style="margin-bottom:0;" hidden></div>
                 <div class="profile-list" id="plugin-installed-list"></div>
                 <div class="row" style="gap:8px; flex-wrap:wrap;">
                   <select class="select" id="plugin-active-select" style="flex:0 1 200px;" aria-label="Active comic source">
@@ -369,8 +381,10 @@
                   <div class="row" style="gap:8px; flex-wrap:wrap;">
                     <input class="input" id="apk-ext-repo-url" placeholder="Paste external extension repo index.min.json URL…" style="flex:1 1 220px;" />
                     <button class="btn btn-primary btn-sm" id="btn-apk-repo-add" type="button">+ Add APK Repo</button>
+                    <button class="btn btn-sm" id="btn-apk-ext-check-updates" type="button">Check Updates</button>
                     <button class="btn btn-sm btn-ghost" id="btn-apk-ext-rescan" type="button">Rescan Device</button>
                   </div>
+                  <div class="source-assistant-banner" id="apk-ext-updates-banner" style="margin-bottom:0;" hidden></div>
                   <div id="apk-ext-error" style="color:var(--accent); font-size:12.5px;" hidden></div>
                   <div class="profile-list" id="apk-ext-repos-list"></div>
 
@@ -1764,6 +1778,32 @@
       <div class="row" style="gap:8px; justify-content:flex-end;">
         <button class="btn btn-ghost btn-sm" id="btn-confirm-sheet-cancel" type="button">Cancel</button>
         <button class="btn btn-primary btn-sm" id="btn-confirm-sheet-ok" type="button">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- In-App Update & What's New Sheet -->
+  <div class="backdrop backdrop-sheet" id="modal-app-update" role="dialog" aria-modal="true" aria-labelledby="app-update-title">
+    <div class="modal sheet-modal stack" style="max-width:460px; gap:14px;">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="row-between">
+        <div style="min-width:0;">
+          <h3 id="app-update-title" style="margin:0; font-size:18px;">MSync Update Available</h3>
+          <div class="muted" id="app-update-subtitle" style="font-size:12px;"></div>
+        </div>
+        <button class="icon-close-circle" id="btn-close-app-update" type="button" aria-label="Close update sheet">×</button>
+      </div>
+      <div id="app-update-notes" class="panel" style="padding:12px 14px; font-size:12.5px; line-height:1.5; max-height:36vh; overflow-y:auto; white-space:pre-wrap;"></div>
+      <div id="app-update-progress-wrap" class="stack" style="gap:6px;" hidden>
+        <div class="muted" id="app-update-progress-label" style="font-size:12px;">Downloading…</div>
+        <div class="source-assistant-progress"><div class="source-assistant-progress-fill" id="app-update-progress-fill"></div></div>
+      </div>
+      <div class="row-between" style="gap:8px; flex-wrap:wrap;">
+        <button class="btn btn-ghost btn-sm" id="btn-app-update-skip" type="button">Skip Version</button>
+        <div class="row" style="gap:8px;">
+          <button class="btn btn-ghost btn-sm" id="btn-app-update-later" type="button">Later</button>
+          <button class="btn btn-primary btn-sm" id="btn-app-update-install" type="button">Update Now</button>
+        </div>
       </div>
     </div>
   </div>

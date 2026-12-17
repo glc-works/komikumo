@@ -691,7 +691,158 @@ function setNativeVolumeKeysEnabled(enabled) {
   }
 }
 
+const SKIPPED_UPDATE_TAG_KEY = "msync.v1.skippedUpdateTag";
 let pendingUpdateInfo = null;
+let appUpdateDownloading = false;
+
+function getSkippedUpdateTag() {
+  try {
+    return localStorage.getItem(SKIPPED_UPDATE_TAG_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setSkippedUpdateTag(tag) {
+  try {
+    if (tag) localStorage.setItem(SKIPPED_UPDATE_TAG_KEY, String(tag));
+    else localStorage.removeItem(SKIPPED_UPDATE_TAG_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function formatBytesMb(bytes) {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return "";
+  return `${(n / 1_048_576).toFixed(1)} MB`;
+}
+
+function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
+  const banner = $("home-app-update-banner");
+  if (!banner) return;
+  if (!info?.hasUpdate || !info?.latestTag || getSkippedUpdateTag() === info.latestTag) {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  const sizeHint = formatBytesMb(info.assetSizeBytes);
+  banner.hidden = false;
+  banner.innerHTML = `
+    <div style="min-width:0; flex:1 1 200px;">
+      <div style="font-weight:700; font-size:13.5px;">MSync ${escapeHtml(info.latestVersion ? `v${info.latestVersion}` : info.latestTag)} is available</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">Installed v${escapeHtml(info.currentVersion || "")}${sizeHint ? ` · ${escapeHtml(sizeHint)}` : ""} · Tap to see what's new &amp; update</div>
+    </div>
+    <div class="row" style="gap:6px; flex-shrink:0;">
+      <button class="btn btn-primary btn-sm" type="button" data-app-upd-open="1">What's New</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-app-upd-skip="1" aria-label="Skip version">×</button>
+    </div>
+  `;
+  banner.querySelector("[data-app-upd-open]")?.addEventListener("click", () => {
+    triggerHaptic("light");
+    openAppUpdateSheet(info);
+  });
+  banner.querySelector("[data-app-upd-skip]")?.addEventListener("click", () => {
+    triggerHaptic("tick");
+    setSkippedUpdateTag(info.latestTag);
+    banner.hidden = true;
+    banner.innerHTML = "";
+  });
+}
+
+function openAppUpdateSheet(info = pendingUpdateInfo) {
+  const modal = $("modal-app-update");
+  if (!modal || !info) return;
+  const verLabel = info.latestVersion ? `v${info.latestVersion}` : info.latestTag || "New Version";
+  const sizeHint = formatBytesMb(info.assetSizeBytes);
+  if ($("app-update-title")) $("app-update-title").textContent = `MSync ${verLabel} Available`;
+  if ($("app-update-subtitle")) {
+    $("app-update-subtitle").textContent = `Current: v${info.currentVersion || ""}${sizeHint ? ` · Download size: ${sizeHint}` : ""}`;
+  }
+  if ($("app-update-notes")) {
+    const rawNotes = String(info.releaseNotes || "").trim();
+    $("app-update-notes").textContent =
+      rawNotes || "Includes performance improvements, bug fixes, and smoother reading & sync.";
+  }
+  const canInApp = Boolean(window.__MSYNC_ANDROID_BRIDGE__?.canInstallInAppUpdate?.());
+  const installBtn = $("btn-app-update-install");
+  if (installBtn) {
+    installBtn.disabled = appUpdateDownloading;
+    installBtn.textContent = appUpdateDownloading
+      ? "Downloading…"
+      : canInApp
+        ? "Download & Install"
+        : "Download APK";
+  }
+  const progWrap = $("app-update-progress-wrap");
+  if (progWrap && !appUpdateDownloading) progWrap.hidden = true;
+  modal.classList.add("open");
+}
+
+function startAppUpdateInstall(info = pendingUpdateInfo) {
+  if (!info?.downloadUrl) return;
+  const bridge = window.__MSYNC_ANDROID_BRIDGE__;
+  if (typeof bridge?.startInAppUpdate === "function" && bridge?.canInstallInAppUpdate?.()) {
+    if (appUpdateDownloading) return;
+    appUpdateDownloading = true;
+    const progWrap = $("app-update-progress-wrap");
+    const progFill = $("app-update-progress-fill");
+    const progLabel = $("app-update-progress-label");
+    const installBtn = $("btn-app-update-install");
+    if (progWrap) progWrap.hidden = false;
+    if (progFill) progFill.style.width = "4%";
+    if (progLabel) progLabel.textContent = `Starting download (${info.latestTag || ""})…`;
+    if (installBtn) {
+      installBtn.disabled = true;
+      installBtn.textContent = "Downloading…";
+    }
+    window.__MSYNC_ANDROID_APP_UPDATE_PROGRESS__ = (jsonStr) => {
+      try {
+        const ev = JSON.parse(jsonStr);
+        const phase = String(ev?.phase || "");
+        const done = Number(ev?.downloadedBytes) || 0;
+        const total = Number(ev?.totalBytes) || 0;
+        const msg = String(ev?.message || "");
+        if (progWrap) progWrap.hidden = false;
+        if (progLabel && msg) progLabel.textContent = msg;
+        if (progFill) {
+          const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : phase === "installing" ? 100 : 25;
+          progFill.style.width = `${pct}%`;
+        }
+        if (phase === "installing") {
+          appUpdateDownloading = false;
+          triggerHaptic("confirm");
+          if (installBtn) {
+            installBtn.disabled = false;
+            installBtn.textContent = "Install Again";
+          }
+        } else if (phase === "permission_required") {
+          appUpdateDownloading = false;
+          triggerHaptic("threshold");
+          showToast(msg || "Allow MSync to install updates in Settings, then tap Download & Install again.");
+          if (installBtn) {
+            installBtn.disabled = false;
+            installBtn.textContent = "Download & Install";
+          }
+        } else if (phase === "error" || phase === "unsupported") {
+          appUpdateDownloading = false;
+          triggerHaptic("reject");
+          showToast(msg || "In-app update failed.");
+          if (installBtn) {
+            installBtn.disabled = false;
+            installBtn.textContent = "Retry Update";
+          }
+        }
+      } catch {
+        // ignore malformed progress payload
+      }
+    };
+    bridge.startInAppUpdate(info.downloadUrl, info.latestTag || info.latestVersion || "update");
+    return;
+  }
+  bridge?.openExternalUrl?.(info.downloadUrl);
+}
+
 function checkNativeAppUpdate({ silent = false } = {}) {
   try {
     if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
@@ -710,15 +861,13 @@ function checkNativeAppUpdate({ silent = false } = {}) {
             badge.className = "tag-badge accent";
             badge.hidden = false;
           }
-          showToast(`Update available: ${res.latestTag}`);
-          if (!silent && res.downloadUrl) {
-            void showConfirmSheet({
-              title: `Update ${res.latestTag} Available`,
-              message: `MSync Android ${res.latestTag} is available (current: v${res.currentVersion}). Download APK now?`,
-              confirmLabel: "Download APK",
-            }).then((ok) => {
-              if (ok) window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(res.downloadUrl);
-            });
+          renderHomeAppUpdateBanner(res);
+          if (!silent) {
+            setSkippedUpdateTag("");
+            renderHomeAppUpdateBanner(res);
+            openAppUpdateSheet(res);
+          } else if (getSkippedUpdateTag() !== res.latestTag) {
+            showToast(`Update available: ${res.latestTag}`);
           }
         } else {
           if (badge) {
@@ -2267,13 +2416,33 @@ function bindEvents() {
   $("btn-dl-queue-clear")?.addEventListener("click", () => downloads.clearCompleted());
   $("btn-dl-queue-cancel-all")?.addEventListener("click", () => downloads.cancelAll());
 
-  // Native Android in-app update checker row
+  // Native Android in-app update checker row & What's New sheet
+  const appUpdateModal = $("modal-app-update");
+  $("btn-close-app-update")?.addEventListener("click", () => appUpdateModal?.classList.remove("open"));
+  $("btn-app-update-later")?.addEventListener("click", () => appUpdateModal?.classList.remove("open"));
+  appUpdateModal?.addEventListener("click", (ev) => {
+    if (ev.target === appUpdateModal) appUpdateModal.classList.remove("open");
+  });
+  $("btn-app-update-skip")?.addEventListener("click", () => {
+    if (pendingUpdateInfo?.latestTag) {
+      setSkippedUpdateTag(pendingUpdateInfo.latestTag);
+      renderHomeAppUpdateBanner(pendingUpdateInfo);
+    }
+    triggerHaptic("tick");
+    appUpdateModal?.classList.remove("open");
+  });
+  $("btn-app-update-install")?.addEventListener("click", () => {
+    triggerHaptic("light");
+    startAppUpdateInstall(pendingUpdateInfo);
+  });
+
   const appUpdateBtn = $("btn-check-app-update");
   if (appUpdateBtn && isNativeAndroidRuntime()) {
     appUpdateBtn.hidden = false;
     appUpdateBtn.addEventListener("click", () => {
       if (pendingUpdateInfo?.hasUpdate && pendingUpdateInfo.downloadUrl) {
-        window.__MSYNC_ANDROID_BRIDGE__?.openExternalUrl?.(pendingUpdateInfo.downloadUrl);
+        closeAccountSheet();
+        openAppUpdateSheet(pendingUpdateInfo);
         return;
       }
       checkNativeAppUpdate({ silent: false });
@@ -2390,6 +2559,7 @@ function bindEvents() {
 
   const BACK_MODAL_PRIORITY = [
     "modal-confirm-sheet",
+    "modal-app-update",
     "modal-source-assistant",
     "modal-onboarding",
     "modal-chapter-comments",

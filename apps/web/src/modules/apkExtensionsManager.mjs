@@ -10,6 +10,44 @@ import {
   setApkExtensionsOptedIn,
 } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
+import { triggerHaptic } from "./haptics.mjs";
+
+/**
+ * Pure detector: compares installed private APK extensions (`!ext.isShared`) against
+ * fetched repo catalog entries by `versionCode` (`catalog.code > installed.versionCode`).
+ */
+export function findAvailableApkExtensionUpdates(installedExtensions = [], catalogEntries = []) {
+  const bestByPkg = new Map();
+  for (const item of catalogEntries || []) {
+    if (!item?.pkg || !item?.apkUrl) continue;
+    const prev = bestByPkg.get(item.pkg);
+    if (!prev || (Number(item.code) || 0) > (Number(prev.code) || 0)) {
+      bestByPkg.set(item.pkg, item);
+    }
+  }
+
+  const updates = [];
+  for (const ext of installedExtensions || []) {
+    if (!ext?.pkgName || ext.isShared) continue;
+    const remote = bestByPkg.get(ext.pkgName);
+    if (!remote) continue;
+    const localCode = Number(ext.versionCode) || 0;
+    const remoteCode = Number(remote.code) || 0;
+    if (remoteCode > localCode) {
+      updates.push({
+        pkg: ext.pkgName,
+        name: remote.name || ext.name || ext.pkgName,
+        currentVersion: ext.versionName || String(localCode),
+        currentCode: localCode,
+        latestVersion: remote.version || String(remoteCode),
+        latestCode: remoteCode,
+        apkUrl: remote.apkUrl,
+        nsfw: Boolean(remote.nsfw),
+      });
+    }
+  }
+  return updates.sort((a, b) => a.name.localeCompare(b.name));
+}
 
 export function createApkExtensionsManager(ctx) {
   const {
@@ -25,6 +63,7 @@ export function createApkExtensionsManager(ctx) {
   let installedSources = [];
   let savedRepos = [];
   let catalogItems = [];
+  let availableApkUpdates = [];
   let activeFeedMode = "popular";
 
   function activeProfileAllowsNsfw() {
@@ -379,7 +418,9 @@ export function createApkExtensionsManager(ctx) {
           }, 120000);
           installedExtensions = Array.isArray(res?.extensions) ? res.extensions : [];
           installedSources = Array.isArray(res?.sources) ? res.sources : [];
+          availableApkUpdates = findAvailableApkExtensionUpdates(installedExtensions, catalogItems);
           renderInstalledSources();
+          renderApkUpdatesBanner();
           renderCatalog();
           showToast(`Installed "${item.name}" privately inside MSync`);
         } catch (err) {
@@ -389,6 +430,129 @@ export function createApkExtensionsManager(ctx) {
         }
       });
       listEl.appendChild(row);
+    }
+  }
+
+  function renderApkUpdatesBanner() {
+    const bannerEl = $("apk-ext-updates-banner");
+    if (!bannerEl) return;
+    if (!availableApkUpdates.length) {
+      bannerEl.hidden = true;
+      bannerEl.innerHTML = "";
+      return;
+    }
+    bannerEl.hidden = false;
+    const names = availableApkUpdates
+      .slice(0, 3)
+      .map((u) => `${u.name} (v${u.currentVersion} → v${u.latestVersion})`)
+      .join(", ");
+    const count = availableApkUpdates.length;
+    bannerEl.innerHTML = `
+      <div style="min-width:0; flex:1 1 180px;">
+        <div style="font-weight:700; font-size:13px;">${count} APK extension ${count === 1 ? "update" : "updates"} available</div>
+        <div class="muted" style="font-size:12px;">${escapeHtml(names)}${count > 3 ? ` +${count - 3} more` : ""}</div>
+      </div>
+      <button class="btn btn-primary btn-sm" type="button" data-apk-update-all="1">Update All (${count})</button>
+    `;
+    bannerEl.querySelector("[data-apk-update-all]")?.addEventListener("click", (ev) => {
+      void updateAllApkExtensions(ev.currentTarget);
+    });
+  }
+
+  async function updateAllApkExtensions(triggerBtn = null) {
+    const targets = [...availableApkUpdates];
+    if (!targets.length) return;
+    if (triggerBtn) triggerBtn.disabled = true;
+    triggerHaptic("light");
+    let updatedOk = 0;
+    let failedCount = 0;
+    for (let i = 0; i < targets.length; i += 1) {
+      const u = targets[i];
+      if (triggerBtn) triggerBtn.textContent = `Updating ${i + 1} / ${targets.length}…`;
+      try {
+        const res = await invokeAndroidApkExt(
+          "installPrivate",
+          { apkUrl: u.apkUrl, pkgName: u.pkg },
+          120000,
+        );
+        if (Array.isArray(res?.extensions)) installedExtensions = res.extensions;
+        if (Array.isArray(res?.sources)) installedSources = res.sources;
+        updatedOk += 1;
+      } catch {
+        failedCount += 1;
+      }
+    }
+    await refreshInstalled(true);
+    availableApkUpdates = findAvailableApkExtensionUpdates(installedExtensions, catalogItems);
+    renderApkUpdatesBanner();
+    renderCatalog();
+    triggerHaptic(updatedOk > 0 ? "confirm" : "reject");
+    if (updatedOk > 0) {
+      showToast(
+        failedCount > 0
+          ? `Updated ${updatedOk} APK extension(s) (${failedCount} failed)`
+          : `Updated ${updatedOk} APK extension(s)!`,
+      );
+    } else {
+      showToast("Could not update APK extensions right now.");
+    }
+  }
+
+  async function checkApkExtensionUpdates({ silent = false } = {}) {
+    if (!isApkExtensionsOptedIn()) return [];
+    const btn = $("btn-apk-ext-check-updates");
+    const errEl = $("apk-ext-error");
+    if (errEl) errEl.hidden = true;
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+    }
+    try {
+      await refreshInstalled(false);
+      if (!savedRepos.length) {
+        availableApkUpdates = [];
+        renderApkUpdatesBanner();
+        if (!silent) showToast("Add an APK extension repo first to check for updates.");
+        return [];
+      }
+      const allEntries = [];
+      for (const repoUrl of savedRepos) {
+        try {
+          const res = await invokeAndroidApkExt("fetchRepoCatalog", { url: repoUrl }, 45000);
+          if (Array.isArray(res?.items)) allEntries.push(...res.items);
+        } catch {
+          // ignore unreachable repo while checking remaining repos
+        }
+      }
+      if (allEntries.length > 0 && !catalogItems.length) {
+        catalogItems = allEntries;
+        renderCatalog();
+      }
+      availableApkUpdates = findAvailableApkExtensionUpdates(
+        installedExtensions,
+        allEntries.length > 0 ? allEntries : catalogItems,
+      );
+      renderApkUpdatesBanner();
+      if (!silent) {
+        triggerHaptic(availableApkUpdates.length > 0 ? "confirm" : "light");
+        showToast(
+          availableApkUpdates.length > 0
+            ? `${availableApkUpdates.length} APK extension update(s) available!`
+            : "All installed APK extensions are up to date.",
+        );
+      }
+      return availableApkUpdates;
+    } catch (err) {
+      if (!silent && errEl) {
+        errEl.textContent = `Update check failed: ${err.message}`;
+        errEl.hidden = false;
+      }
+      return [];
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Check Updates";
+      }
     }
   }
 
@@ -402,8 +566,12 @@ export function createApkExtensionsManager(ctx) {
       savedRepos = Array.isArray(reposRes?.repos) ? reposRes.repos : [];
       installedExtensions = Array.isArray(instRes?.extensions) ? instRes.extensions : [];
       installedSources = Array.isArray(instRes?.sources) ? instRes.sources : [];
+      if (catalogItems.length > 0) {
+        availableApkUpdates = findAvailableApkExtensionUpdates(installedExtensions, catalogItems);
+      }
       renderReposList();
       renderInstalledSources();
+      renderApkUpdatesBanner();
     } catch (err) {
       const errEl = $("apk-ext-error");
       if (errEl) {
@@ -420,8 +588,14 @@ export function createApkExtensionsManager(ctx) {
     try {
       const res = await invokeAndroidApkExt("fetchRepoCatalog", { url: repoUrl }, 45000);
       catalogItems = Array.isArray(res?.items) ? res.items : [];
+      availableApkUpdates = findAvailableApkExtensionUpdates(installedExtensions, catalogItems);
+      renderApkUpdatesBanner();
       renderCatalog();
-      showToast(`Loaded ${catalogItems.length} APK extension(s)`);
+      showToast(
+        availableApkUpdates.length > 0
+          ? `Loaded ${catalogItems.length} extension(s) · ${availableApkUpdates.length} update(s) ready`
+          : `Loaded ${catalogItems.length} APK extension(s)`,
+      );
     } catch (err) {
       if (errEl) {
         errEl.textContent = `Could not load catalog: ${err.message}`;
@@ -600,6 +774,10 @@ export function createApkExtensionsManager(ctx) {
       showToast(`Loaded ${installedExtensions.length} APK extension(s)`);
     });
 
+    $("btn-apk-ext-check-updates")?.addEventListener("click", () => {
+      void checkApkExtensionUpdates({ silent: false });
+    });
+
     $("apk-ext-catalog-filter")?.addEventListener("input", () => {
       renderCatalog();
     });
@@ -654,6 +832,7 @@ export function createApkExtensionsManager(ctx) {
   return {
     bindEvents,
     refreshInstalled,
+    checkApkExtensionUpdates,
     renderPanelVisibility,
     fetchApkChapters,
     fetchApkPages,

@@ -14,6 +14,8 @@ data class AppUpdateResult(
     val hasUpdate: Boolean = false,
     val downloadUrl: String? = null,
     val releaseUrl: String? = null,
+    val releaseNotes: String = "",
+    val assetSizeBytes: Long = 0L,
 )
 
 @Serializable
@@ -21,12 +23,14 @@ private data class GitHubReleaseDto(
     @SerialName("tag_name") val tagName: String = "",
     val draft: Boolean = false,
     @SerialName("html_url") val htmlUrl: String = "",
+    val body: String = "",
     val assets: List<GitHubAssetDto> = emptyList(),
 )
 
 @Serializable
 private data class GitHubAssetDto(
     val name: String = "",
+    val size: Long = 0L,
     @SerialName("browser_download_url") val browserDownloadUrl: String = "",
 )
 
@@ -38,6 +42,8 @@ object AppUpdateChecker {
     const val RELEASES_API_URL =
         "https://api.github.com/repos/glc-works/msync/releases?per_page=15"
 
+    private const val MAX_RELEASE_NOTES_CHARS = 2400
+
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -45,6 +51,14 @@ object AppUpdateChecker {
 
     fun toJson(result: AppUpdateResult): String =
         json.encodeToString(AppUpdateResult.serializer(), result)
+
+    fun isTrustedUpdateUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (!trimmed.startsWith("https://", ignoreCase = true)) return false
+        return trimmed.startsWith("https://github.com/glc-works/msync/releases/download/", ignoreCase = true) ||
+            trimmed.startsWith("https://objects.githubusercontent.com/", ignoreCase = true) ||
+            trimmed.startsWith("https://release-assets.githubusercontent.com/", ignoreCase = true)
+    }
 
     fun parseAndroidTagVersion(tag: String): String? {
         val trimmed = tag.trim()
@@ -87,6 +101,7 @@ object AppUpdateChecker {
         val apkAsset = release.assets.firstOrNull { it.name.endsWith(flavorSuffix, ignoreCase = true) }
             ?: release.assets.firstOrNull { it.name.endsWith(".apk", ignoreCase = true) }
         val hasUpdate = compareSemver(latestVersion, currentVersion) > 0
+        val cleanNotes = release.body.trim().take(MAX_RELEASE_NOTES_CHARS)
         return AppUpdateResult(
             currentVersion = currentVersion,
             latestTag = release.tagName,
@@ -94,6 +109,8 @@ object AppUpdateChecker {
             hasUpdate = hasUpdate,
             downloadUrl = apkAsset?.browserDownloadUrl ?: release.htmlUrl,
             releaseUrl = release.htmlUrl,
+            releaseNotes = cleanNotes,
+            assetSizeBytes = apkAsset?.size ?: 0L,
         )
     }
 

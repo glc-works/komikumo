@@ -591,3 +591,125 @@ test("haptics helper respects opt-out preference and routes to native Android br
   }
 });
 
+test("selectChapterUpdateCandidates resolves Mihon Sync numeric sourceId bindings and enforces Smart Update skipCompleted", async () => {
+  const { selectChapterUpdateCandidates } = await import(
+    "../../../apps/web/src/modules/pluginsManager.mjs"
+  );
+
+  const works = [
+    {
+      workId: "w_mihon_ongoing",
+      canonicalTitle: "Mihon Ongoing Series",
+      publicationStatus: "ongoing",
+      // Mihon Sync binding omits provider and only supplies numeric sourceId
+      sourceBindings: [{ sourceId: 6970911198, url: "/manga/ongoing" }],
+    },
+    {
+      workId: "w_completed_all_read",
+      canonicalTitle: "Finished Manga",
+      publicationStatus: "completed",
+      sourceBindings: [{ provider: "msync_plugin", pluginId: "mangadex", url: "/title/done" }],
+    },
+    {
+      workId: "w_completed_with_unread",
+      canonicalTitle: "Finished Manga Unread",
+      publicationStatus: "completed",
+      sourceBindings: [{ provider: "msync_plugin", pluginId: "mangadex", url: "/title/unread" }],
+    },
+    {
+      workId: "w_uninstalled_apk",
+      canonicalTitle: "Missing APK Source",
+      publicationStatus: "ongoing",
+      sourceBindings: [{ sourceId: 12345678, url: "/manga/missing" }],
+    },
+  ];
+
+  const progressMap = {
+    "md|done|1": { workId: "w_completed_all_read", chapterNumber: 1, read: true },
+    "md|unread|1": { workId: "w_completed_with_unread", chapterNumber: 1, read: true },
+    "md|unread|2": { workId: "w_completed_with_unread", chapterNumber: 2, read: false },
+  };
+
+  const smart = selectChapterUpdateCandidates({
+    works,
+    installedPlugins: [{ manifest: { pluginId: "mangadex", name: "MangaDex" } }],
+    installedApkSources: [{ sourceId: "6970911198", name: "Asura Scans" }],
+    progressMap,
+    skipCompleted: true,
+    maxWorks: 50,
+  });
+
+  assert.equal(smart.skippedCompletedCount, 1);
+  assert.equal(smart.candidates.length, 2);
+  assert.equal(smart.candidates[0].work.workId, "w_mihon_ongoing");
+  assert.equal(smart.candidates[0].resolvedType, "android_apk");
+  assert.equal(smart.candidates[0].binding.provider, "android_apk");
+  assert.equal(smart.candidates[0].binding.sourceId, "6970911198");
+  assert.equal(smart.candidates[1].work.workId, "w_completed_with_unread");
+
+  const full = selectChapterUpdateCandidates({
+    works,
+    installedPlugins: [{ manifest: { pluginId: "mangadex", name: "MangaDex" } }],
+    installedApkSources: [{ sourceId: "6970911198", name: "Asura Scans" }],
+    progressMap,
+    skipCompleted: false,
+    maxWorks: 50,
+  });
+  assert.equal(full.skippedCompletedCount, 0);
+  assert.equal(full.candidates.length, 3);
+});
+
+test("findAvailablePortablePluginUpdates and findAvailableApkExtensionUpdates detect newer versions and ignore up-to-date/shared packages", async () => {
+  const { compareVersionStrings, findAvailablePortablePluginUpdates } = await import(
+    "../../../apps/web/src/modules/pluginsManager.mjs"
+  );
+  const { findAvailableApkExtensionUpdates } = await import(
+    "../../../apps/web/src/modules/apkExtensionsManager.mjs"
+  );
+
+  assert.equal(compareVersionStrings("1.2.10", "1.2.9"), 1);
+  assert.equal(compareVersionStrings("v1.0.0", "1.0.0"), 0);
+  assert.equal(compareVersionStrings("0.9.6", "0.9.7"), -1);
+
+  const portableUpdates = findAvailablePortablePluginUpdates(
+    [
+      { manifest: { pluginId: "mangadex", name: "MangaDex", version: "1.0.0" }, sha256Hex: "aaa" },
+      { manifest: { pluginId: "comick", name: "ComicK", version: "1.2.0" }, sha256Hex: "bbb" },
+      { manifest: { pluginId: "up-to-date", name: "UpToDate", version: "2.0.0" }, sha256Hex: "ccc" },
+    ],
+    [
+      {
+        indexUrl: "https://plugins.example.com/index.json",
+        plugins: [
+          { manifest: { pluginId: "mangadex", name: "MangaDex", version: "1.1.0" }, sha256Hex: "aaa2" },
+          { manifest: { pluginId: "comick", name: "ComicK", version: "1.2.0" }, sha256Hex: "bbb_hotfix" },
+          { manifest: { pluginId: "up-to-date", name: "UpToDate", version: "2.0.0" }, sha256Hex: "ccc" },
+        ],
+      },
+    ],
+  );
+  assert.equal(portableUpdates.length, 2);
+  assert.equal(portableUpdates[0].pluginId, "mangadex");
+  assert.equal(portableUpdates[0].latestVersion, "1.1.0");
+  assert.equal(portableUpdates[1].pluginId, "comick");
+
+  const apkUpdates = findAvailableApkExtensionUpdates(
+    [
+      { pkgName: "eu.kanade.tachiyomi.extension.en.asura", name: "Asura", versionName: "1.4.20", versionCode: 20, isShared: false },
+      { pkgName: "eu.kanade.tachiyomi.extension.en.shared", name: "SharedExt", versionName: "1.0.0", versionCode: 1, isShared: true },
+      { pkgName: "eu.kanade.tachiyomi.extension.en.latest", name: "LatestExt", versionName: "1.4.5", versionCode: 5, isShared: false },
+    ],
+    [
+      { pkg: "eu.kanade.tachiyomi.extension.en.asura", name: "Asura Scans", version: "1.4.30", code: 30, apkUrl: "https://repo.example/asura-30.apk" },
+      { pkg: "eu.kanade.tachiyomi.extension.en.asura", name: "Asura Scans", version: "1.4.25", code: 25, apkUrl: "https://repo.example/asura-25.apk" },
+      { pkg: "eu.kanade.tachiyomi.extension.en.shared", name: "SharedExt", version: "2.0.0", code: 99, apkUrl: "https://repo.example/shared.apk" },
+      { pkg: "eu.kanade.tachiyomi.extension.en.latest", name: "LatestExt", version: "1.4.5", code: 5, apkUrl: "https://repo.example/latest.apk" },
+    ],
+  );
+  assert.equal(apkUpdates.length, 1);
+  assert.equal(apkUpdates[0].pkg, "eu.kanade.tachiyomi.extension.en.asura");
+  assert.equal(apkUpdates[0].latestCode, 30);
+  assert.equal(apkUpdates[0].apkUrl, "https://repo.example/asura-30.apk");
+});
+
+

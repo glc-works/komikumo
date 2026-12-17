@@ -170,9 +170,11 @@ class MsyncAndroidBridgeTest {
                 "tag_name": "android-v0.5.1",
                 "draft": false,
                 "html_url": "https://github.com/glc-works/msync/releases/tag/android-v0.5.1",
+                "body": "## What's New\n- In-app APK updater\n- Smart chapter updates",
                 "assets": [
                   {
                     "name": "msync-android-v0.5.1.apk",
+                    "size": 14820352,
                     "browser_download_url": "https://github.com/glc-works/msync/releases/download/android-v0.5.1/msync-android-v0.5.1.apk"
                   }
                 ]
@@ -191,9 +193,16 @@ class MsyncAndroidBridgeTest {
         found.latestTag shouldBe "android-v0.5.1"
         found.latestVersion shouldBe "0.5.1"
         found.downloadUrl shouldBe "https://github.com/glc-works/msync/releases/download/android-v0.5.1/msync-android-v0.5.1.apk"
+        found.releaseNotes shouldContain "In-app APK updater"
+        found.assetSizeBytes shouldBe 14820352L
 
         val upToDate = AppUpdateChecker.findLatestAndroidRelease(releasesJson, currentVersion = "0.5.1")
         upToDate.hasUpdate shouldBe false
+
+        AppUpdateChecker.isTrustedUpdateUrl("https://github.com/glc-works/msync/releases/download/android-v0.9.7/msync-android-v0.9.7-full.apk") shouldBe true
+        AppUpdateChecker.isTrustedUpdateUrl("https://objects.githubusercontent.com/github-production-release-asset-123/msync.apk") shouldBe true
+        AppUpdateChecker.isTrustedUpdateUrl("https://evil.example.com/fake.apk") shouldBe false
+        AppUpdateChecker.isTrustedUpdateUrl("http://github.com/glc-works/msync/releases/download/a/b.apk") shouldBe false
 
         NotificationHelper.resolveChannelId("downloads") shouldBe NotificationHelper.CHANNEL_DOWNLOADS
         NotificationHelper.resolveChannelId("app_update") shouldBe NotificationHelper.CHANNEL_SYNC
