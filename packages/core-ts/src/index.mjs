@@ -17,10 +17,16 @@ export {
 export {
   TRACKER_ID_MAL,
   TRACKER_ID_ANILIST,
+  TRACKER_ID_KITSU,
+  TRACKER_ID_MANGA_UPDATES,
   TRACKER_STATUS,
   formatTrackerStatusLabel,
+  parseAniListMediaListCollection,
+  parseMalUserMangaList,
   AniListTrackerClient,
   MyAnimeListTrackerClient,
+  KitsuTrackerClient,
+  MangaUpdatesTrackerClient,
 } from "./trackers.mjs";
 export {
   detectMissingChapters,

@@ -591,6 +591,30 @@ export function createSocialManager(ctx) {
     return summary;
   }
 
+  const workDetailsCache = new Map();
+
+  async function fetchWorkDetails(workId) {
+    const cleanId = String(workId || "").trim();
+    if (!cleanId) return null;
+    if (workDetailsCache.has(cleanId)) {
+      return workDetailsCache.get(cleanId);
+    }
+    try {
+      const resp = await apiFetch(`/v1/works/${encodeURIComponent(cleanId)}/details`, {
+        method: "GET",
+        requireAuth: false,
+      });
+      if (!resp.ok) return null;
+      const details = await resp.json();
+      if (details && typeof details === "object") {
+        workDetailsCache.set(cleanId, details);
+      }
+      return details;
+    } catch {
+      return null;
+    }
+  }
+
   const syncedChapterKeys = new Set();
 
   async function syncCloudChapters(work, chapters) {
@@ -1207,6 +1231,7 @@ export function createSocialManager(ctx) {
   return {
     loadWorkSocialPanel,
     openReaderChapterComments,
+    fetchWorkDetails,
     syncCloudChapters,
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,

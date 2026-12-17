@@ -73,6 +73,8 @@ import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
 import { createBackupManager } from "./modules/backupManager.mjs";
 import { createMigrationManager } from "./modules/migrationManager.mjs";
+import { computeReadingStats, formatReadingWrappedText } from "./modules/readingStats.mjs";
+import { saveSavedSearch, saveSourceGroup } from "./modules/searchGroups.mjs";
 
 const initialStartTab = loadStartTab();
 
@@ -95,6 +97,7 @@ const state = {
   browseTab: "online",
   searchScope: "all",
   searchQuery: "",
+  activeSourceGroupId: null,
   statusFilter: "all",
   selectedCategory: "",
   libraryLayout: "compact",
@@ -794,6 +797,7 @@ const {
   importLocalPluginBundleFile,
   searchPortablePlugin,
   checkOnlineChapterUpdates,
+  retryFailedChapterUpdates,
 } = plugins;
 
 function syncFilterSheetControls() {
@@ -936,6 +940,16 @@ function bindEvents() {
     if (btn) btn.disabled = true;
     try {
       await checkOnlineChapterUpdates({ silent: false });
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+
+  $("btn-home-retry-failed-updates")?.addEventListener("click", async () => {
+    const btn = $("btn-home-retry-failed-updates");
+    if (btn) btn.disabled = true;
+    try {
+      await retryFailedChapterUpdates();
     } finally {
       if (btn) btn.disabled = false;
     }
@@ -1900,6 +1914,117 @@ function bindEvents() {
   });
 
   trackers.bindEvents();
+
+  // Reading Stats & Wrapped modal
+  const statsModal = $("modal-reading-stats");
+  let lastComputedStats = null;
+  const openReadingStatsModal = () => {
+    closeAccountSheet();
+    const profile = getActiveProfile();
+    const works = getLibrary();
+    const progress = loadProfileProgress(profile.profileId);
+    const stats = computeReadingStats(works, progress);
+    lastComputedStats = stats;
+
+    if ($("reading-stats-subtitle")) {
+      $("reading-stats-subtitle").textContent = profile.displayName
+        ? `Profile: ${profile.displayName}`
+        : "Cross-device summary";
+    }
+    const kpisEl = $("reading-stats-kpis");
+    if (kpisEl) {
+      kpisEl.innerHTML = `
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalChaptersRead}</div><div class="stats-kpi-lbl">Chapters Read</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.currentStreakDays}d</div><div class="stats-kpi-lbl">Streak (Best ${stats.longestStreakDays}d)</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalWorks}</div><div class="stats-kpi-lbl">${stats.readingCount} reading · ${stats.completedCount} done</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.chaptersLast7Days}</div><div class="stats-kpi-lbl">Chapters (Last 7d)</div></div>
+      `;
+    }
+    const chartEl = $("reading-stats-chart");
+    if (chartEl) {
+      const maxCount = Math.max(1, ...stats.daily7.map((d) => d.count));
+      chartEl.innerHTML = stats.daily7
+        .map((d) => {
+          const pct = Math.max(8, Math.round((d.count / maxCount) * 100));
+          return `<div class="stats-bar-col" title="${escapeHtml(d.dateIso)}: ${d.count} ch"><div class="stats-bar-fill" style="height:${d.count > 0 ? pct : 6}%; opacity:${d.count > 0 ? 1 : 0.25};"></div><div class="stats-bar-lbl">${escapeHtml(d.label)}</div></div>`;
+        })
+        .join("");
+    }
+    const tagsWrap = $("reading-stats-tags-wrap");
+    const tagsEl = $("reading-stats-tags");
+    if (tagsWrap && tagsEl) {
+      tagsWrap.hidden = stats.topTags.length === 0;
+      tagsEl.innerHTML = stats.topTags
+        .map((x) => `<span class="tag-badge accent">${escapeHtml(x.tag)}</span>`)
+        .join("");
+    }
+    const authorsWrap = $("reading-stats-authors-wrap");
+    const authorsEl = $("reading-stats-authors");
+    if (authorsWrap && authorsEl) {
+      authorsWrap.hidden = stats.topAuthors.length === 0;
+      authorsEl.innerHTML = stats.topAuthors
+        .map((x) => `<span class="tag-badge">${escapeHtml(x.author)}</span>`)
+        .join("");
+    }
+    const copyBtn = $("btn-copy-reading-wrapped");
+    if (copyBtn) {
+      copyBtn.hidden = Boolean(profile.isStealth || profile.isVault || profile.nsfw);
+    }
+    statsModal?.classList.add("open");
+  };
+  $("btn-open-reading-stats")?.addEventListener("click", openReadingStatsModal);
+  $("btn-close-reading-stats")?.addEventListener("click", () => statsModal?.classList.remove("open"));
+  statsModal?.addEventListener("click", (ev) => {
+    if (ev.target === statsModal) statsModal.classList.remove("open");
+  });
+  $("btn-copy-reading-wrapped")?.addEventListener("click", async () => {
+    const profile = getActiveProfile();
+    if (profile.isStealth || profile.isVault || profile.nsfw) {
+      showToast("Wrapped sharing is disabled in Private Vault profiles.");
+      return;
+    }
+    const text = formatReadingWrappedText(
+      lastComputedStats || computeReadingStats(getLibrary(), loadProfileProgress(profile.profileId)),
+      profile.displayName || "",
+    );
+    try {
+      await navigator.clipboard?.writeText(text);
+      showToast("Copied Reading Wrapped card to clipboard!");
+    } catch {
+      window.prompt("Copy your Reading Wrapped card:", text);
+    }
+  });
+
+  // Saved Searches & Custom Source Groups
+  $("btn-save-current-search")?.addEventListener("click", () => {
+    const q = state.searchQuery.trim();
+    if (!q) return;
+    const profileId = getActiveProfile().profileId;
+    saveSavedSearch(profileId, { query: q, scope: state.searchScope });
+    renderSearchView();
+    showToast(`Saved search "${q}"`);
+  });
+
+  $("btn-add-source-group")?.addEventListener("click", () => {
+    const profileId = getActiveProfile().profileId;
+    const installed = plugins.getInstalledPluginsList(profileId);
+    if (!installed.length) {
+      showToast("Install at least one plugin in Browse before creating a Source Group.");
+      return;
+    }
+    const groupName = window.prompt("New Source Group name (e.g. Manhwa, Indonesian):");
+    if (!groupName || !groupName.trim()) return;
+    const available = installed.map((r) => r.pluginId).join(", ");
+    const picked = window.prompt(
+      `Enter comma-separated plugin IDs for "${groupName.trim()}"\nInstalled: ${available}`,
+      available,
+    );
+    if (!picked || !picked.trim()) return;
+    const ids = picked.split(",").map((s) => s.trim()).filter(Boolean);
+    saveSourceGroup(profileId, { name: groupName.trim(), sourceIds: ids });
+    renderSearchView();
+    showToast(`Saved source group "${groupName.trim()}" (${ids.length} source(s))`);
+  });
 
   // Download Queue & floating status bar events
   const dlQueueModal = $("modal-download-queue");

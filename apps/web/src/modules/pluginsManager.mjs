@@ -37,8 +37,11 @@ import {
   sanitizeSafeImageUrl,
 } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
+import { createUpdateCircuitBreaker } from "./updateDiagnostics.mjs";
 
 export function createPluginsManager(ctx) {
+  const updateBreaker = createUpdateCircuitBreaker({ failureThreshold: 3, cooldownMs: 10 * 60 * 1000 });
+  let lastFailedUpdateWorkIds = [];
   const {
     state,
     $,
@@ -1528,11 +1531,16 @@ export function createPluginsManager(ctx) {
    * records newly discovered unread chapters in profile progress so Home -> Updates reflects them,
    * and optionally dispatches an opt-in browser Notification.
    */
-  async function checkOnlineChapterUpdates({ silent = false, maxWorks = 12 } = {}) {
-    if (!state.bridge) return { checked: 0, newChapters: 0, updatedTitles: [] };
+  async function checkOnlineChapterUpdates({ silent = false, maxWorks = 12, onlyWorkIds = null } = {}) {
+    if (!state.bridge) return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
     const profileId = getActiveProfile().profileId;
     const works = getLibrary();
+    const filterSet = Array.isArray(onlyWorkIds) && onlyWorkIds.length ? new Set(onlyWorkIds) : null;
+    if (filterSet) {
+      updateBreaker.reset();
+    }
     const candidates = works
+      .filter((w) => !filterSet || filterSet.has(w.workId))
       .map((w) => {
         const binding = (w.sourceBindings || []).find(
           (b) =>
@@ -1549,7 +1557,7 @@ export function createPluginsManager(ctx) {
 
     if (candidates.length === 0) {
       if (!silent) showToast("No online-linked titles to check yet.");
-      return { checked: 0, newChapters: 0, updatedTitles: [] };
+      return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
     }
     if (!silent) showToast(`Checking ${candidates.length} online title(s) for new chapters…`);
 
@@ -1561,8 +1569,22 @@ export function createPluginsManager(ctx) {
     let newChapters = 0;
     const autoDownloadQueue = [];
     const updatedTitles = [];
+    const failures = [];
+    let skippedByBreaker = 0;
 
     for (const { work, binding } of candidates) {
+      const sourceKey = String(binding.pluginId || binding.sourceId || binding.provider || "source");
+      if (!updateBreaker.canAttempt(sourceKey)) {
+        skippedByBreaker += 1;
+        failures.push({
+          workId: work.workId,
+          title: work.canonicalTitle,
+          sourceKey,
+          kind: "circuit_open",
+          label: "Paused (Circuit Open)",
+        });
+        continue;
+      }
       try {
         const { type, baseUrl, authHeader } = getProviderRuntimeConfig(binding);
         let pluginRec = null;
@@ -1602,6 +1624,7 @@ export function createPluginsManager(ctx) {
         } else {
           continue;
         }
+        updateBreaker.recordSuccess(sourceKey);
         checked += 1;
 
         let addedForWork = 0;
@@ -1645,8 +1668,36 @@ export function createPluginsManager(ctx) {
         if (addedForWork > 0) {
           updatedTitles.push({ title: work.canonicalTitle, count: addedForWork });
         }
-      } catch {
-        // Ignore single-source transient errors during batch check
+      } catch (err) {
+        const diag = updateBreaker.recordFailure(sourceKey, err);
+        failures.push({
+          workId: work.workId,
+          title: work.canonicalTitle,
+          sourceKey,
+          kind: diag.kind,
+          label: diag.tripped ? `${diag.label} · Breaker tripped` : diag.label,
+        });
+      }
+    }
+
+    lastFailedUpdateWorkIds = failures.map((f) => f.workId);
+    const diagBanner = $("home-update-diagnostics");
+    const diagText = $("home-update-diagnostics-text");
+    if (diagBanner && diagText) {
+      if (failures.length > 0) {
+        const countsByLabel = new Map();
+        for (const f of failures) {
+          countsByLabel.set(f.label, (countsByLabel.get(f.label) || 0) + 1);
+        }
+        const breakdown = Array.from(countsByLabel.entries())
+          .map(([lbl, n]) => `${n} ${lbl}`)
+          .join(" · ");
+        diagText.textContent = `${failures.length} update check(s) failed (${breakdown})${
+          skippedByBreaker > 0 ? ` · ${skippedByBreaker} paused` : ""
+        }`;
+        diagBanner.hidden = false;
+      } else {
+        diagBanner.hidden = true;
       }
     }
 
@@ -1691,9 +1742,25 @@ export function createPluginsManager(ctx) {
         }
       }
     } else if (!silent) {
-      showToast(`Checked ${checked} title(s) — up to date`);
+      showToast(
+        failures.length > 0
+          ? `Checked ${checked} title(s) · ${failures.length} failed`
+          : `Checked ${checked} title(s) — up to date`,
+      );
     }
-    return { checked, newChapters, updatedTitles };
+    return { checked, newChapters, updatedTitles, failures };
+  }
+
+  async function retryFailedChapterUpdates() {
+    if (!lastFailedUpdateWorkIds.length) {
+      showToast("No failed updates to retry.");
+      return;
+    }
+    return checkOnlineChapterUpdates({
+      silent: false,
+      maxWorks: Math.max(12, lastFailedUpdateWorkIds.length),
+      onlyWorkIds: [...lastFailedUpdateWorkIds],
+    });
   }
 
   async function bulkDownloadWorksUnread(selectedWorks = [], { maxPerWork = 5 } = {}) {
@@ -1921,6 +1988,7 @@ export function createPluginsManager(ctx) {
     searchPortablePlugin,
     maybeAutoLoadBrowseFeed,
     checkOnlineChapterUpdates,
+    retryFailedChapterUpdates,
     bulkDownloadWorksUnread,
     getInstalledPluginsList,
     getPluginFetchFor,

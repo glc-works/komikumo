@@ -1,8 +1,12 @@
 import {
   AniListTrackerClient,
   MyAnimeListTrackerClient,
+  KitsuTrackerClient,
+  MangaUpdatesTrackerClient,
   TRACKER_ID_ANILIST,
   TRACKER_ID_MAL,
+  TRACKER_ID_KITSU,
+  TRACKER_ID_MANGA_UPDATES,
   TRACKER_STATUS,
   formatTrackerStatusLabel,
 } from "../../../../packages/core-ts/src/index.mjs";
@@ -26,8 +30,15 @@ const TRACKER_NAMES = {
   9: "Suwayomi",
 };
 
+const SERVICE_META = {
+  anilist: { label: "AniList", trackerId: TRACKER_ID_ANILIST },
+  mal: { label: "MyAnimeList", trackerId: TRACKER_ID_MAL },
+  kitsu: { label: "Kitsu", trackerId: TRACKER_ID_KITSU },
+  mangaupdates: { label: "MangaUpdates", trackerId: TRACKER_ID_MANGA_UPDATES },
+};
+
 export function createTrackersManager(ctx) {
-  const { $, showToast, getActiveProfile, getLibrary } = ctx;
+  const { $, showToast, getActiveProfile, getLibrary, setLibrary, renderLibrary, renderHome } = ctx;
 
   function getAuth(profileId = getActiveProfile().profileId) {
     return loadProfileTrackerAuth(profileId);
@@ -48,50 +59,66 @@ export function createTrackersManager(ctx) {
         httpFetch,
       });
     }
+    if (Number(trackerId) === TRACKER_ID_KITSU) {
+      return new KitsuTrackerClient({
+        accessToken: auth?.kitsu?.token || "",
+        userId: auth?.kitsu?.userId || null,
+        httpFetch,
+      });
+    }
+    if (Number(trackerId) === TRACKER_ID_MANGA_UPDATES) {
+      return new MangaUpdatesTrackerClient({
+        accessToken: auth?.mangaupdates?.token || "",
+        httpFetch,
+      });
+    }
     return null;
   }
 
   function renderTrackerIntegrationsPanel() {
     const profileId = getActiveProfile().profileId;
     const auth = getAuth(profileId);
-    const hasAl = Boolean(auth?.anilist?.token);
-    const hasMal = Boolean(auth?.mal?.token);
-    const count = (hasAl ? 1 : 0) + (hasMal ? 1 : 0);
+    let count = 0;
+
+    for (const [key, meta] of Object.entries(SERVICE_META)) {
+      const has = Boolean(auth?.[key]?.token);
+      if (has) count += 1;
+      const statusEl = $(`tracker-${key}-status`);
+      if (statusEl) {
+        statusEl.textContent = has
+          ? `Connected as ${auth[key].username || `${meta.label} user`}`
+          : "Not connected";
+      }
+      const discBtn = $(`btn-tracker-${key}-disconnect`);
+      if (discBtn) discBtn.hidden = !has;
+      const importBtn = $(`btn-tracker-${key}-import`);
+      if (importBtn) importBtn.hidden = !has;
+    }
 
     if ($("tracker-connected-count")) {
       $("tracker-connected-count").textContent = `${count} connected`;
     }
-    if ($("tracker-anilist-status")) {
-      $("tracker-anilist-status").textContent = hasAl
-        ? `Connected as ${auth.anilist.username || "AniList user"}`
-        : "Not connected";
-    }
-    if ($("btn-tracker-anilist-disconnect")) {
-      $("btn-tracker-anilist-disconnect").hidden = !hasAl;
-    }
-    if ($("tracker-mal-status")) {
-      $("tracker-mal-status").textContent = hasMal
-        ? `Connected as ${auth.mal.username || "MAL user"}`
-        : "Not connected";
-    }
-    if ($("btn-tracker-mal-disconnect")) {
-      $("btn-tracker-mal-disconnect").hidden = !hasMal;
-    }
   }
 
   async function connectTracker(serviceKey) {
+    const meta = SERVICE_META[serviceKey];
+    if (!meta) return;
     const profileId = getActiveProfile().profileId;
-    const inputEl = serviceKey === "anilist" ? $("tracker-anilist-token") : $("tracker-mal-token");
+    const inputEl = $(`tracker-${serviceKey}-token`);
     const token = String(inputEl?.value || "").trim();
     if (!token) {
-      showToast(`Paste your ${serviceKey === "anilist" ? "AniList" : "MyAnimeList"} access token first.`);
+      showToast(`Paste your ${meta.label} access token first.`);
       return;
     }
     const httpFetch = getRuntimeHttpFetch();
     const client =
       serviceKey === "anilist"
         ? new AniListTrackerClient({ accessToken: token, httpFetch })
-        : new MyAnimeListTrackerClient({ accessToken: token, httpFetch });
+        : serviceKey === "mal"
+          ? new MyAnimeListTrackerClient({ accessToken: token, httpFetch })
+          : serviceKey === "kitsu"
+            ? new KitsuTrackerClient({ accessToken: token, httpFetch })
+            : new MangaUpdatesTrackerClient({ accessToken: token, httpFetch });
     try {
       const viewer = await client.getViewer();
       const auth = getAuth(profileId);
@@ -104,19 +131,107 @@ export function createTrackersManager(ctx) {
       saveProfileTrackerAuth(profileId, auth);
       if (inputEl) inputEl.value = "";
       renderTrackerIntegrationsPanel();
-      showToast(`Connected ${serviceKey === "anilist" ? "AniList" : "MyAnimeList"} (${viewer.username})`);
+      showToast(`Connected ${meta.label} (${viewer.username})`);
     } catch (err) {
       showToast(`Tracker connect failed: ${err.message}`);
     }
   }
 
   function disconnectTracker(serviceKey) {
+    const meta = SERVICE_META[serviceKey];
+    if (!meta) return;
     const profileId = getActiveProfile().profileId;
     const auth = getAuth(profileId);
     delete auth[serviceKey];
     saveProfileTrackerAuth(profileId, auth);
     renderTrackerIntegrationsPanel();
-    showToast(`Disconnected ${serviceKey === "anilist" ? "AniList" : "MyAnimeList"}`);
+    showToast(`Disconnected ${meta.label}`);
+  }
+
+  async function importUserListFromTracker(serviceKey) {
+    const meta = SERVICE_META[serviceKey];
+    if (!meta || (serviceKey !== "anilist" && serviceKey !== "mal")) return;
+    const profileId = getActiveProfile().profileId;
+    const auth = getAuth(profileId);
+    if (!auth?.[serviceKey]?.token) {
+      showToast(`Connect ${meta.label} first to import your reading list.`);
+      return;
+    }
+    const client = makeClient(meta.trackerId, profileId);
+    if (!client?.fetchUserMangaList) return;
+    showToast(`Importing ${meta.label} manga list…`);
+    try {
+      const entries =
+        serviceKey === "anilist"
+          ? await client.fetchUserMangaList({ userId: auth.anilist.userId || null })
+          : await client.fetchUserMangaList(300);
+      if (!entries.length) {
+        showToast(`No manga entries found in your ${meta.label} list.`);
+        return;
+      }
+
+      const works = [...getLibrary()];
+      const byExt = new Map();
+      const byTitle = new Map();
+      for (const w of works) {
+        const ext = w.externalIds || {};
+        if (ext.anilist) byExt.set(`anilist:${ext.anilist}`, w);
+        if (ext.mal) byExt.set(`mal:${ext.mal}`, w);
+        const norm = String(w.canonicalTitle || "").trim().toLowerCase();
+        if (norm) byTitle.set(norm, w);
+      }
+
+      let addedWorks = 0;
+      let linkedTracks = 0;
+      const now = Date.now();
+      for (const item of entries) {
+        const extKey = serviceKey === "anilist" ? `anilist:${item.remoteId}` : `mal:${item.remoteId}`;
+        const malKey = item.malId ? `mal:${item.malId}` : null;
+        const normTitle = String(item.title || "").trim().toLowerCase();
+        let target = byExt.get(extKey) || (malKey && byExt.get(malKey)) || byTitle.get(normTitle) || null;
+        if (!target) {
+          const workId = `tr_${serviceKey}_${item.remoteId}`;
+          target = {
+            workId,
+            canonicalTitle: item.title,
+            coverUrl: item.coverUrl || "",
+            canonicalTags: Array.isArray(item.genres) ? item.genres.slice(0, 8) : [],
+            categories: ["Imported"],
+            publicationStatus: item.publicationStatus || undefined,
+            externalIds: {
+              anilist: serviceKey === "anilist" ? item.remoteId : undefined,
+              mal: item.malId || (serviceKey === "mal" ? item.remoteId : undefined),
+            },
+            sourceBindings: [],
+            updatedAtMs: now,
+          };
+          works.push(target);
+          byExt.set(extKey, target);
+          if (malKey) byExt.set(malKey, target);
+          if (normTitle) byTitle.set(normTitle, target);
+          addedWorks += 1;
+        } else {
+          target.externalIds = {
+            ...(target.externalIds || {}),
+            ...(serviceKey === "anilist" ? { anilist: item.remoteId } : {}),
+            ...(item.malId ? { mal: item.malId } : {}),
+          };
+          if (!target.coverUrl && item.coverUrl) target.coverUrl = item.coverUrl;
+        }
+        upsertLocalTrack(profileId, target, item);
+        linkedTracks += 1;
+      }
+
+      if (addedWorks > 0 && setLibrary) {
+        setLibrary(works);
+        renderLibrary?.();
+        renderHome?.();
+      }
+      ctx.sync?.scheduleAutoPush?.(`tracker_import_${serviceKey}`);
+      showToast(`Imported ${entries.length} titles from ${meta.label} (${addedWorks} added, ${linkedTracks} linked)`);
+    } catch (err) {
+      showToast(`${meta.label} list import failed: ${err.message}`);
+    }
   }
 
   function buildTrackKey(work, trackerId, remoteId) {
@@ -358,10 +473,12 @@ export function createTrackersManager(ctx) {
   }
 
   function bindEvents() {
-    $("btn-tracker-anilist-connect")?.addEventListener("click", () => void connectTracker("anilist"));
-    $("btn-tracker-anilist-disconnect")?.addEventListener("click", () => disconnectTracker("anilist"));
-    $("btn-tracker-mal-connect")?.addEventListener("click", () => void connectTracker("mal"));
-    $("btn-tracker-mal-disconnect")?.addEventListener("click", () => disconnectTracker("mal"));
+    for (const key of Object.keys(SERVICE_META)) {
+      $(`btn-tracker-${key}-connect`)?.addEventListener("click", () => void connectTracker(key));
+      $(`btn-tracker-${key}-disconnect`)?.addEventListener("click", () => disconnectTracker(key));
+    }
+    $("btn-tracker-anilist-import")?.addEventListener("click", () => void importUserListFromTracker("anilist"));
+    $("btn-tracker-mal-import")?.addEventListener("click", () => void importUserListFromTracker("mal"));
     $("btn-detail-link-tracker")?.addEventListener("click", () => {
       const box = $("detail-tracker-link-box");
       if (!box) return;
@@ -385,5 +502,6 @@ export function createTrackersManager(ctx) {
     renderTrackerIntegrationsPanel,
     renderWorkTrackersPanel,
     autoSyncChapterProgress,
+    importUserListFromTracker,
   };
 }

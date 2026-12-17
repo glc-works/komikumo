@@ -6,8 +6,65 @@ import { loadProfileProgress, saveProfileProgress } from "../store.mjs";
 import { escapeHtml } from "./runtime.mjs";
 
 /**
+ * Ranks already-installed Portable Plugins (`msync:<pluginId>`) and Android APK extensions
+ * (`mihon:<sourceId>`) using opaque server `sourceAvailability` signals.
+ * Never introduces uninstalled sources or external URLs.
+ */
+export function rankMigrationSources(installedPlugins, apkSources, sourceAvailability) {
+  const plugins = Array.isArray(installedPlugins) ? [...installedPlugins] : [];
+  const apks = Array.isArray(apkSources) ? [...apkSources] : [];
+  const signals = Array.isArray(sourceAvailability) ? sourceAvailability : [];
+  const matchedByKey = new Map();
+
+  for (const sig of signals) {
+    const key = String(sig?.sourceKey || "").trim();
+    if (!/^(?:msync|mihon):[a-zA-Z0-9._-]{1,64}$/.test(key)) continue;
+    const normKey = key.startsWith("msync:") ? key.toLowerCase() : key;
+    const latestChapter =
+      sig?.latestChapter != null && Number.isFinite(Number(sig.latestChapter))
+        ? Number(sig.latestChapter)
+        : null;
+    const reportCount = Math.max(1, Number(sig?.reportCount) || 1);
+    const prev = matchedByKey.get(normKey);
+    if (
+      !prev ||
+      (latestChapter ?? -1) > (prev.latestChapter ?? -1) ||
+      ((latestChapter ?? -1) === (prev.latestChapter ?? -1) && reportCount > prev.reportCount)
+    ) {
+      matchedByKey.set(normKey, { latestChapter, reportCount });
+    }
+  }
+
+  const scoreFor = (key) => {
+    const hit = matchedByKey.get(key);
+    if (!hit) return null;
+    return (hit.latestChapter ?? 0) * 10_000 + hit.reportCount;
+  };
+
+  const sortWithKey = (list, keyFn) =>
+    list
+      .map((item, idx) => ({ item, idx, score: scoreFor(keyFn(item)) }))
+      .sort((a, b) => {
+        if (a.score != null && b.score != null) {
+          return b.score - a.score || a.idx - b.idx;
+        }
+        if (a.score != null) return -1;
+        if (b.score != null) return 1;
+        return a.idx - b.idx;
+      })
+      .map((x) => x.item);
+
+  return {
+    plugins: sortWithKey(plugins, (rec) => `msync:${String(rec?.pluginId || "").trim().toLowerCase()}`),
+    apkSources: sortWithKey(apks, (src) => `mihon:${String(src?.sourceId || "").trim()}`),
+    matchedByKey,
+  };
+}
+
+/**
  * Mihon-parity Source Migration tool:
  * Searches installed Portable Plugins and enabled Android APK extensions for the same title,
+ * prioritizing installed sources confirmed by opaque cloud availability signals,
  * previews matched chapters + chapter count delta via `matchChaptersForMigration`, and transfers
  * read progress, bookmarks, categories, and trackers in 1 click.
  */
@@ -32,49 +89,67 @@ export function createMigrationManager(ctx) {
   async function searchMigrationCandidates(work, query) {
     const results = [];
     const profileId = getActiveProfile().profileId;
-    const installedPlugins = ctx.plugins?.getInstalledPluginsList?.(profileId) || [];
+    const rawPlugins = ctx.plugins?.getInstalledPluginsList?.(profileId) || [];
+    const rawApkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
     const allowNsfw = activeProfileAllowsNsfw();
 
-    // 1. Search installed Portable Plugins (up to 6 concurrently)
-    const pluginJobs = installedPlugins
-      .filter((rec) => !rec?.manifest?.nsfw || allowNsfw)
-      .slice(0, 6)
-      .map(async (rec) => {
-        try {
-          const client = new SourcePluginClient({
-            bridge: state.bridge,
-            httpFetch: ctx.plugins.getPluginFetchFor(rec),
-          });
-          const res = await client.search({
-            bundle: rec.bundle,
-            allowNsfw,
-            query,
-            page: 1,
-          });
-          const items = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
-          for (const item of items.slice(0, 3)) {
-            results.push({
-              provider: "msync_plugin",
-              sourceLabel: rec.manifest?.name || rec.pluginId,
-              pluginId: rec.pluginId,
-              pluginRecord: rec,
-              mangaId: String(item.id || item.mangaId || item.url || ""),
-              url: String(item.url || item.id || ""),
-              title: String(item.title || work.canonicalTitle),
-              coverUrl: item.coverUrl || item.thumbnailUrl || "",
-            });
-          }
-        } catch {
-          // ignore individual source failures during migration search
-        }
-      });
+    // Fetch opaque availability hints with a short timeout so offline migration never stalls
+    let availability = [];
+    if (work?.cloudWorkId && ctx.social?.fetchWorkDetails) {
+      const details = await Promise.race([
+        ctx.social.fetchWorkDetails(work.cloudWorkId).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
+      ]);
+      if (Array.isArray(details?.sourceAvailability)) {
+        availability = details.sourceAvailability;
+      }
+    }
 
-    // 2. Search enabled Android APK extensions (Full flavor, up to 4)
-    const apkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
-    const apkJobs = apkSources.slice(0, 4).map(async (src) => {
+    const { plugins: rankedPlugins, apkSources: rankedApks, matchedByKey } = rankMigrationSources(
+      rawPlugins.filter((rec) => !rec?.manifest?.nsfw || allowNsfw),
+      rawApkSources,
+      availability,
+    );
+
+    // 1. Search installed Portable Plugins (up to 6 concurrently, confirmed sources first)
+    const pluginJobs = rankedPlugins.slice(0, 6).map(async (rec) => {
+      try {
+        const client = new SourcePluginClient({
+          bridge: state.bridge,
+          httpFetch: ctx.plugins.getPluginFetchFor(rec),
+        });
+        const res = await client.search({
+          bundle: rec.bundle,
+          allowNsfw,
+          query,
+          page: 1,
+        });
+        const items = Array.isArray(res?.items) ? res.items : Array.isArray(res) ? res : [];
+        const smartHint = matchedByKey.get(`msync:${String(rec.pluginId || "").trim().toLowerCase()}`) || null;
+        for (const item of items.slice(0, 3)) {
+          results.push({
+            provider: "msync_plugin",
+            sourceLabel: rec.manifest?.name || rec.pluginId,
+            pluginId: rec.pluginId,
+            pluginRecord: rec,
+            mangaId: String(item.id || item.mangaId || item.url || ""),
+            url: String(item.url || item.id || ""),
+            title: String(item.title || work.canonicalTitle),
+            coverUrl: item.coverUrl || item.thumbnailUrl || "",
+            smartHint,
+          });
+        }
+      } catch {
+        // ignore individual source failures during migration search
+      }
+    });
+
+    // 2. Search enabled Android APK extensions (Full flavor, up to 4, confirmed sources first)
+    const apkJobs = rankedApks.slice(0, 4).map(async (src) => {
       try {
         const res = await ctx.apkExt.searchApkSource(src.sourceId, query, 1);
         const items = Array.isArray(res?.items) ? res.items : [];
+        const smartHint = matchedByKey.get(`mihon:${String(src.sourceId || "").trim()}`) || null;
         for (const item of items.slice(0, 3)) {
           results.push({
             provider: "android_apk",
@@ -85,6 +160,7 @@ export function createMigrationManager(ctx) {
             url: String(item.url || ""),
             title: String(item.title || work.canonicalTitle),
             coverUrl: item.thumbnailUrl || "",
+            smartHint,
           });
         }
       } catch {
@@ -93,6 +169,12 @@ export function createMigrationManager(ctx) {
     });
 
     await Promise.allSettled([...pluginJobs, ...apkJobs]);
+    // Keep confirmed smart matches at the top of the candidate list
+    results.sort((a, b) => {
+      const sa = a.smartHint ? (a.smartHint.latestChapter ?? 0) * 10_000 + a.smartHint.reportCount : -1;
+      const sb = b.smartHint ? (b.smartHint.latestChapter ?? 0) * 10_000 + b.smartHint.reportCount : -1;
+      return sb - sa;
+    });
     return results;
   }
 
@@ -230,12 +312,18 @@ export function createMigrationManager(ctx) {
       row.style.flexDirection = "column";
       row.style.alignItems = "stretch";
       row.style.gap = "8px";
+      const smartBadgeHtml = cand.smartHint
+        ? `<span class="tag-badge" style="background:rgba(16,185,129,0.16);color:#34d399;border-color:rgba(16,185,129,0.3);">★ ${
+            cand.smartHint.latestChapter != null ? `Ch. ${escapeHtml(String(cand.smartHint.latestChapter))}` : "Confirmed"
+          }</span>`
+        : "";
       row.innerHTML = `
         <div class="row-between" style="gap:10px;">
           <div style="min-width:0; flex:1;">
             <div style="font-weight:600; font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(cand.title)}</div>
             <div class="row" style="gap:6px; margin-top:3px; flex-wrap:wrap;">
               <span class="tag-badge accent">${escapeHtml(cand.sourceLabel)}</span>
+              ${smartBadgeHtml}
             </div>
           </div>
           <button class="btn btn-sm btn-primary" type="button" data-preview>Preview Match</button>

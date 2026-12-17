@@ -1521,5 +1521,169 @@ test("readerPrefs auto-detects webtoon metadata/dimensions and syncManager enfor
   assert.equal(isAutoSyncBlockedByNetwork({ saveData: false, type: "wifi" }, true), false);
 });
 
+test("Wave-4 smart migration ranking, reading stats, trackers list import, update circuit breaker, cover theme, and source groups", async () => {
+  const { rankMigrationSources } = await import("../../../apps/web/src/modules/migrationManager.mjs");
+  const { computeReadingStats, formatReadingWrappedText } = await import(
+    "../../../apps/web/src/modules/readingStats.mjs"
+  );
+  const { classifyUpdateError, createUpdateCircuitBreaker } = await import(
+    "../../../apps/web/src/modules/updateDiagnostics.mjs"
+  );
+  const { pickAccentColorFromRgba } = await import("../../../apps/web/src/modules/coverTheme.mjs");
+  const { filterPluginsBySourceGroup } = await import("../../../apps/web/src/modules/searchGroups.mjs");
+  const {
+    parseAniListMediaListCollection,
+    parseMalUserMangaList,
+    KitsuTrackerClient,
+    MangaUpdatesTrackerClient,
+    TRACKER_ID_KITSU,
+    TRACKER_ID_MANGA_UPDATES,
+  } = await import("../src/index.mjs");
+
+  // 1. Smart cross-source migration ranking (only installed sources, opaque keys)
+  const ranked = rankMigrationSources(
+    [{ pluginId: "alpha" }, { pluginId: "beta" }, { pluginId: "gamma" }],
+    [{ sourceId: 101 }, { sourceId: 202 }],
+    [
+      { sourceKey: "https://evil.example/manga", latestChapter: 999, reportCount: 50 },
+      { sourceKey: "msync:uninstalled", latestChapter: 500, reportCount: 20 },
+      { sourceKey: "msync:gamma", latestChapter: 120, reportCount: 4 },
+      { sourceKey: "msync:beta", latestChapter: 135, reportCount: 2 },
+      { sourceKey: "mihon:202", latestChapter: 140, reportCount: 6 },
+    ],
+  );
+  assert.deepEqual(
+    ranked.plugins.map((p) => p.pluginId),
+    ["beta", "gamma", "alpha"],
+  );
+  assert.deepEqual(
+    ranked.apkSources.map((s) => s.sourceId),
+    [202, 101],
+  );
+  assert.equal(ranked.matchedByKey.has("https://evil.example/manga"), false);
+
+  // 2. Reading stats & wrapped formatter
+  const nowMs = Date.UTC(2026, 11, 16, 12, 0, 0);
+  const day = 24 * 60 * 60 * 1000;
+  const stats = computeReadingStats(
+    [
+      { workId: "w1", canonicalTitle: "Solo", author: "Chugong", publicationStatus: "completed", canonicalTags: ["action", "fantasy"] },
+      { workId: "w2", canonicalTitle: "Tower", author: "SIU", publicationStatus: "ongoing", canonicalTags: ["action"] },
+      { workId: "w3", canonicalTitle: "Unread", author: "Unknown", canonicalTags: ["slice-of-life"] },
+    ],
+    {
+      c1: { workId: "w1", read: true, total: 20, readAtMs: nowMs },
+      c2: { workId: "w1", read: true, total: 22, readAtMs: nowMs - day },
+      c3: { workId: "w2", read: true, total: 18, readAtMs: nowMs - 2 * day },
+    },
+    nowMs,
+  );
+  assert.equal(stats.totalWorks, 3);
+  assert.equal(stats.completedCount, 1);
+  assert.equal(stats.readingCount, 1);
+  assert.equal(stats.unreadCount, 1);
+  assert.equal(stats.totalChaptersRead, 3);
+  assert.equal(stats.currentStreakDays, 3);
+  assert.equal(stats.longestStreakDays, 3);
+  assert.equal(stats.topTags[0].tag, "action");
+  const card = formatReadingWrappedText(stats, "Main");
+  assert.ok(card.includes("Chapters read: 3"));
+  assert.ok(card.includes("Streak: 3d current"));
+
+  // 3. AniList & MAL mass list parsers + Kitsu / MangaUpdates search clients
+  const alList = parseAniListMediaListCollection({
+    MediaListCollection: {
+      lists: [
+        {
+          entries: [
+            {
+              status: "CURRENT",
+              progress: 45,
+              score: 8.5,
+              media: {
+                id: 105398,
+                idMal: 121496,
+                chapters: 200,
+                genres: ["Action", "Fantasy"],
+                title: { english: "Solo Leveling" },
+                coverImage: { large: "https://cdn.example/solo.jpg" },
+              },
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(alList.length, 1);
+  assert.equal(alList[0].malId, 121496);
+  assert.equal(alList[0].lastChapterRead, 45);
+
+  const malList = parseMalUserMangaList({
+    data: [
+      {
+        node: { id: 121496, title: "Solo Leveling", num_chapters: 200 },
+        list_status: { status: "completed", num_chapters_read: 200, score: 9 },
+      },
+    ],
+  });
+  assert.equal(malList.length, 1);
+  assert.equal(malList[0].remoteId, 121496);
+  assert.equal(malList[0].lastChapterRead, 200);
+
+  const kitsu = new KitsuTrackerClient({
+    httpFetch: async () => ({
+      ok: true,
+      json: async () => ({
+        data: [{ id: "41234", attributes: { canonicalTitle: "Chainsaw Man", slug: "chainsaw-man", chapterCount: 180 } }],
+      }),
+    }),
+  });
+  const kitsuHits = await kitsu.searchManga("Chainsaw Man");
+  assert.equal(kitsuHits[0].trackerId, TRACKER_ID_KITSU);
+  assert.equal(kitsuHits[0].remoteId, 41234);
+
+  const mu = new MangaUpdatesTrackerClient({
+    httpFetch: async () => ({
+      ok: true,
+      json: async () => ({
+        results: [{ record: { series_id: 987654, title: "Frieren", latest_chapter: 130 } }],
+      }),
+    }),
+  });
+  const muHits = await mu.searchManga("Frieren");
+  assert.equal(muHits[0].trackerId, TRACKER_ID_MANGA_UPDATES);
+  assert.equal(muHits[0].remoteId, 987654);
+
+  // 4. Update diagnostics & circuit breaker
+  assert.equal(classifyUpdateError({ status: 429, message: "Too Many Requests" }).kind, "rate_limit");
+  assert.equal(classifyUpdateError(new Error("Cloudflare challenge 503")).kind, "cloudflare");
+  const breaker = createUpdateCircuitBreaker({ failureThreshold: 2, cooldownMs: 60_000 });
+  assert.equal(breaker.canAttempt("src-a", 1000), true);
+  assert.equal(breaker.recordFailure("src-a", new Error("429"), 1000).tripped, false);
+  assert.equal(breaker.recordFailure("src-a", new Error("429"), 2000).tripped, true);
+  assert.equal(breaker.canAttempt("src-a", 5000), false);
+  assert.equal(breaker.canAttempt("src-a", 70_000), true);
+
+  // 5. Dynamic cover theme & source group filter
+  const vividPixels = new Uint8Array([
+    240, 80, 60, 255,
+    242, 78, 62, 255,
+    10, 10, 10, 255,
+  ]);
+  const hex = pickAccentColorFromRgba(vividPixels);
+  assert.ok(/^#[0-9a-f]{6}$/.test(hex));
+  assert.equal(pickAccentColorFromRgba(new Uint8Array([20, 20, 20, 255])), null);
+
+  const filtered = filterPluginsBySourceGroup(
+    [{ pluginId: "mangadex" }, { pluginId: "asura" }, { pluginId: "komik" }],
+    { name: "ID", sourceIds: ["komik"] },
+  );
+  assert.deepEqual(
+    filtered.map((x) => x.pluginId),
+    ["komik"],
+  );
+});
+
+
 
 

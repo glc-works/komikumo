@@ -9,6 +9,13 @@ import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { buildTagCatalog } from "./libraryView.mjs";
+import {
+  deleteSavedSearch,
+  deleteSourceGroup,
+  filterPluginsBySourceGroup,
+  loadSavedSearches,
+  loadSourceGroups,
+} from "./searchGroups.mjs";
 
 export function formatRelativeDay(tsMs) {
   if (!tsMs) return "Earlier";
@@ -432,6 +439,8 @@ export function createHomeSearchView(ctx) {
     const q = state.searchQuery.trim();
     if (input.value !== state.searchQuery) input.value = state.searchQuery;
     if (clearBtn) clearBtn.hidden = !q;
+    const saveSearchBtn = $("btn-save-current-search");
+    if (saveSearchBtn) saveSearchBtn.hidden = !q;
 
     document.querySelectorAll("[data-search-scope]").forEach((b) => {
       b.setAttribute("aria-pressed", String(b.dataset.searchScope === state.searchScope));
@@ -441,6 +450,68 @@ export function createHomeSearchView(ctx) {
     const profileId = getActiveProfile().profileId;
     const progressList = loadProfileProgress(profileId);
     const catalog = buildTagCatalog(works);
+
+    const savedSearches = loadSavedSearches(profileId);
+    const savedWrap = $("search-saved-wrap");
+    const savedList = $("search-saved-list");
+    if (savedWrap && savedList) {
+      savedWrap.hidden = savedSearches.length === 0;
+      savedList.innerHTML = "";
+      for (const item of savedSearches) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.innerHTML = `<span>★ ${escapeHtml(item.label)}</span><span class="chip-badge" data-del-saved aria-label="Remove">×</span>`;
+        chip.addEventListener("click", (ev) => {
+          if (ev.target?.closest?.("[data-del-saved]")) {
+            ev.stopPropagation();
+            deleteSavedSearch(profileId, item.id);
+            renderSearchView();
+            return;
+          }
+          state.searchScope = item.scope || "all";
+          state.searchQuery = item.query;
+          renderSearchView();
+        });
+        savedList.appendChild(chip);
+      }
+    }
+
+    const sourceGroups = loadSourceGroups(profileId);
+    const groupsList = $("search-groups-list");
+    if (groupsList) {
+      groupsList.innerHTML = "";
+      const allChip = document.createElement("button");
+      allChip.type = "button";
+      allChip.className = "chip";
+      allChip.setAttribute("aria-pressed", String(!state.activeSourceGroupId));
+      allChip.textContent = "All Sources";
+      allChip.addEventListener("click", () => {
+        state.activeSourceGroupId = null;
+        renderSearchView();
+      });
+      groupsList.appendChild(allChip);
+
+      for (const grp of sourceGroups) {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "chip";
+        chip.setAttribute("aria-pressed", String(state.activeSourceGroupId === grp.id));
+        chip.innerHTML = `<span>${escapeHtml(grp.name)} (${grp.sourceIds.length})</span><span class="chip-badge" data-del-grp aria-label="Delete group">×</span>`;
+        chip.addEventListener("click", (ev) => {
+          if (ev.target?.closest?.("[data-del-grp]")) {
+            ev.stopPropagation();
+            if (state.activeSourceGroupId === grp.id) state.activeSourceGroupId = null;
+            deleteSourceGroup(profileId, grp.id);
+            renderSearchView();
+            return;
+          }
+          state.activeSourceGroupId = state.activeSourceGroupId === grp.id ? null : grp.id;
+          renderSearchView();
+        });
+        groupsList.appendChild(chip);
+      }
+    }
 
     const recents = loadProfileRecentSearches(profileId);
     const recentWrap = $("search-recent-wrap");
@@ -552,12 +623,19 @@ export function createHomeSearchView(ctx) {
       }
     }
 
-    const installed = loadProfileInstalledPlugins(profileId);
+    const allInstalled = loadProfileInstalledPlugins(profileId);
+    const activeGroup = state.activeSourceGroupId
+      ? sourceGroups.find((g) => g.id === state.activeSourceGroupId) || null
+      : null;
+    const installed = activeGroup ? filterPluginsBySourceGroup(allInstalled, activeGroup) : allInstalled;
     const provCfg = loadProviderConfig();
     const hint = $("search-online-hint");
     if (hint) {
       if (installed.length > 0) {
-        hint.textContent = `Ready to search "${q}" using installed portable plugin (${installed[0].name || installed[0].id}).`;
+        const groupNote = activeGroup ? ` [Group: ${activeGroup.name}]` : "";
+        hint.textContent = `Ready to search "${q}" using installed portable plugin (${installed[0].name || installed[0].id})${groupNote}.`;
+      } else if (activeGroup) {
+        hint.textContent = `No installed plugins match source group "${activeGroup.name}". Select "All Sources" or add plugins.`;
       } else if (provCfg?.baseUrl) {
         hint.textContent = `Ready to search "${q}" on ${provCfg.type === "komga" ? "Komga" : "Suwayomi"} (${provCfg.baseUrl}).`;
       } else {

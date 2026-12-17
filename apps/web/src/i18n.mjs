@@ -97,6 +97,13 @@ export const TRANSLATIONS = {
     communityHeading: "Community Ratings & Comments",
     readerCommentsBtn: "Comments",
     spoilerLabel: "Spoiler",
+    accountReadingStats: "Reading Stats & Wrapped",
+    statsModalTitle: "Reading Stats & Wrapped",
+    statsCopyWrapped: "Copy Wrapped Card",
+    searchSaveBtn: "Save",
+    searchSavedTitle: "Saved Searches",
+    searchGroupsTitle: "Source Groups",
+    updateDiagRetry: "Retry Failed",
   },
   id: {
     brandSub: "Pembaca Komik Lintas Perangkat",
@@ -191,6 +198,13 @@ export const TRANSLATIONS = {
     communityHeading: "Rating & Komentar Komunitas",
     readerCommentsBtn: "Komentar",
     spoilerLabel: "Spoiler",
+    accountReadingStats: "Statistik & Wrapped",
+    statsModalTitle: "Statistik & Wrapped",
+    statsCopyWrapped: "Salin Kartu Wrapped",
+    searchSaveBtn: "Simpan",
+    searchSavedTitle: "Pencarian Tersimpan",
+    searchGroupsTitle: "Grup Sumber",
+    updateDiagRetry: "Coba Lagi yang Gagal",
   },
 };
 

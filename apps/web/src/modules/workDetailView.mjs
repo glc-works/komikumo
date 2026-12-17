@@ -8,6 +8,7 @@ import {
 } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { extractCoverAccentColor } from "./coverTheme.mjs";
 
 /**
  * Renders the Work Detail bottom sheet (hero cover, progress summary, categories & tags,
@@ -21,7 +22,10 @@ export function createWorkDetailView(ctx) {
     state.detailWork = work;
 
     const detailSheet = $("modal-work-detail")?.querySelector(".detail-modal");
-    if (detailSheet) detailSheet.scrollTop = 0;
+    if (detailSheet) {
+      detailSheet.scrollTop = 0;
+      detailSheet.style.removeProperty("--detail-accent");
+    }
 
     const safeCover = sanitizeSafeImageUrl(work.coverUrl);
     const heroBg = $("detail-hero-bg");
@@ -41,6 +45,20 @@ export function createWorkDetailView(ctx) {
         bgTargetId: "detail-hero-bg",
       });
       observeLazyCovers(coverEl);
+      const coverImg = coverEl.querySelector("img");
+      if (coverImg && detailSheet) {
+        const applyAccent = () => {
+          const accent = extractCoverAccentColor(coverImg);
+          if (accent) {
+            detailSheet.style.setProperty("--detail-accent", accent);
+          }
+        };
+        if (coverImg.complete && coverImg.naturalWidth > 0) {
+          applyAccent();
+        } else {
+          coverImg.addEventListener("load", applyAccent, { once: true });
+        }
+      }
     }
 
     $("detail-title").textContent = work.canonicalTitle;
