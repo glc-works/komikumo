@@ -208,5 +208,70 @@ class MsyncAndroidBridgeTest {
         NotificationHelper.resolveChannelId("app_update") shouldBe NotificationHelper.CHANNEL_SYNC
         NotificationHelper.resolveChannelId("updates") shouldBe NotificationHelper.CHANNEL_UPDATES
     }
+
+    @Test
+    fun `AssetMimeResolver resolves msync custom scheme and msync glcode id App Links safely`() {
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "msync://add-repo?url=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef",
+        ) shouldBe "https://msync-app.glcode.id/?addRepo=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "https://msync.glcode.id/title/solo-leveling",
+        ) shouldBe "https://msync-app.glcode.id/?openTitle=solo-leveling&q=solo+leveling"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "msync://sync",
+        ) shouldBe "https://msync-app.glcode.id/?open=sync"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "msync://add-repo?url=javascript:alert(1)",
+        ) shouldBe null
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "https://evil.example.com/title/solo-leveling",
+        ) shouldBe null
+    }
+
+    @Test
+    fun `SyncBackgroundWorker refreshes expired OAuth access tokens via form POST and handles 401 cleanly`() = runTest {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/oauth/token") { ex ->
+            val body = ex.requestBody.readBytes().toString(Charsets.UTF_8)
+            if (body.contains("refresh_token=good_rt") && body.contains("client_id=test-client")) {
+                val reply = """{"access_token":"new_at_123","refresh_token":"rotated_rt_456","expires_in":3600}""".toByteArray(Charsets.UTF_8)
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(200, reply.size.toLong())
+                ex.responseBody.use { it.write(reply) }
+            } else {
+                val reply = """{"error":"invalid_grant"}""".toByteArray(Charsets.UTF_8)
+                ex.sendResponseHeaders(401, reply.size.toLong())
+                ex.responseBody.use { it.write(reply) }
+            }
+        }
+        server.start()
+        try {
+            val endpoint = "http://127.0.0.1:${server.address.port}/oauth/token"
+            val http = NativeHttpClient()
+
+            val rotated = SyncBackgroundWorker.refreshOAuthAccessToken(
+                http = http,
+                tokenEndpoint = endpoint,
+                clientId = "test-client",
+                refreshToken = "good_rt",
+            )
+            rotated?.accessToken shouldBe "new_at_123"
+            rotated?.refreshToken shouldBe "rotated_rt_456"
+
+            val failed = SyncBackgroundWorker.refreshOAuthAccessToken(
+                http = http,
+                tokenEndpoint = endpoint,
+                clientId = "test-client",
+                refreshToken = "revoked_rt",
+            )
+            failed shouldBe null
+        } finally {
+            server.stop(0)
+        }
+    }
 }
 

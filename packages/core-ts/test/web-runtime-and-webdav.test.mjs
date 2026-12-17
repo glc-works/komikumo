@@ -712,4 +712,118 @@ test("findAvailablePortablePluginUpdates and findAvailableApkExtensionUpdates de
   assert.equal(apkUpdates[0].apkUrl, "https://repo.example/asura-30.apk");
 });
 
+test("computeSyncStatusBannerState and summarizePeerDevices surface actionable alerts and peer devices cleanly", async () => {
+  const { computeSyncStatusBannerState, summarizePeerDevices } = await import(
+    "../../../apps/web/src/modules/syncManager.mjs"
+  );
+
+  // Healthy & idle stays hidden
+  assert.equal(
+    computeSyncStatusBannerState({ connected: true, online: true, phase: "synced", hasPendingPush: false }),
+    null,
+  );
+  // Session expiry surfaces 1-tap sign-in banner
+  const reauth = computeSyncStatusBannerState({
+    connected: true,
+    online: true,
+    phase: "error",
+    error: "HTTP 401 Session expired or revoked",
+  });
+  assert.equal(reauth?.kind, "reauth");
+  // Offline with pending local edits
+  const offline = computeSyncStatusBannerState({
+    connected: true,
+    online: false,
+    phase: "pending",
+    hasPendingPush: true,
+  });
+  assert.equal(offline?.kind, "offline_pending");
+  // Wi-Fi only mode blocking upload on cellular
+  const wifi = computeSyncStatusBannerState({
+    connected: true,
+    online: true,
+    phase: "pending",
+    hasPendingPush: true,
+    wifiBlocked: true,
+  });
+  assert.equal(wifi?.kind, "wifi_paused");
+
+  const now = 1_750_000_000_000;
+  const peers = summarizePeerDevices({
+    peerHeads: {
+      "379c3859": { deviceName: "HBP-LX9", headSeq: 42, updatedAtMs: now - 5 * 60_000 },
+      "msync-desktop-9a8b7c": { headSeq: 12, updatedAtMs: now - 3 * 3600_000 },
+    },
+    localDeviceId: "msync-android-111111",
+    localDeviceLabel: "This device (android)",
+    localSyncedAtMs: now - 20_000,
+    localHeadSeq: 18,
+    nowMs: now,
+  });
+  assert.equal(peers.length, 3);
+  assert.equal(peers[0].isLocal, true);
+  assert.equal(peers[0].relativeTime, "Just now");
+  assert.equal(peers[1].name, "HBP-LX9");
+  assert.equal(peers[1].relativeTime, "5m ago");
+  assert.equal(peers[2].relativeTime, "3h ago");
+});
+
+test("category-filtered Smart Updates, scheduled auto-check, and dead-source streak tracking behave deterministically", async () => {
+  const {
+    selectChapterUpdateCandidates,
+    shouldRunScheduledChapterCheck,
+    updateWorkFailureStreaks,
+  } = await import("../../../apps/web/src/modules/pluginsManager.mjs");
+
+  const works = [
+    {
+      workId: "w_reading",
+      canonicalTitle: "Reading Title",
+      categoryIds: ["cat_reading"],
+      sourceBindings: [{ provider: "msync_plugin", pluginId: "mangadex", url: "/1" }],
+    },
+    {
+      workId: "w_hold",
+      canonicalTitle: "On Hold Title",
+      categoryIds: ["cat_hold"],
+      sourceBindings: [{ provider: "msync_plugin", pluginId: "mangadex", url: "/2" }],
+    },
+  ];
+  const filtered = selectChapterUpdateCandidates({
+    works,
+    installedPlugins: [{ manifest: { pluginId: "mangadex" } }],
+    categoryId: "cat_reading",
+    skipCompleted: true,
+  });
+  assert.equal(filtered.candidates.length, 1);
+  assert.equal(filtered.candidates[0].work.workId, "w_reading");
+  assert.equal(filtered.skippedCategoryCount, 1);
+
+  const now = 1_750_000_000_000;
+  assert.equal(
+    shouldRunScheduledChapterCheck({ intervalHours: 12, lastCheckedAtMs: now - 13 * 3600_000, nowMs: now, online: true, wifiBlocked: false }),
+    true,
+  );
+  assert.equal(
+    shouldRunScheduledChapterCheck({ intervalHours: 12, lastCheckedAtMs: now - 4 * 3600_000, nowMs: now, online: true, wifiBlocked: false }),
+    false,
+  );
+  assert.equal(
+    shouldRunScheduledChapterCheck({ intervalHours: 12, lastCheckedAtMs: 0, nowMs: now, online: true, wifiBlocked: true }),
+    false,
+  );
+
+  let streaks = updateWorkFailureStreaks({}, {
+    failedEntries: [{ workId: "w_bad", title: "Dead Source Manga", sourceKey: "badsrc", label: "Source Parser Error" }],
+  });
+  assert.equal(streaks.w_bad.count, 1);
+  streaks = updateWorkFailureStreaks(streaks, {
+    failedEntries: [{ workId: "w_bad", title: "Dead Source Manga", sourceKey: "badsrc", label: "Source Parser Error" }],
+  });
+  assert.equal(streaks.w_bad.count, 2);
+  streaks = updateWorkFailureStreaks(streaks, { succeededWorkIds: ["w_bad"] });
+  assert.equal(streaks.w_bad, undefined);
+});
+
+
 

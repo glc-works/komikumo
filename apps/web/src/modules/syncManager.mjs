@@ -33,7 +33,7 @@ import {
   saveCorsRelayConfig,
   saveOnboardingSeen,
 } from "../store.mjs";
-import { GLC_PKCE_SESSION_KEY, getRuntimeHttpFetch } from "./runtime.mjs";
+import { GLC_PKCE_SESSION_KEY, escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
 import { triggerHaptic } from "./haptics.mjs";
 
 export function isAutoSyncBlockedByNetwork(connection, wifiOnly = false) {
@@ -42,6 +42,113 @@ export function isAutoSyncBlockedByNetwork(connection, wifiOnly = false) {
   const connType = String(connection?.type || "").toLowerCase();
   if (connType === "cellular") return true;
   return false;
+}
+
+export function formatRelativeSyncTime(tsMs, nowMs = Date.now()) {
+  const ts = Number(tsMs) || 0;
+  if (ts <= 0) return "Never";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
+
+/**
+ * Pure selector for the Home sync status banner.
+ * Returns null when everything is healthy/idle so the Home screen stays uncluttered.
+ */
+export function computeSyncStatusBannerState({
+  connected = false,
+  online = true,
+  phase = "idle",
+  error = "",
+  hasPendingPush = false,
+  wifiBlocked = false,
+} = {}) {
+  if (!connected) return null;
+  const errStr = String(error || "").trim();
+  const isAuthErr = /\b401\b|expired|revoked|unauthorized|sign in again/i.test(errStr);
+  if (phase === "error" && isAuthErr) {
+    return {
+      kind: "reauth",
+      title: "Cloud sync session expired",
+      subtitle: "Sign in again to resume automatic sync across devices.",
+      actionLabel: "Sign In",
+    };
+  }
+  if (!online && hasPendingPush) {
+    return {
+      kind: "offline_pending",
+      title: "Offline · changes saved locally",
+      subtitle: "Your reading progress will upload automatically when back online.",
+      actionLabel: "Sync Info",
+    };
+  }
+  if (wifiBlocked && hasPendingPush) {
+    return {
+      kind: "wifi_paused",
+      title: "Sync waiting for Wi-Fi",
+      subtitle: "Wi-Fi Only mode is on — tap Sync Now to upload on mobile data.",
+      actionLabel: "Sync Now",
+    };
+  }
+  if (phase === "error" && errStr) {
+    return {
+      kind: "error",
+      title: "Cloud sync paused",
+      subtitle: errStr.slice(0, 120),
+      actionLabel: "Retry Sync",
+    };
+  }
+  return null;
+}
+
+/**
+ * Summarizes this device + known remote sync peers (e.g. Mihon Sync, Desktop, other phones)
+ * sorted by most recent sync timestamp.
+ */
+export function summarizePeerDevices({
+  peerHeads = {},
+  localDeviceId = "",
+  localDeviceLabel = "This device",
+  localSyncedAtMs = 0,
+  localHeadSeq = 0,
+  nowMs = Date.now(),
+} = {}) {
+  const entries = [];
+  if (localDeviceId) {
+    entries.push({
+      deviceId: localDeviceId,
+      name: localDeviceLabel,
+      isLocal: true,
+      headSeq: Number(localHeadSeq) || 0,
+      updatedAtMs: Number(localSyncedAtMs) || 0,
+      relativeTime: formatRelativeSyncTime(localSyncedAtMs, nowMs),
+    });
+  }
+  for (const [peerId, head] of Object.entries(peerHeads || {})) {
+    if (!peerId || peerId === localDeviceId) continue;
+    const updatedAtMs = Number(head?.updatedAtMs || head?.updatedAt || head?.pushedAtMs || 0);
+    const headSeq = Number(head?.headSeq || head?.seq || 0);
+    const rawName = String(head?.deviceName || head?.label || "").trim();
+    const label = rawName || (/^msync-/i.test(peerId) ? `MSync (${peerId.slice(-6)})` : `Mihon Sync (${peerId.slice(0, 8)})`);
+    entries.push({
+      deviceId: peerId,
+      name: label,
+      isLocal: false,
+      headSeq,
+      updatedAtMs,
+      relativeTime: formatRelativeSyncTime(updatedAtMs, nowMs),
+    });
+  }
+  return entries.sort((a, b) => {
+    if (a.isLocal !== b.isLocal) return a.isLocal ? -1 : 1;
+    return (b.updatedAtMs || 0) - (a.updatedAtMs || 0);
+  });
 }
 
 export function createSyncManager(ctx) {
@@ -206,6 +313,89 @@ export function createSyncManager(ctx) {
     );
   }
 
+  function renderHomeSyncStatusBanner(cfg) {
+    const bannerEl = $("home-sync-status-banner");
+    if (!bannerEl) return;
+    const connected = Boolean(cfg?.baseUrl && (cfg?.password || cfg?.username));
+    const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+    const banner = computeSyncStatusBannerState({
+      connected,
+      online,
+      phase: autoSyncPhase,
+      error: lastAutoSyncError,
+      hasPendingPush: Boolean(autoPushTimer || pendingAutoPush),
+      wifiBlocked: isAutoSyncBlockedOnCurrentNetwork(),
+    });
+    if (!banner) {
+      bannerEl.hidden = true;
+      bannerEl.innerHTML = "";
+      return;
+    }
+    bannerEl.hidden = false;
+    bannerEl.innerHTML = `
+      <div style="min-width:0; flex:1 1 180px;">
+        <div style="font-weight:700; font-size:13px;">${escapeHtml(banner.title)}</div>
+        <div class="muted" style="font-size:12px;">${escapeHtml(banner.subtitle)}</div>
+      </div>
+      <button class="btn btn-primary btn-sm" type="button" data-sync-banner-action="${escapeHtml(banner.kind)}">${escapeHtml(banner.actionLabel)}</button>
+    `;
+    bannerEl.querySelector("[data-sync-banner-action]")?.addEventListener("click", () => {
+      triggerHaptic("light");
+      if (banner.kind === "reauth") {
+        void startGlcOAuthSignIn({ prompt: "login" });
+      } else if (banner.kind === "wifi_paused" || banner.kind === "error") {
+        void pullSyncPeers({ silent: false, incremental: true }).then(() => {
+          if (autoPushTimer || pendingAutoPush) {
+            return pushSyncSnapshot({ silent: false });
+          }
+        });
+      } else {
+        $("btn-topbar-account")?.click();
+      }
+    });
+  }
+
+  function renderConnectedPeersList(cfg) {
+    const panel = $("sync-peers-panel");
+    const listEl = $("sync-peers-list");
+    const countEl = $("sync-peers-count");
+    if (!panel || !listEl) return;
+    const connected = Boolean(cfg?.baseUrl && (cfg?.password || cfg?.username));
+    if (!connected) {
+      panel.hidden = true;
+      listEl.innerHTML = "";
+      return;
+    }
+    const active = getActiveProfile?.();
+    const peerHeads = active ? getPersistedPeerHeads(active.profileId) : {};
+    const peers = summarizePeerDevices({
+      peerHeads,
+      localDeviceId: state.deviceId || "",
+      localDeviceLabel: `This device (${detectDriveDevicePlatform()})`,
+      localSyncedAtMs: Number(cfg?.lastSyncedAtMs || lastPullAtMs || 0),
+      localHeadSeq: Number(cfg?.headSeq || 0),
+    });
+    panel.hidden = false;
+    if (countEl) {
+      countEl.textContent = `${peers.length} ${peers.length === 1 ? "device" : "devices"}`;
+    }
+    listEl.innerHTML = peers
+      .map(
+        (p) => `
+          <div class="row-between" style="gap:8px; font-size:12.5px; padding:4px 0; border-bottom:1px solid var(--hairline);">
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:${p.isLocal ? "700" : "600"}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                ${escapeHtml(p.name)}${p.isLocal ? ' <span class="tag-badge accent" style="margin-left:4px;">Current</span>' : ""}
+              </div>
+              <div class="muted mono" style="font-size:11px;">seq #${p.headSeq} · ${escapeHtml(p.deviceId.slice(0, 12))}</div>
+            </div>
+            <span class="muted" style="font-size:11.5px; white-space:nowrap;">${escapeHtml(p.relativeTime)}</span>
+          </div>
+        `,
+      )
+      .join("");
+  }
+
   function updateGlcOAuthStatusUi(cfg) {
     const isGlcConnected = Boolean(
       cfg?.backend === "glc" && cfg?.password && (cfg?.glcAccountEmail || cfg?.username),
@@ -230,10 +420,20 @@ export function createSyncManager(ctx) {
     if (advDetails && isGlcConnected) {
       advDetails.open = false;
     }
+    renderHomeSyncStatusBanner(cfg);
+    renderConnectedPeersList(cfg);
     try {
       const bridge = window.__MSYNC_ANDROID_BRIDGE__;
       if (typeof bridge?.configureBackgroundSync === "function") {
         const enabled = Boolean(cfg?.baseUrl && (cfg?.password || cfg?.username) && (cfg?.backend === "glc" || cfg?.backend === "webdav"));
+        const isDeviceToken = String(cfg?.password || "").startsWith("gld_");
+        const canRefreshOAuth = Boolean(enabled && cfg?.backend === "glc" && !isDeviceToken && cfg?.glcRefreshToken);
+        const fallbackBaseUrls = [];
+        if (enabled && cfg?.backend === "glc" && /\/MihonSync\/?$/i.test(String(cfg.baseUrl || ""))) {
+          fallbackBaseUrls.push(
+            String(cfg.baseUrl).replace(/\/MihonSync\/?$/i, `/${DEFAULT_GLC_OAUTH_CONFIG.remotePrefix}`),
+          );
+        }
         bridge.configureBackgroundSync(
           JSON.stringify({
             enabled,
@@ -243,6 +443,10 @@ export function createSyncManager(ctx) {
             localDeviceId: state.deviceId || "",
             lastKnownSyncMs: Number(cfg?.lastSyncedAtMs || lastPullAtMs || 0),
             wifiOnly: isSyncWifiOnlyEnabled(),
+            refreshToken: canRefreshOAuth ? String(cfg.glcRefreshToken || "") : "",
+            tokenEndpoint: canRefreshOAuth ? DEFAULT_GLC_OAUTH_CONFIG.tokenEndpoint : "",
+            clientId: canRefreshOAuth ? DEFAULT_GLC_OAUTH_CONFIG.clientId : "",
+            fallbackBaseUrls,
           }),
         );
       }
@@ -368,19 +572,43 @@ export function createSyncManager(ctx) {
     }
   }
 
-  async function ensureFreshGlcAccessToken(profileId, cfg) {
-    // Paired GLC Drive device tokens (gld_...) are long-lived WebDAV credentials and don't expire hourly.
-    if (cfg.backend !== "glc" || !cfg.glcRefreshToken || String(cfg.password || "").startsWith("gld_")) {
+  function adoptRotatedAndroidBackgroundTokens(profileId, cfg) {
+    try {
+      const bridge = window.__MSYNC_ANDROID_BRIDGE__;
+      if (typeof bridge?.consumeRotatedBackgroundTokens !== "function") return cfg;
+      const raw = bridge.consumeRotatedBackgroundTokens();
+      if (!raw) return cfg;
+      const rotated = JSON.parse(raw);
+      if (!rotated?.accessToken) return cfg;
+      const updated = {
+        ...cfg,
+        password: String(cfg.password || "").startsWith("gld_") ? cfg.password : rotated.accessToken,
+        glcOidcAccessToken: rotated.accessToken,
+        glcRefreshToken: rotated.refreshToken || cfg.glcRefreshToken,
+        glcExpiresAtMs: Number(rotated.expiresAtMs) || cfg.glcExpiresAtMs,
+      };
+      saveProfileSyncConfig(profileId, updated);
+      return updated;
+    } catch {
       return cfg;
     }
-    const expiresAt = Number(cfg.glcExpiresAtMs) || 0;
-    if (expiresAt > Date.now() + 60_000 && cfg.password) {
-      return cfg;
+  }
+
+  async function ensureFreshGlcAccessToken(profileId, cfg) {
+    const hydrated = adoptRotatedAndroidBackgroundTokens(profileId, cfg);
+    // Paired GLC Drive device tokens (gld_...) are long-lived WebDAV credentials and don't expire hourly.
+    if (hydrated.backend !== "glc" || !hydrated.glcRefreshToken || String(hydrated.password || "").startsWith("gld_")) {
+      return hydrated;
+    }
+    const expiresAt = Number(hydrated.glcExpiresAtMs) || 0;
+    if (expiresAt > Date.now() + 60_000 && hydrated.password) {
+      return hydrated;
     }
     const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
-    const rotated = await oauth.refreshTokens({ refreshToken: cfg.glcRefreshToken });
+    const rotated = await oauth.refreshTokens({ refreshToken: hydrated.glcRefreshToken });
     const updated = {
-      ...cfg,
+      ...hydrated,
+      password: rotated.accessToken,
       glcOidcAccessToken: rotated.accessToken,
       glcRefreshToken: rotated.refreshToken,
       glcExpiresAtMs: rotated.expiresAtMs,
@@ -1770,7 +1998,7 @@ export function createSyncManager(ctx) {
           : cfg.baseUrl || "not configured";
 
     return formatSyncDiagnostics({
-      appVersion: "0.9.7",
+      appVersion: "0.9.8",
       platform,
       flavor,
       coreVersion: state.coreVersion || "unknown",

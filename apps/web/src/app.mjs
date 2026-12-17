@@ -612,6 +612,8 @@ function onActiveProfileChanged() {
     hydrateSyncForm();
     renderOfflineCbzShelf();
     renderPortablePluginsPanel();
+    plugins?.renderChapterUpdateCategoryFilter?.();
+    plugins?.renderDeadSourceAlerts?.();
     downloads?.hydrateDownloadPrefs?.();
     downloads?.refreshOfflineIndex?.();
     trackers?.renderTrackerIntegrationsPanel?.();
@@ -2510,7 +2512,14 @@ function bindEvents() {
     }
   });
   window.addEventListener("online", () => {
+    const active = getActiveProfile();
+    if (active) sync.updateGlcOAuthStatusUi(loadProfileSyncConfig(active.profileId));
     sync.maybeAutoPullOnResume({ force: true });
+    sync.flushPendingAutoPush();
+  });
+  window.addEventListener("offline", () => {
+    const active = getActiveProfile();
+    if (active) sync.updateGlcOAuthStatusUi(loadProfileSyncConfig(active.profileId));
   });
   window.addEventListener("pagehide", () => {
     sync.flushPendingAutoPush();
@@ -2723,29 +2732,66 @@ async function boot() {
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
     await creators.handleCreatorDeepLinkOnBoot();
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const searchQ = params.get("q")?.trim();
-      const addRepoUrl = params.get("addRepo")?.trim();
-      const addRepoKey = params.get("key")?.trim() || null;
-      if (addRepoUrl) {
-        await plugins.handleAddRepoDeepLink(addRepoUrl, addRepoKey);
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete("addRepo");
-        cleanUrl.searchParams.delete("key");
-        window.history.replaceState({}, "", cleanUrl.toString());
-      } else if (searchQ) {
-        state.searchQuery = searchQ;
-        state.searchScope = "online";
-        if ($("global-search-input")) $("global-search-input").value = searchQ;
-        switchView("search");
-        const cleanUrl = new URL(window.location.href);
-        cleanUrl.searchParams.delete("q");
-        window.history.replaceState({}, "", cleanUrl.toString());
+    const handleAppDeepLinkUrl = async (rawUrl) => {
+      try {
+        const parsed = new URL(String(rawUrl || window.location.href), window.location.origin);
+        const params = parsed.searchParams;
+        const searchQ = params.get("q")?.trim();
+        const openTitle = params.get("openTitle")?.trim();
+        const openPane = params.get("open")?.trim();
+        const addRepoUrl = params.get("addRepo")?.trim();
+        const addRepoKey = params.get("key")?.trim() || null;
+
+        if (addRepoUrl) {
+          await plugins.handleAddRepoDeepLink(addRepoUrl, addRepoKey);
+        } else if (openPane === "sync") {
+          openAccountSheet("sync");
+        } else if (openTitle) {
+          const normSlug = openTitle.toLowerCase().replace(/[^a-z0-9]+/g, "");
+          const normQ = String(searchQ || openTitle).toLowerCase().replace(/[^a-z0-9]+/g, "");
+          const works = getLibrary();
+          const match = works.find((w) => {
+            const ct = String(w?.canonicalTitle || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+            if (ct && (ct === normSlug || ct === normQ)) return true;
+            if (w?.workId === openTitle) return true;
+            const extVals = Object.values(w?.externalIds || {}).map((v) => String(v || "").toLowerCase());
+            return extVals.includes(openTitle.toLowerCase());
+          });
+          if (match) {
+            openWorkDetail(match);
+          } else {
+            const fallbackQ = searchQ || openTitle.replace(/[-_]+/g, " ").trim();
+            state.searchQuery = fallbackQ;
+            state.searchScope = "online";
+            if ($("global-search-input")) $("global-search-input").value = fallbackQ;
+            switchView("search");
+          }
+        } else if (searchQ) {
+          state.searchQuery = searchQ;
+          state.searchScope = "online";
+          if ($("global-search-input")) $("global-search-input").value = searchQ;
+          switchView("search");
+        } else {
+          return false;
+        }
+
+        if (rawUrl === window.location.href) {
+          const cleanUrl = new URL(window.location.href);
+          for (const key of ["addRepo", "key", "q", "openTitle", "open"]) {
+            cleanUrl.searchParams.delete(key);
+          }
+          window.history.replaceState({}, "", cleanUrl.toString());
+        }
+        return true;
+      } catch {
+        return false;
       }
-    } catch {
-      // ignore invalid URL search params
-    }
+    };
+    window.__MSYNC_HANDLE_DEEP_LINK__ = (url) => {
+      void handleAppDeepLinkUrl(url);
+    };
+    await handleAppDeepLinkUrl(window.location.href);
+
     maybeShowFirstRunOnboarding();
     startLiveSyncPolling();
     if (!handledOAuth && isSyncConfiguredForProfile(getActiveProfile().profileId)) {
@@ -2754,6 +2800,12 @@ async function boot() {
     const alertCfg = loadUpdateAlertsConfig();
     if (alertCfg.enabled && Date.now() - alertCfg.lastCheckedAtMs > 30 * 60_000) {
       checkOnlineChapterUpdates({ silent: true }).catch(() => {});
+    } else {
+      const conn = typeof navigator !== "undefined" ? navigator.connection : null;
+      const wifiBlocked = Boolean(
+        conn?.saveData || (sync.isSyncWifiOnlyEnabled() && String(conn?.type || "").toLowerCase() === "cellular"),
+      );
+      plugins.maybeRunScheduledChapterCheck?.({ wifiBlocked }).catch(() => {});
     }
     backups.maybeRunScheduledBackup().catch(() => {});
     social.scheduleLibraryCatalogContribution(3000);

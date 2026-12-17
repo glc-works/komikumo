@@ -1,6 +1,8 @@
 package id.glcode.msync.bridge
 
 import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 data class ResolvedAsset(
     val assetPath: String,
@@ -16,6 +18,7 @@ data class ResolvedAsset(
 object AssetMimeResolver {
     const val APP_HOST = "msync-app.glcode.id"
     const val APP_ORIGIN = "https://$APP_HOST/"
+    const val HUB_HOST = "msync.glcode.id"
 
     private val IN_APP_HOSTS = setOf(
         APP_HOST,
@@ -36,6 +39,108 @@ object AssetMimeResolver {
         if (scheme != "https") return false
         val host = uri.host?.lowercase() ?: return false
         return host in IN_APP_HOSTS
+    }
+
+    private fun parseQueryMap(rawQuery: String?): Map<String, String> {
+        if (rawQuery.isNullOrBlank()) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for (pair in rawQuery.split('&')) {
+            if (pair.isBlank()) continue
+            val idx = pair.indexOf('=')
+            val rawKey = if (idx >= 0) pair.substring(0, idx) else pair
+            val rawVal = if (idx >= 0) pair.substring(idx + 1) else ""
+            val k = runCatching { URLDecoder.decode(rawKey, "UTF-8") }.getOrDefault(rawKey).trim()
+            val v = runCatching { URLDecoder.decode(rawVal, "UTF-8") }.getOrDefault(rawVal).trim()
+            if (k.isNotEmpty()) out[k] = v
+        }
+        return out
+    }
+
+    private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
+
+    private fun humanizeSlug(slug: String): String =
+        slug.trim().trim('/').replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+
+    /**
+     * Maps `msync://` custom scheme links and `https://msync.glcode.id/...` App Links
+     * into safe canonical `https://msync-app.glcode.id/?...` URLs handled by the WebView app.
+     */
+    fun resolveDeepLinkToAppUrl(rawUri: String?): String? {
+        val trimmed = rawUri?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        val path = uri.rawPath.orEmpty().trim('/')
+        val query = parseQueryMap(uri.rawQuery)
+
+        if (scheme == "msync") {
+            val route = host.ifEmpty { path.substringBefore('/') }.lowercase()
+            val remainder = if (host.isNotEmpty()) path else path.substringAfter('/', "")
+            return when (route) {
+                "add-repo", "repo" -> {
+                    val repoUrl = query["url"] ?: query["addRepo"] ?: return null
+                    if (!repoUrl.startsWith("https://", ignoreCase = true) && !repoUrl.startsWith("http://", ignoreCase = true)) {
+                        return null
+                    }
+                    val key = query["key"].orEmpty()
+                    if (key.isNotEmpty()) {
+                        "${APP_ORIGIN}?addRepo=${enc(repoUrl)}&key=${enc(key)}"
+                    } else {
+                        "${APP_ORIGIN}?addRepo=${enc(repoUrl)}"
+                    }
+                }
+                "search" -> {
+                    val q = query["q"] ?: humanizeSlug(remainder)
+                    if (q.isBlank()) null else "${APP_ORIGIN}?q=${enc(q)}"
+                }
+                "title", "titles", "series", "manga" -> {
+                    val slug = remainder.trim('/').substringBefore('/')
+                    val q = query["q"].orEmpty().ifBlank { humanizeSlug(slug) }
+                    if (slug.isBlank() && q.isBlank()) return null
+                    val params = mutableListOf<String>()
+                    if (slug.isNotBlank()) params.add("openTitle=${enc(slug)}")
+                    if (q.isNotBlank()) params.add("q=${enc(q)}")
+                    "${APP_ORIGIN}?${params.joinToString("&")}"
+                }
+                "sync" -> "${APP_ORIGIN}?open=sync"
+                else -> null
+            }
+        }
+
+        if (scheme == "https" && (host == HUB_HOST || host == APP_HOST)) {
+            if (host == APP_HOST) return trimmed
+            val segments = path.split('/').filter { it.isNotBlank() }
+            val first = segments.firstOrNull()?.lowercase().orEmpty()
+            return when (first) {
+                "title", "titles", "series", "manga" -> {
+                    val slug = segments.getOrNull(1)?.let {
+                        runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+                    }.orEmpty().trim()
+                    val q = query["q"].orEmpty().ifBlank { humanizeSlug(slug) }
+                    if (slug.isBlank() && q.isBlank()) return null
+                    val params = mutableListOf<String>()
+                    if (slug.isNotBlank()) params.add("openTitle=${enc(slug)}")
+                    if (q.isNotBlank()) params.add("q=${enc(q)}")
+                    "${APP_ORIGIN}?${params.joinToString("&")}"
+                }
+                "add-repo" -> {
+                    val repoUrl = query["url"] ?: query["addRepo"] ?: return null
+                    if (!repoUrl.startsWith("https://", ignoreCase = true) && !repoUrl.startsWith("http://", ignoreCase = true)) {
+                        return null
+                    }
+                    val key = query["key"].orEmpty()
+                    if (key.isNotEmpty()) {
+                        "${APP_ORIGIN}?addRepo=${enc(repoUrl)}&key=${enc(key)}"
+                    } else {
+                        "${APP_ORIGIN}?addRepo=${enc(repoUrl)}"
+                    }
+                }
+                else -> null
+            }
+        }
+
+        return null
     }
 
     fun resolveAppAsset(rawPath: String?): ResolvedAsset? {

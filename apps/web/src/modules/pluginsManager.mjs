@@ -26,6 +26,7 @@ import {
   saveProfileInstalledPlugins,
   loadProfilePluginAuth,
   saveProfilePluginAuth,
+  loadProfileCategories,
 } from "../store.mjs";
 import {
   detectDeviceDownloadRecommendation,
@@ -42,6 +43,9 @@ import { triggerHaptic } from "./haptics.mjs";
 import { createUpdateCircuitBreaker } from "./updateDiagnostics.mjs";
 
 const SMART_UPDATE_SKIP_COMPLETED_KEY = "msync.v1.smartUpdateSkipCompleted";
+const UPDATE_CATEGORY_FILTER_KEY = "msync.v1.chapterUpdateCategoryId";
+const AUTO_CHAPTER_CHECK_HOURS_KEY = "msync.v1.autoChapterCheckHours";
+const WORK_UPDATE_STREAKS_KEY = "msync.v1.workUpdateFailureStreaks";
 
 export function isSmartUpdateSkipCompletedEnabled() {
   try {
@@ -61,6 +65,84 @@ export function setSmartUpdateSkipCompletedEnabled(enabled) {
   } catch {
     // ignore storage errors
   }
+}
+
+export function getChapterUpdateCategoryFilter() {
+  try {
+    if (typeof localStorage === "undefined") return "all";
+    return localStorage.getItem(UPDATE_CATEGORY_FILTER_KEY) || "all";
+  } catch {
+    return "all";
+  }
+}
+
+export function setChapterUpdateCategoryFilter(catId) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const clean = String(catId || "all").trim() || "all";
+    localStorage.setItem(UPDATE_CATEGORY_FILTER_KEY, clean);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getAutoChapterCheckIntervalHours() {
+  try {
+    if (typeof localStorage === "undefined") return 0;
+    const n = Number(localStorage.getItem(AUTO_CHAPTER_CHECK_HOURS_KEY) || 0);
+    return n === 12 || n === 24 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setAutoChapterCheckIntervalHours(hours) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const clean = hours === 12 || hours === 24 ? hours : 0;
+    localStorage.setItem(AUTO_CHAPTER_CHECK_HOURS_KEY, String(clean));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function shouldRunScheduledChapterCheck({
+  intervalHours = 0,
+  lastCheckedAtMs = 0,
+  nowMs = Date.now(),
+  online = true,
+  wifiBlocked = false,
+} = {}) {
+  const hrs = Number(intervalHours) || 0;
+  if (hrs <= 0 || !online || wifiBlocked) return false;
+  const elapsedMs = nowMs - (Number(lastCheckedAtMs) || 0);
+  return elapsedMs >= hrs * 60 * 60 * 1000;
+}
+
+/**
+ * Pure tracker for consecutive per-work update failures.
+ * Works reaching >= 2 consecutive failures (or circuit open) are flagged for quick migration.
+ */
+export function updateWorkFailureStreaks(prevStreaks = {}, { succeededWorkIds = [], failedEntries = [] } = {}) {
+  const next = { ...(prevStreaks && typeof prevStreaks === "object" ? prevStreaks : {}) };
+  for (const wid of succeededWorkIds || []) {
+    if (wid) delete next[wid];
+  }
+  const now = Date.now();
+  for (const f of failedEntries || []) {
+    if (!f?.workId) continue;
+    const prev = next[f.workId];
+    const count = (Number(prev?.count) || 0) + 1;
+    next[f.workId] = {
+      workId: f.workId,
+      title: String(f.title || prev?.title || "Untitled"),
+      sourceKey: String(f.sourceKey || prev?.sourceKey || ""),
+      label: String(f.label || prev?.label || "Error"),
+      count,
+      lastFailedAtMs: now,
+    };
+  }
+  return next;
 }
 
 export function compareVersionStrings(a = "", b = "") {
@@ -125,7 +207,7 @@ export function findAvailablePortablePluginUpdates(installedPlugins = [], savedR
  * - Supports Portable Plugins, MSync Creators, Suwayomi/Komga, explicit `android_apk`,
  *   AND Mihon Sync bindings with numeric `sourceId` (even when `provider` is omitted)
  *   whenever the matching APK extension is installed on the device.
- * - Supports Smart Update filtering (`skipCompleted`).
+ * - Supports Smart Update filtering (`skipCompleted`) and per-category filtering (`categoryId`).
  */
 export function selectChapterUpdateCandidates({
   works = [],
@@ -134,10 +216,13 @@ export function selectChapterUpdateCandidates({
   providerConfig = null,
   progressMap = {},
   skipCompleted = true,
+  categoryId = "all",
   onlyWorkIds = null,
   maxWorks = 50,
 } = {}) {
   const filterSet = Array.isArray(onlyWorkIds) && onlyWorkIds.length ? new Set(onlyWorkIds) : null;
+  const activeCatId = String(categoryId || "all").trim();
+  const filterCategory = !filterSet && activeCatId && activeCatId !== "all" ? activeCatId : "";
   const pluginIds = new Set(
     (installedPlugins || []).map((r) => String(r?.manifest?.pluginId || r?.pluginId || "").trim()).filter(Boolean),
   );
@@ -149,9 +234,17 @@ export function selectChapterUpdateCandidates({
 
   const candidates = [];
   let skippedCompletedCount = 0;
+  let skippedCategoryCount = 0;
 
   for (const w of works || []) {
     if (filterSet && !filterSet.has(w.workId)) continue;
+    if (filterCategory) {
+      const workCats = Array.isArray(w.categoryIds) ? w.categoryIds.map(String) : [];
+      if (!workCats.includes(filterCategory)) {
+        skippedCategoryCount += 1;
+        continue;
+      }
+    }
 
     let chosenBinding = null;
     let resolvedType = "";
@@ -195,7 +288,7 @@ export function selectChapterUpdateCandidates({
     if (candidates.length >= maxWorks) break;
   }
 
-  return { candidates, skippedCompletedCount };
+  return { candidates, skippedCompletedCount, skippedCategoryCount };
 }
 
 export function createPluginsManager(ctx) {
@@ -1751,8 +1844,119 @@ export function createPluginsManager(ctx) {
   }
 
 
+  function loadWorkFailureStreaks() {
+    try {
+      if (typeof localStorage === "undefined") return {};
+      const raw = localStorage.getItem(WORK_UPDATE_STREAKS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveWorkFailureStreaks(streaks) {
+    try {
+      if (typeof localStorage === "undefined") return;
+      localStorage.setItem(WORK_UPDATE_STREAKS_KEY, JSON.stringify(streaks || {}));
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function renderChapterUpdateCategoryFilter() {
+    const sel = $("home-update-category-select");
+    if (!sel) return;
+    const active = getActiveProfile?.();
+    const cats = active ? loadProfileCategories(active.profileId) : [];
+    const current = getChapterUpdateCategoryFilter();
+    sel.innerHTML = `<option value="all">All Categories</option>`;
+    for (const c of cats || []) {
+      const opt = document.createElement("option");
+      opt.value = String(c.id);
+      opt.textContent = String(c.name || c.id);
+      sel.appendChild(opt);
+    }
+    const exists = current === "all" || (cats || []).some((c) => String(c.id) === current);
+    sel.value = exists ? current : "all";
+    if (!exists) setChapterUpdateCategoryFilter("all");
+  }
+
+  function renderDeadSourceAlerts() {
+    const wrap = $("home-update-dead-sources");
+    if (!wrap) return;
+    const streaks = loadWorkFailureStreaks();
+    const works = getLibrary();
+    const workById = new Map(works.map((w) => [w.workId, w]));
+    const deadEntries = Object.values(streaks)
+      .filter((s) => Number(s?.count) >= 2 && workById.has(s.workId))
+      .sort((a, b) => (b.count || 0) - (a.count || 0))
+      .slice(0, 4);
+
+    if (!deadEntries.length) {
+      wrap.hidden = true;
+      wrap.innerHTML = "";
+      return;
+    }
+
+    wrap.hidden = false;
+    wrap.innerHTML = `
+      <div class="row-between" style="gap:8px;">
+        <div style="font-weight:700; font-size:12.5px;">Failing sources detected (${deadEntries.length})</div>
+        <button class="btn btn-ghost btn-sm" type="button" data-dead-dismiss-all="1" style="font-size:11px; padding:2px 8px;">Dismiss</button>
+      </div>
+      ${deadEntries
+        .map(
+          (entry) => `
+          <div class="row-between" style="gap:8px; font-size:12px;">
+            <div style="min-width:0; flex:1;">
+              <div style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(entry.title)}</div>
+              <div class="muted" style="font-size:11px;">Failed ${entry.count}× · ${escapeHtml(entry.label)}</div>
+            </div>
+            <button class="btn btn-primary btn-sm" type="button" data-dead-migrate="${escapeHtml(entry.workId)}">Migrate</button>
+          </div>
+        `,
+        )
+        .join("")}
+    `;
+    wrap.querySelector("[data-dead-dismiss-all]")?.addEventListener("click", () => {
+      saveWorkFailureStreaks({});
+      renderDeadSourceAlerts();
+    });
+    for (const btn of wrap.querySelectorAll("[data-dead-migrate]")) {
+      btn.addEventListener("click", () => {
+        const wid = btn.getAttribute("data-dead-migrate");
+        const w = workById.get(wid);
+        if (!w) return;
+        triggerHaptic("light");
+        if (typeof ctx.openWorkDetail === "function") {
+          ctx.openWorkDetail(w);
+          setTimeout(() => $("btn-detail-migrate")?.click(), 120);
+        }
+      });
+    }
+  }
+
+  async function maybeRunScheduledChapterCheck({ wifiBlocked = false } = {}) {
+    const intervalHours = getAutoChapterCheckIntervalHours();
+    const alertCfg = loadUpdateAlertsConfig();
+    const online = typeof navigator === "undefined" ? true : navigator.onLine !== false;
+    if (
+      !shouldRunScheduledChapterCheck({
+        intervalHours,
+        lastCheckedAtMs: Number(alertCfg?.lastCheckedAtMs) || 0,
+        online,
+        wifiBlocked,
+      })
+    ) {
+      return false;
+    }
+    await checkOnlineChapterUpdates({ silent: true, maxWorks: 50 });
+    return true;
+  }
+
   /**
-   * Checks online-bound library titles (Portable Plugins / Suwayomi / Komga) for newer chapters,
+   * Checks online-bound library titles (Portable Plugins / Suwayomi / Komga / Android APK) for newer chapters,
    * records newly discovered unread chapters in profile progress so Home -> Updates reflects them,
    * and optionally dispatches an opt-in browser Notification.
    */
@@ -1774,14 +1978,16 @@ export function createPluginsManager(ctx) {
     const installedApkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
     const providerConfig = loadProviderConfig();
     const skipCompleted = isSmartUpdateSkipCompletedEnabled();
+    const categoryId = getChapterUpdateCategoryFilter();
 
-    const { candidates, skippedCompletedCount } = selectChapterUpdateCandidates({
+    const { candidates, skippedCompletedCount, skippedCategoryCount } = selectChapterUpdateCandidates({
       works,
       installedPlugins,
       installedApkSources,
       providerConfig,
       progressMap,
       skipCompleted,
+      categoryId,
       onlyWorkIds,
       maxWorks,
     });
@@ -1791,7 +1997,9 @@ export function createPluginsManager(ctx) {
         showToast(
           skippedCompletedCount > 0
             ? `All ${skippedCompletedCount} completed title(s) skipped by Smart Update.`
-            : "No active online sources found — use Restore / Migrate Sources first.",
+            : skippedCategoryCount > 0
+              ? "No active online titles in this category — switch category filter to All."
+              : "No active online sources found — use Restore / Migrate Sources first.",
         );
       }
       return { checked: 0, newChapters: 0, updatedTitles: [], failures: [] };
@@ -1824,6 +2032,7 @@ export function createPluginsManager(ctx) {
     let newChapters = 0;
     const autoDownloadQueue = [];
     const updatedTitles = [];
+    const succeededWorkIds = [];
     const failures = [];
     let skippedByBreaker = 0;
 
@@ -1927,6 +2136,7 @@ export function createPluginsManager(ctx) {
         if (addedForWork > 0) {
           updatedTitles.push({ title: work.canonicalTitle, count: addedForWork });
         }
+        succeededWorkIds.push(work.workId);
       } catch (err) {
         const diag = updateBreaker.recordFailure(sourceKey, err);
         failures.push({
@@ -1960,6 +2170,13 @@ export function createPluginsManager(ctx) {
     }
 
     lastFailedUpdateWorkIds = failures.map((f) => f.workId);
+    const updatedStreaks = updateWorkFailureStreaks(loadWorkFailureStreaks(), {
+      succeededWorkIds,
+      failedEntries: failures,
+    });
+    saveWorkFailureStreaks(updatedStreaks);
+    renderDeadSourceAlerts();
+
     const diagBanner = $("home-update-diagnostics");
     const diagText = $("home-update-diagnostics-text");
     if (diagBanner && diagText) {
@@ -2253,6 +2470,37 @@ export function createPluginsManager(ctx) {
       showToast(next ? "Smart Update: skipping completed titles" : "Smart Update off: checking all titles");
     });
 
+    const catSel = $("home-update-category-select");
+    renderChapterUpdateCategoryFilter();
+    catSel?.addEventListener("change", (ev) => {
+      const val = String(ev.target.value || "all");
+      setChapterUpdateCategoryFilter(val);
+      triggerHaptic("tick");
+    });
+
+    const autoBtn = $("btn-home-auto-update-toggle");
+    const syncAutoToggleUi = () => {
+      if (!autoBtn) return;
+      const hrs = getAutoChapterCheckIntervalHours();
+      autoBtn.classList.toggle("selected", hrs > 0);
+      autoBtn.textContent = hrs > 0 ? `Auto: ${hrs}h` : "Auto: Off";
+    };
+    syncAutoToggleUi();
+    autoBtn?.addEventListener("click", () => {
+      const cur = getAutoChapterCheckIntervalHours();
+      const next = cur === 0 ? 12 : cur === 12 ? 24 : 0;
+      setAutoChapterCheckIntervalHours(next);
+      syncAutoToggleUi();
+      triggerHaptic("tick");
+      showToast(
+        next > 0
+          ? `Auto-check enabled: checks new chapters every ${next}h on open`
+          : "Auto chapter check turned off",
+      );
+    });
+
+    renderDeadSourceAlerts();
+
     $("btn-home-update-cancel")?.addEventListener("click", () => {
       chapterUpdateCancelled = true;
       triggerHaptic("tick");
@@ -2298,6 +2546,9 @@ export function createPluginsManager(ctx) {
     maybeAutoLoadBrowseFeed,
     checkOnlineChapterUpdates,
     retryFailedChapterUpdates,
+    renderChapterUpdateCategoryFilter,
+    renderDeadSourceAlerts,
+    maybeRunScheduledChapterCheck,
     bulkDownloadWorksUnread,
     getInstalledPluginsList,
     getPluginFetchFor,

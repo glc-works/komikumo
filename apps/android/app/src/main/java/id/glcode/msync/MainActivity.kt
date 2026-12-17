@@ -231,7 +231,21 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState != null) {
             webView.restoreState(savedInstanceState)
         } else {
-            webView.loadUrl(AssetMimeResolver.APP_ORIGIN)
+            val initialUrl = AssetMimeResolver.resolveDeepLinkToAppUrl(intent?.dataString)
+                ?: AssetMimeResolver.APP_ORIGIN
+            webView.loadUrl(initialUrl)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val resolved = AssetMimeResolver.resolveDeepLinkToAppUrl(intent.dataString) ?: return
+        if (!isDestroyed && !isFinishing && ::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__MSYNC_HANDLE_DEEP_LINK__ && window.__MSYNC_HANDLE_DEEP_LINK__(${JSONObject.quote(resolved)});",
+                null,
+            )
         }
     }
 
@@ -801,6 +815,13 @@ class MainActivity : ComponentActivity() {
             runCatching {
                 SyncBackgroundWorker.configure(this@MainActivity, configJson)
             }
+        }
+
+        @JavascriptInterface
+        fun consumeRotatedBackgroundTokens(): String {
+            return runCatching {
+                SyncBackgroundWorker.consumeRotatedTokensJson(this@MainActivity)
+            }.getOrDefault("")
         }
 
         @JavascriptInterface
