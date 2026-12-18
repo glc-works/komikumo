@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Material You monochrome icon with crisp negative-space ribbon fold seam -->
+    <group
+        android:translateX="10.8"
+        android:translateY="10.8"
+        android:scaleX="0.16875"
+        android:scaleY="0.16875">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M114,354 V162 C114,142 130,126 150,126 H168 C181,126 193,132 200,143 L242,206 L207,259 L180,220 V354 C180,372 165,386 147,386 C129,386 114,372 114,354 Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M398,158 V354 C398,372 383,386 365,386 C347,386 332,372 332,354 V237 L279,316 C270,329 251,330 241,318 L232,307 C223,296 223,280 231,268 L312,143 C319,132 331,126 344,126 H362 C382,126 398,140 398,158 Z" />
+    </group>
+</vector>
