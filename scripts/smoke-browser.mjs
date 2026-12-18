@@ -393,6 +393,58 @@ async function main() {
       throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);
     }
 
+    // Verify Search view layout geometry (guards against flex-column flex-basis void,
+    // misaligned search/clear icons, and bogus localhost Suwayomi hints).
+    const searchCheck = await cdp.eval(`(() => {
+      document.getElementById("modal-work-detail")?.classList.remove("open");
+      document.querySelector('#mobile-nav [data-view="search"]')?.click();
+      const wrap = document.querySelector("#view-search .search-input-wrap")?.getBoundingClientRect();
+      const inp = document.querySelector("#global-search-input");
+      const inpRect = inp?.getBoundingClientRect();
+      const svg = document.querySelector("#view-search .search-input-wrap svg")?.getBoundingClientRect();
+      const pills = document.querySelector(".search-scope-pills")?.getBoundingClientRect();
+      const zeroOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+
+      inp.value = "regression";
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      const clr = document.querySelector("#btn-clear-global-search");
+      const clrRect = clr?.getBoundingClientRect();
+      const matchesCount = document.querySelectorAll("#search-library-results .work-card").length;
+      const onlineHint = document.getElementById("search-online-hint")?.textContent?.trim() || "";
+      const resultsOverflow = document.documentElement.scrollWidth > window.innerWidth + 1;
+
+      clr?.click();
+      const exploreRestored = Boolean(!document.getElementById("search-explore")?.hidden);
+
+      return {
+        wrapH: Math.round(wrap?.height || 0),
+        inpH: Math.round(inpRect?.height || 0),
+        svgDeltaY: svg && inpRect ? Math.abs((svg.top + svg.height / 2) - (inpRect.top + inpRect.height / 2)) : 999,
+        clrDeltaY: clrRect && clrRect.height > 0 && inpRect ? Math.abs((clrRect.top + clrRect.height / 2) - (inpRect.top + inpRect.height / 2)) : 999,
+        gapToPills: pills && inpRect ? Math.round(pills.top - inpRect.bottom) : 999,
+        matchesCount,
+        onlineHint,
+        exploreRestored,
+        zeroOverflow,
+        resultsOverflow,
+      };
+    })()`);
+    if (
+      searchCheck.wrapH < 36 ||
+      searchCheck.wrapH > 70 ||
+      Math.abs(searchCheck.wrapH - searchCheck.inpH) > 4 ||
+      searchCheck.svgDeltaY > 4 ||
+      searchCheck.clrDeltaY > 4 ||
+      searchCheck.gapToPills > 24 ||
+      searchCheck.matchesCount !== 1 ||
+      searchCheck.onlineHint.includes("127.0.0.1:4567") ||
+      !searchCheck.exploreRestored ||
+      searchCheck.zeroOverflow ||
+      searchCheck.resultsOverflow
+    ) {
+      throw new Error(`Search view layout/geometry QC failed: ${JSON.stringify(searchCheck)}`);
+    }
+
     // Verify Post-Sign-In OAuth redirect shows syncing skeleton immediately (never blank onboarding)
     // and recovers cleanly when PKCE session is missing/expired.
     await cdp.eval(`(async () => {
@@ -524,7 +576,7 @@ async function main() {
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
     console.log(
-      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal + broken-cover fallback + Work Detail callout ${detailCheck.bodyWidth}px wide + heavy 300w/15k-ch 4x-CPU nav maxClick=${perfCheck.maxClickSyncMs}ms/maxPaint=${perfCheck.maxPaintMs}ms, width ${report.scrollWidth}/${report.innerWidth}px).`,
+      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal + broken-cover fallback + Work Detail callout ${detailCheck.bodyWidth}px wide + Search layout ${searchCheck.wrapH}px/gap ${searchCheck.gapToPills}px + heavy 300w/15k-ch 4x-CPU nav maxClick=${perfCheck.maxClickSyncMs}ms/maxPaint=${perfCheck.maxPaintMs}ms, width ${report.scrollWidth}/${report.innerWidth}px).`,
     );
   } finally {
     cdp?.close();

@@ -1349,6 +1349,9 @@ function bindEvents() {
     recordSearchTerm(q);
     const pid = getActiveProfile().profileId;
     const installed = loadProfileInstalledPlugins(pid);
+    const apkSources = apkExt.getInstalledApkSources();
+    const provCfg = loadProviderConfig();
+    const hasConfiguredServer = Boolean(provCfg?.baseUrl && provCfg.baseUrl !== "http://127.0.0.1:4567");
     state.browseTab = "online";
     document.querySelectorAll("[data-browse-tab]").forEach((b) => {
       b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
@@ -1357,12 +1360,15 @@ function bindEvents() {
     if (installed.length > 0 && $("plugin-search-query")) {
       $("plugin-search-query").value = q;
       searchPortablePlugin();
-    } else if (loadProviderConfig()?.baseUrl && $("prov-query")) {
+    } else if (apkSources.length > 0 && $("apk-ext-search-query")) {
+      $("apk-ext-search-query").value = q;
+      $("btn-apk-browse-search")?.click();
+    } else if (hasConfiguredServer && $("prov-query")) {
       $("prov-query").value = q;
       searchProvider();
     } else {
       if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = false;
-      showToast("Add a BYOR plugin repo or connect Suwayomi/Komga first");
+      showToast("Add a BYOR plugin repo, Android extension, or Suwayomi/Komga server first");
     }
   });
 

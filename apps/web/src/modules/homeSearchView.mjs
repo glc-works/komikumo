@@ -505,9 +505,10 @@ export function createHomeSearchView(ctx) {
 
   function renderBrowseSummary() {
     const cfg = loadProviderConfig();
+    const hasConfiguredServer = Boolean(cfg?.baseUrl && cfg.baseUrl !== "http://127.0.0.1:4567");
     const statusEl = $("browse-server-status");
     if (statusEl) {
-      statusEl.textContent = cfg?.baseUrl
+      statusEl.textContent = hasConfiguredServer
         ? `${cfg.type === "komga" ? "Komga" : "Suwayomi"} · ${cfg.baseUrl}`
         : "Not configured — click Configure to connect Suwayomi or Komga";
     }
@@ -538,118 +539,119 @@ export function createHomeSearchView(ctx) {
 
     const works = getLibrary();
     const profileId = getActiveProfile().profileId;
-    const progressList = peekProfileProgress(profileId);
-    const catalog = buildTagCatalog(works);
-
-    const savedSearches = loadSavedSearches(profileId);
-    const savedWrap = $("search-saved-wrap");
-    const savedList = $("search-saved-list");
-    if (savedWrap && savedList) {
-      savedWrap.hidden = savedSearches.length === 0;
-      savedList.innerHTML = "";
-      for (const item of savedSearches) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.innerHTML = `<span>★ ${escapeHtml(item.label)}</span><span class="chip-badge" data-del-saved aria-label="Remove">×</span>`;
-        chip.addEventListener("click", (ev) => {
-          if (ev.target?.closest?.("[data-del-saved]")) {
-            ev.stopPropagation();
-            deleteSavedSearch(profileId, item.id);
-            renderSearchView();
-            return;
-          }
-          state.searchScope = item.scope || "all";
-          state.searchQuery = item.query;
-          renderSearchView();
-        });
-        savedList.appendChild(chip);
-      }
-    }
-
     const sourceGroups = loadSourceGroups(profileId);
-    const groupsList = $("search-groups-list");
-    if (groupsList) {
-      groupsList.innerHTML = "";
-      const allChip = document.createElement("button");
-      allChip.type = "button";
-      allChip.className = "chip";
-      allChip.setAttribute("aria-pressed", String(!state.activeSourceGroupId));
-      allChip.textContent = "All Sources";
-      allChip.addEventListener("click", () => {
-        state.activeSourceGroupId = null;
-        renderSearchView();
-      });
-      groupsList.appendChild(allChip);
-
-      for (const grp of sourceGroups) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.setAttribute("aria-pressed", String(state.activeSourceGroupId === grp.id));
-        chip.innerHTML = `<span>${escapeHtml(grp.name)} (${grp.sourceIds.length})</span><span class="chip-badge" data-del-grp aria-label="Delete group">×</span>`;
-        chip.addEventListener("click", (ev) => {
-          if (ev.target?.closest?.("[data-del-grp]")) {
-            ev.stopPropagation();
-            if (state.activeSourceGroupId === grp.id) state.activeSourceGroupId = null;
-            deleteSourceGroup(profileId, grp.id);
-            renderSearchView();
-            return;
-          }
-          state.activeSourceGroupId = state.activeSourceGroupId === grp.id ? null : grp.id;
-          renderSearchView();
-        });
-        groupsList.appendChild(chip);
-      }
-    }
-
-    const recents = loadProfileRecentSearches(profileId);
-    const recentWrap = $("search-recent-wrap");
-    const recentList = $("search-recent-list");
-    if (recentWrap && recentList) {
-      recentWrap.hidden = recents.length === 0;
-      recentList.innerHTML = "";
-      for (const term of recents) {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "chip";
-        chip.textContent = term;
-        chip.addEventListener("click", () => {
-          state.searchQuery = term;
-          renderSearchView();
-        });
-        recentList.appendChild(chip);
-      }
-    }
-
-    const tagRail = $("search-tag-rail");
-    if (tagRail) {
-      tagRail.innerHTML = "";
-      const topTags = Object.values(catalog)
-        .sort((a, b) => b.workCount - a.workCount)
-        .slice(0, 16);
-      if (topTags.length === 0) {
-        tagRail.innerHTML = `<span class="muted" style="font-size:13px;">Import titles or add tags to explore your shelf by genre.</span>`;
-      } else {
-        for (const item of topTags) {
-          const chip = document.createElement("button");
-          chip.type = "button";
-          chip.className = "chip";
-          chip.innerHTML = `<span>${escapeHtml(item.displayName)}</span><span class="chip-badge">${item.workCount}</span>`;
-          chip.addEventListener("click", () => {
-            state.searchQuery = item.displayName;
-            renderSearchView();
-          });
-          tagRail.appendChild(chip);
-        }
-      }
-    }
 
     if (!q) {
       exploreEl.hidden = false;
       resultsWrap.hidden = true;
+
+      const catalog = buildTagCatalog(works);
+      const savedSearches = loadSavedSearches(profileId);
+      const savedWrap = $("search-saved-wrap");
+      const savedList = $("search-saved-list");
+      if (savedWrap && savedList) {
+        savedWrap.hidden = savedSearches.length === 0;
+        savedList.innerHTML = "";
+        for (const item of savedSearches) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip";
+          chip.innerHTML = `<span>★ ${escapeHtml(item.label)}</span><span class="chip-badge" data-del-saved aria-label="Remove">×</span>`;
+          chip.addEventListener("click", (ev) => {
+            if (ev.target?.closest?.("[data-del-saved]")) {
+              ev.stopPropagation();
+              deleteSavedSearch(profileId, item.id);
+              renderSearchView();
+              return;
+            }
+            state.searchScope = item.scope || "all";
+            state.searchQuery = item.query;
+            renderSearchView();
+          });
+          savedList.appendChild(chip);
+        }
+      }
+
+      const groupsList = $("search-groups-list");
+      if (groupsList) {
+        groupsList.innerHTML = "";
+        const allChip = document.createElement("button");
+        allChip.type = "button";
+        allChip.className = "chip";
+        allChip.setAttribute("aria-pressed", String(!state.activeSourceGroupId));
+        allChip.textContent = "All Sources";
+        allChip.addEventListener("click", () => {
+          state.activeSourceGroupId = null;
+          renderSearchView();
+        });
+        groupsList.appendChild(allChip);
+
+        for (const grp of sourceGroups) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip";
+          chip.setAttribute("aria-pressed", String(state.activeSourceGroupId === grp.id));
+          chip.innerHTML = `<span>${escapeHtml(grp.name)} (${grp.sourceIds.length})</span><span class="chip-badge" data-del-grp aria-label="Delete group">×</span>`;
+          chip.addEventListener("click", (ev) => {
+            if (ev.target?.closest?.("[data-del-grp]")) {
+              ev.stopPropagation();
+              if (state.activeSourceGroupId === grp.id) state.activeSourceGroupId = null;
+              deleteSourceGroup(profileId, grp.id);
+              renderSearchView();
+              return;
+            }
+            state.activeSourceGroupId = state.activeSourceGroupId === grp.id ? null : grp.id;
+            renderSearchView();
+          });
+          groupsList.appendChild(chip);
+        }
+      }
+
+      const recents = loadProfileRecentSearches(profileId);
+      const recentWrap = $("search-recent-wrap");
+      const recentList = $("search-recent-list");
+      if (recentWrap && recentList) {
+        recentWrap.hidden = recents.length === 0;
+        recentList.innerHTML = "";
+        for (const term of recents) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "chip";
+          chip.textContent = term;
+          chip.addEventListener("click", () => {
+            state.searchQuery = term;
+            renderSearchView();
+          });
+          recentList.appendChild(chip);
+        }
+      }
+
+      const tagRail = $("search-tag-rail");
+      if (tagRail) {
+        tagRail.innerHTML = "";
+        const topTags = Object.values(catalog)
+          .sort((a, b) => b.workCount - a.workCount)
+          .slice(0, 16);
+        if (topTags.length === 0) {
+          tagRail.innerHTML = `<span class="muted" style="font-size:13px;">Import titles or add tags to explore your shelf by genre.</span>`;
+        } else {
+          for (const item of topTags) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "chip";
+            chip.innerHTML = `<span>${escapeHtml(item.displayName)}</span><span class="chip-badge">${item.workCount}</span>`;
+            chip.addEventListener("click", () => {
+              state.searchQuery = item.displayName;
+              renderSearchView();
+            });
+            tagRail.appendChild(chip);
+          }
+        }
+      }
       return;
     }
+
+    const progressList = peekProfileProgress(profileId);
 
     exploreEl.hidden = true;
     resultsWrap.hidden = false;
@@ -718,18 +720,28 @@ export function createHomeSearchView(ctx) {
       ? sourceGroups.find((g) => g.id === state.activeSourceGroupId) || null
       : null;
     const installed = activeGroup ? filterPluginsBySourceGroup(allInstalled, activeGroup) : allInstalled;
+    const apkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
     const provCfg = loadProviderConfig();
+    const hasConfiguredServer = Boolean(provCfg?.baseUrl && provCfg.baseUrl !== "http://127.0.0.1:4567");
     const hint = $("search-online-hint");
+    const onlineBtn = $("btn-search-run-online");
     if (hint) {
       if (installed.length > 0) {
         const groupNote = activeGroup ? ` [Group: ${activeGroup.name}]` : "";
         hint.textContent = `Ready to search "${q}" using installed portable plugin (${installed[0].name || installed[0].id})${groupNote}.`;
+        if (onlineBtn) onlineBtn.textContent = "Search Connected Source";
       } else if (activeGroup) {
         hint.textContent = `No installed plugins match source group "${activeGroup.name}". Select "All Sources" or add plugins.`;
-      } else if (provCfg?.baseUrl) {
+        if (onlineBtn) onlineBtn.textContent = "Open Browse";
+      } else if (apkSources.length > 0) {
+        hint.textContent = `Ready to search "${q}" using installed Android extension (${apkSources[0].name || apkSources[0].sourceId}).`;
+        if (onlineBtn) onlineBtn.textContent = "Search Extension";
+      } else if (hasConfiguredServer) {
         hint.textContent = `Ready to search "${q}" on ${provCfg.type === "komga" ? "Komga" : "Suwayomi"} (${provCfg.baseUrl}).`;
+        if (onlineBtn) onlineBtn.textContent = "Search Connected Source";
       } else {
-        hint.textContent = "No online source connected yet — add a BYOR plugin repo or Suwayomi/Komga server under Browse.";
+        hint.textContent = "No online source connected yet — add a BYOR plugin repo, Android extension, or Suwayomi/Komga server under Browse.";
+        if (onlineBtn) onlineBtn.textContent = "Add Source in Browse";
       }
     }
   }

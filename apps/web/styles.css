@@ -510,7 +510,13 @@ code, pre, .mono {
 
 .search-input-wrap {
   position: relative;
+  width: 100%;
+  flex: 0 0 auto;
+}
+
+.search-bar .search-input-wrap {
   flex: 1 1 280px;
+  width: auto;
 }
 
 .search-input-wrap svg {
@@ -526,6 +532,12 @@ code, pre, .mono {
 
 .search-input-wrap .input {
   padding-left: 36px;
+}
+
+.search-input-wrap input[type="search"]::-webkit-search-cancel-button,
+.search-input-wrap input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .tag-rail {
@@ -556,6 +568,13 @@ code, pre, .mono {
 .chip:hover {
   background: var(--bg-hover);
   color: var(--ink);
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .chip.selected {
@@ -2669,10 +2688,28 @@ body.privacy-shield .privacy-curtain {
   gap: 10px;
 }
 
-.search-hero-input {
-  padding: 12px 38px 12px 38px;
+.search-hero-bar .search-input-wrap {
+  flex: 0 0 auto;
+  width: 100%;
+}
+
+.search-hero-bar .search-input-wrap svg {
+  left: 14px;
+  width: 17px;
+  height: 17px;
+}
+
+.search-hero-bar .search-hero-input {
+  width: 100%;
+  padding: 12px 42px 12px 40px;
   border-radius: 14px;
   font-size: 15px;
+}
+
+.search-hero-bar .search-close-btn {
+  right: 8px;
+  width: 30px;
+  height: 30px;
 }
 
 .search-scope-pills {
