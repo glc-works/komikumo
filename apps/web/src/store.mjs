@@ -114,8 +114,11 @@ function progressKey(profileId) {
  * Hydrates a profile's `library` and `progress` from IndexedDB into the synchronous
  * write-through cache, transparently migrating any legacy `localStorage` data on first run.
  */
-export async function hydrateProfileDataFromIdb(profileId) {
+export async function hydrateProfileDataFromIdb(profileId, { force = false } = {}) {
   const pid = String(profileId || "default");
+  if (!force && hydratedProfiles.has(pid)) {
+    return false;
+  }
   const libK = libraryKey(pid);
   const progK = progressKey(pid);
   try {

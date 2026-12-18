@@ -63,7 +63,7 @@ export function buildProgressIndex(progressMap) {
   return { byWorkId, byMangaUrl, byTitlePrefix };
 }
 
-function getOrBuildProgressIndex(progressMap) {
+export function getOrBuildProgressIndex(progressMap) {
   if (!progressMap || typeof progressMap !== "object") {
     return buildProgressIndex(null);
   }

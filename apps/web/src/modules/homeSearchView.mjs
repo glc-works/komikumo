@@ -7,7 +7,7 @@ import {
 } from "../store.mjs";
 import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
-import { buildProgressIndex, getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { getOrBuildProgressIndex, getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { buildTagCatalog } from "./libraryView.mjs";
 import {
   deleteSavedSearch,
@@ -16,6 +16,8 @@ import {
   loadSavedSearches,
   loadSourceGroups,
 } from "./searchGroups.mjs";
+
+const historyCacheByProgress = new WeakMap();
 
 export function formatRelativeDay(tsMs) {
   if (!tsMs) return "Earlier";
@@ -44,6 +46,12 @@ function getLatestChapterTs(chapters, preferReadAt = true) {
  * Computes deduplicated latest reading history items in O(W + P) time instead of O(P * W).
  */
 export function buildDedupedHistoryItems(works, progressMap) {
+  if (progressMap && typeof progressMap === "object" && !Array.isArray(progressMap)) {
+    const cached = historyCacheByProgress.get(progressMap);
+    if (cached && cached.works === works) {
+      return cached.items;
+    }
+  }
   const workById = new Map();
   const workByUrl = new Map();
   const workByLowerTitle = new Map();
@@ -99,7 +107,11 @@ export function buildDedupedHistoryItems(works, progressMap) {
     });
   }
 
-  return Array.from(latestByGroup.values()).sort((a, b) => b.ts - a.ts);
+  const items = Array.from(latestByGroup.values()).sort((a, b) => b.ts - a.ts);
+  if (progressMap && typeof progressMap === "object" && !Array.isArray(progressMap)) {
+    historyCacheByProgress.set(progressMap, { works, items });
+  }
+  return items;
 }
 
 /**
@@ -126,6 +138,8 @@ export function createHomeSearchView(ctx) {
 
   function renderHome() {
     const onboarding = $("home-onboarding");
+    const syncLoading = $("home-sync-loading");
+    const syncLoadingMsg = $("home-sync-loading-msg");
     const dashboard = $("home-dashboard");
     if (!onboarding || !dashboard) return;
 
@@ -135,15 +149,25 @@ export function createHomeSearchView(ctx) {
     const progressMap = rawProgress && !Array.isArray(rawProgress) ? rawProgress : {};
 
     if (works.length === 0) {
+      const syncingMsg = String(state.syncLoadingMessage || "").trim();
+      if (syncLoading && syncingMsg) {
+        if (syncLoadingMsg) syncLoadingMsg.textContent = syncingMsg;
+        syncLoading.hidden = false;
+        onboarding.hidden = true;
+        dashboard.hidden = true;
+        return;
+      }
+      if (syncLoading) syncLoading.hidden = true;
       onboarding.hidden = false;
       dashboard.hidden = true;
       return;
     }
 
+    if (syncLoading) syncLoading.hidden = true;
     onboarding.hidden = true;
     dashboard.hidden = false;
 
-    const progressIdx = buildProgressIndex(progressMap);
+    const progressIdx = getOrBuildProgressIndex(progressMap);
     const summaries = new Map();
     const latestReadTsByWork = new Map();
     let totalCompleted = 0;

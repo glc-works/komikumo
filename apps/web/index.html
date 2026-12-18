@@ -123,6 +123,21 @@
               </div>
             </div>
 
+            <!-- Post-Sign-In Syncing Skeleton (shown immediately while cloud library loads) -->
+            <div class="home-sync-loading" id="home-sync-loading" hidden>
+              <div class="sync-loading-card">
+                <div class="sync-loading-spinner" aria-hidden="true"></div>
+                <h2 style="margin:0; font-size:18px;">Syncing your library…</h2>
+                <p class="muted" id="home-sync-loading-msg" style="margin:0; font-size:13px;">Connecting to GLC Drive and loading your reading progress…</p>
+              </div>
+              <div class="sync-skeleton-hero"></div>
+              <div class="sync-skeleton-rows">
+                <div class="sync-skeleton-row"></div>
+                <div class="sync-skeleton-row"></div>
+                <div class="sync-skeleton-row"></div>
+              </div>
+            </div>
+
             <!-- Populated Home Hub -->
             <div class="home-dashboard" id="home-dashboard" hidden>
               <div class="source-assistant-banner" id="home-sync-status-banner" hidden></div>

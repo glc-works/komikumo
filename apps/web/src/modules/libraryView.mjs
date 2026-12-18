@@ -3,7 +3,7 @@ import { unwrapEnvelope } from "../wasmBridge.mjs";
 import { loadProfileCategories, peekProfileProgress } from "../store.mjs";
 import { escapeHtml, sanitizeSafeImageUrl } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
-import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
+import { getOrBuildProgressIndex, getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { triggerHaptic } from "./haptics.mjs";
 
 export function buildTagCatalog(works) {
@@ -124,7 +124,7 @@ export function createLibraryView(ctx) {
       .sort((a, b) => b.workCount - a.workCount)
       .slice(0, 14);
 
-    if (state.bridge) {
+    if (state.bridge && (q || state.selectedTags.size > 0)) {
       if (q) {
         try {
           const res = unwrapEnvelope(state.bridge.canonicalizeTag(q));
@@ -283,10 +283,11 @@ export function createLibraryView(ctx) {
     ctx.canonical?.renderMergeSuggestionsBanner?.(works);
 
     const lowerQ = q.toLowerCase();
+    const progressIdx = getOrBuildProgressIndex(progressList);
     const summaries = new Map();
     const statusCounts = { all: works.length, reading: 0, unread: 0, completed: 0 };
     for (const w of works) {
-      const summary = getWorkProgressSummary(w, progressList);
+      const summary = getWorkProgressSummary(w, progressList, progressIdx);
       summaries.set(w.workId, summary);
       if (summary.status in statusCounts) statusCounts[summary.status] += 1;
     }

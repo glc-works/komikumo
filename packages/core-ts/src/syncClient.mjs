@@ -157,6 +157,40 @@ export class MsyncSyncClient {
     };
   }
 
+  /**
+   * Merges large sync op batches in chunks while yielding between batches so mobile WebView
+   * animations and tap events stay responsive during initial sign-in sync.
+   */
+  async _mergeBatchedOpsAsync(ops, currentState, { chunkSize = 3000, onProgress = null } = {}) {
+    if (!Array.isArray(ops) || ops.length === 0) {
+      return { state: currentState, applied: 0, skippedStale: 0, skippedTombstoned: 0 };
+    }
+    if (ops.length <= chunkSize) {
+      const res = this._mergeBatchedOps(ops, currentState);
+      if (typeof onProgress === "function") onProgress(ops.length, ops.length);
+      return res;
+    }
+    let state = currentState;
+    let applied = 0;
+    let skippedStale = 0;
+    let skippedTombstoned = 0;
+    for (let i = 0; i < ops.length; i += chunkSize) {
+      const slice = ops.slice(i, i + chunkSize);
+      const res = this._mergeBatchedOps(slice, state);
+      state = res.state;
+      applied += res.applied;
+      skippedStale += res.skippedStale;
+      skippedTombstoned += res.skippedTombstoned;
+      if (typeof onProgress === "function") {
+        onProgress(Math.min(i + slice.length, ops.length), ops.length);
+      }
+      if (i + chunkSize < ops.length) {
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    return { state, applied, skippedStale, skippedTombstoned };
+  }
+
   async _decodeAndMergeFile(rawBytes, fileName, peerId, currentState, e2eOptions) {
     const ops = await this._decodePayloadFileToOps(rawBytes, fileName, peerId, e2eOptions);
     const merged = this._mergeBatchedOps(ops, currentState);
@@ -531,7 +565,7 @@ export class MsyncSyncClient {
     }
 
     if (collectedOps.length > 0) {
-      const merged = this._mergeBatchedOps(collectedOps, currentState);
+      const merged = await this._mergeBatchedOpsAsync(collectedOps, currentState);
       currentState = merged.state;
       totalApplied += merged.applied;
       skippedStale += merged.skippedStale;
@@ -927,7 +961,7 @@ export class MsyncSyncClient {
     }
 
     if (collectedOps.length > 0) {
-      const merged = this._mergeBatchedOps(collectedOps, currentState);
+      const merged = await this._mergeBatchedOpsAsync(collectedOps, currentState);
       currentState = merged.state;
       totalApplied += merged.applied;
       skippedStale += merged.skippedStale;

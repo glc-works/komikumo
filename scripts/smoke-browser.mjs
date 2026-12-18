@@ -393,13 +393,138 @@ async function main() {
       throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);
     }
 
+    // Verify Post-Sign-In OAuth redirect shows syncing skeleton immediately (never blank onboarding)
+    // and recovers cleanly when PKCE session is missing/expired.
+    await cdp.eval(`(async () => {
+      localStorage.removeItem("msync.v1.profile.default.library");
+      localStorage.removeItem("msync.v1.profile.default.progress");
+      localStorage.setItem("msync.v1.onboardingSeen", "1");
+      const db = await new Promise((res, rej) => {
+        const req = indexedDB.open("msync-offline-cbz-v1", 3);
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      await new Promise((res, rej) => {
+        const tx = db.transaction("profileData", "readwrite");
+        tx.objectStore("profileData").clear();
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    })()`);
+    await cdp.send("Page.navigate", { url: `http://127.0.0.1:${httpPort}/?code=smoke_oauth_code&state=smoke_state` });
+    await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector("#wasm-dot.ready"))`),
+      15_000,
+      "WASM engine ready after OAuth redirect",
+    );
+    // After expired PKCE state clears, loading skeleton must not stay stuck
+    const oauthRecover = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const loading = document.getElementById("home-sync-loading");
+          const onboard = document.getElementById("home-onboarding");
+          if (!loading || !onboard) return null;
+          if (!loading.hidden) return null;
+          return { loadingHidden: loading.hidden, onboardVisible: !onboard.hidden };
+        })()`),
+      6_000,
+      "OAuth loading skeleton recovery",
+    );
+    if (!oauthRecover.loadingHidden || !oauthRecover.onboardVisible) {
+      throw new Error(`Post-sign-in loading skeleton failed to recover cleanly: ${JSON.stringify(oauthRecover)}`);
+    }
+
+    // Heavy-library mobile responsiveness QC gate (300 works x 15,000 chapters under 4x CPU throttling)
+    await cdp.eval(`(async () => {
+      const works = [];
+      const progress = {};
+      const now = Date.now();
+      for (let w = 0; w < 300; w++) {
+        const workId = "msw_qc_" + w;
+        const url = "/manga/qc-series-" + w;
+        works.push({
+          workId,
+          canonicalTitle: "QC Synced Series " + w,
+          author: "Author " + (w % 25),
+          coverUrl: window.location.origin + "/__nonexistent_qc_" + w + ".jpg",
+          canonicalTags: ["action", "fantasy", "genre-" + (w % 12)],
+          categories: ["Reading", "Cat " + (w % 4)],
+          sourceBindings: [{ sourceId: 6970911198 + (w % 6), url }],
+        });
+        for (let c = 1; c <= 50; c++) {
+          progress[(6970911198 + (w % 6)) + "|" + url + "|ch-" + c] = {
+            workId, mangaUrl: url, mangaSource: 6970911198 + (w % 6),
+            chapterName: "Chapter " + c, chapterNumber: c,
+            read: c <= 40, page: c === 41 ? 5 : 0,
+            readAtMs: now - (300 - w) * 60000 + c * 100,
+            updatedAt: now - (300 - w) * 60000 + c * 100,
+          };
+        }
+      }
+      const db = await new Promise((res, rej) => {
+        const req = indexedDB.open("msync-offline-cbz-v1", 3);
+        req.onsuccess = () => res(req.result);
+        req.onerror = () => rej(req.error);
+      });
+      await new Promise((res, rej) => {
+        const tx = db.transaction("profileData", "readwrite");
+        tx.objectStore("profileData").put({ key: "msync.v1.profile.default.library", value: works, updatedAt: now });
+        tx.objectStore("profileData").put({ key: "msync.v1.profile.default.progress", value: progress, updatedAt: now });
+        tx.oncomplete = () => res();
+        tx.onerror = () => rej(tx.error);
+      });
+    })()`);
+
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+    await cdp.send("Page.reload");
+    await waitFor(
+      () => cdp.eval(`Boolean(document.querySelector("#home-dashboard:not([hidden])") && document.querySelector("#wasm-dot.ready"))`),
+      20_000,
+      "Heavy-library Home dashboard & WASM ready under 4x CPU throttle",
+    );
+
+    const perfCheck = await cdp.eval(`(async () => {
+      const timings = [];
+      for (const view of ["library", "browse", "search", "home", "library", "home"]) {
+        const t0 = performance.now();
+        document.querySelector('#mobile-nav [data-view="' + view + '"]')?.click();
+        const clickSyncMs = performance.now() - t0;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const paintMs = performance.now() - t0;
+        timings.push({
+          view,
+          clickSyncMs: Math.round(clickSyncMs),
+          paintMs: Math.round(paintMs),
+          active: Boolean(document.getElementById("view-" + view)?.classList.contains("active")),
+        });
+      }
+      return {
+        timings,
+        maxClickSyncMs: Math.max(...timings.map((t) => t.clickSyncMs)),
+        maxPaintMs: Math.max(...timings.map((t) => t.paintMs)),
+      };
+    })()`);
+
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+
+    for (const entry of perfCheck.timings) {
+      if (!entry.active) {
+        throw new Error(`Heavy-library tab switch failed for '${entry.view}': ${JSON.stringify(perfCheck)}`);
+      }
+    }
+    if (perfCheck.maxClickSyncMs > 60) {
+      throw new Error(
+        `Main-thread navigation click freeze detected under 4x CPU throttle (maxClickSyncMs=${perfCheck.maxClickSyncMs}ms > 60ms): ${JSON.stringify(perfCheck)}`,
+      );
+    }
+
     if (pageErrors.length > 0) {
       throw new Error(`Uncaught JS errors during interaction:\n${pageErrors.join("\n")}`);
     }
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
     console.log(
-      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal + broken-cover fallback + Work Detail callout ${detailCheck.bodyWidth}px wide, width ${report.scrollWidth}/${report.innerWidth}px).`,
+      `MSync headless Chrome boot smoke PASS in ${elapsedSec}s (0 JS errors, WASM ready, 4 tabs + Account modal + broken-cover fallback + Work Detail callout ${detailCheck.bodyWidth}px wide + heavy 300w/15k-ch 4x-CPU nav maxClick=${perfCheck.maxClickSyncMs}ms/maxPaint=${perfCheck.maxPaintMs}ms, width ${report.scrollWidth}/${report.innerWidth}px).`,
     );
   } finally {
     cdp?.close();

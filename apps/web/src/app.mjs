@@ -115,6 +115,13 @@ const state = {
   detailWorkId: null,
   detailWork: null,
   anchorCatalog: null,
+  homeDirty: true,
+  libraryDirty: true,
+  searchDirty: true,
+  homeRendered: false,
+  libraryRendered: false,
+  searchRendered: false,
+  syncLoadingMessage: "",
   reader: {
     title: "",
     mode: "webtoon",
@@ -373,10 +380,6 @@ function switchView(rawViewId) {
     $("library-bulk-bar").hidden = !(state.selectionMode && viewId === "library");
   }
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("active", v.id === `view-${viewId}`));
-  const activeViewEl = $(`view-${viewId}`);
-  if (activeViewEl) {
-    requestAnimationFrame(() => observeLazyCovers(activeViewEl));
-  }
   document.querySelectorAll("[data-view]").forEach((btn) => {
     if (btn.dataset.view === viewId) {
       btn.setAttribute("aria-current", "page");
@@ -391,16 +394,30 @@ function switchView(rawViewId) {
   if (tools) tools.hidden = viewId !== "library";
 
   renderTopbarSubtitle();
-  if (viewId === "home") {
-    state.homeDirty = false;
-    renderHome();
-  } else if (viewId === "library") {
-    if (state.libraryDirty) {
-      state.libraryDirty = false;
-      renderLibrary();
-    }
-  } else if (viewId === "search") renderSearchView();
-  else if (viewId === "browse") {
+
+  const needsHomeRender = viewId === "home" && (state.homeDirty || !state.homeRendered);
+  const needsLibraryRender = viewId === "library" && (state.libraryDirty || !state.libraryRendered);
+  const needsSearchRender = viewId === "search" && (state.searchDirty || !state.searchRendered);
+
+  if (needsHomeRender || needsLibraryRender || needsSearchRender) {
+    // Let the browser paint the active tab highlight and view switch immediately before heavy DOM work.
+    requestAnimationFrame(() => {
+      if (state.activeView !== viewId) return;
+      if (viewId === "home" && (state.homeDirty || !state.homeRendered)) {
+        state.homeDirty = false;
+        state.homeRendered = true;
+        renderHome();
+      } else if (viewId === "library" && (state.libraryDirty || !state.libraryRendered)) {
+        state.libraryDirty = false;
+        state.libraryRendered = true;
+        renderLibrary();
+      } else if (viewId === "search" && (state.searchDirty || !state.searchRendered)) {
+        state.searchDirty = false;
+        state.searchRendered = true;
+        renderSearchView();
+      }
+    });
+  } else if (viewId === "browse") {
     renderBrowseSummary();
     if (typeof appCtx !== "undefined") appCtx?.plugins?.maybeAutoLoadBrowseFeed?.();
   }
@@ -416,11 +433,17 @@ function getLibrary() {
 
 function setLibrary(works) {
   saveProfileLibrary(getActiveProfile().profileId, works);
+  state.homeDirty = true;
+  state.libraryDirty = true;
+  state.searchDirty = true;
   appCtx?.sync?.scheduleAutoPush?.("library");
 }
 
 function setProgress(profileId, progressMap) {
   saveProfileProgress(profileId, progressMap);
+  state.homeDirty = true;
+  state.libraryDirty = true;
+  state.searchDirty = true;
   appCtx?.sync?.scheduleAutoPush?.("progress");
 }
 
@@ -553,10 +576,22 @@ function renderStatusFooter() {
 }
 
 /* ---------- EXTRACTED VIEW & LIBRARY CONTROLLERS (DELEGATION WRAPPERS) ---------- */
-function renderLibrary() { return libraryView.renderLibrary(); }
-function renderHome() { return homeSearchView.renderHome(); }
+function renderLibrary() {
+  state.libraryDirty = false;
+  state.libraryRendered = true;
+  return libraryView.renderLibrary();
+}
+function renderHome() {
+  state.homeDirty = false;
+  state.homeRendered = true;
+  return homeSearchView.renderHome();
+}
 function renderBrowseSummary() { return homeSearchView.renderBrowseSummary(); }
-function renderSearchView() { return homeSearchView.renderSearchView(); }
+function renderSearchView() {
+  state.searchDirty = false;
+  state.searchRendered = true;
+  return homeSearchView.renderSearchView();
+}
 function loadAnchorCatalogOnce() { return homeSearchView.loadAnchorCatalogOnce(); }
 function openWorkDetail(work, opts) { return workDetailView.openWorkDetail(work, opts); }
 function markNextChapterReadForWork(workId) { return canonical.markNextChapterReadForWork(workId); }
@@ -585,43 +620,62 @@ async function triggerQuickSync() {
   try {
     await pullSyncPeers();
     await pushSyncSnapshot();
-    renderLibrary();
+    if (state.activeView === "library") renderLibrary();
+    else state.libraryDirty = true;
     if (state.activeView === "home") renderHome();
+    else state.homeDirty = true;
   } finally {
     btn?.classList.remove("syncing");
   }
 }
 
-function onActiveProfileChanged() {
+function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
   const profileId = getActiveProfile().profileId;
   state.searchQuery = "";
   state.selectedCategory = "";
   state.selectionMode = false;
   state.selectedWorkIds.clear();
+  state.homeDirty = true;
+  state.libraryDirty = true;
+  state.searchDirty = true;
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
   renderSyncWifiOnlyBadge();
-  const renderAllForProfile = () => {
+
+  const renderActiveViewOnly = () => {
     renderProfileHeader();
-    renderLibrary();
-    renderHome();
-    renderSearchView();
-    renderBrowseSummary();
-    renderVault();
     hydrateSyncForm();
-    renderOfflineCbzShelf();
-    renderPortablePluginsPanel();
-    plugins?.renderChapterUpdateCategoryFilter?.();
-    plugins?.renderDeadSourceAlerts?.();
-    downloads?.hydrateDownloadPrefs?.();
-    downloads?.refreshOfflineIndex?.();
-    trackers?.renderTrackerIntegrationsPanel?.();
+    if (!skipInitialActiveRender) {
+      if (state.activeView === "home") renderHome();
+      else if (state.activeView === "library") renderLibrary();
+      else if (state.activeView === "search") renderSearchView();
+      else if (state.activeView === "browse") renderBrowseSummary();
+    }
+    // Defer secondary hidden panels off the critical boot/profile-switch frame.
+    setTimeout(() => {
+      if (getActiveProfile().profileId !== profileId) return;
+      renderBrowseSummary();
+      renderVault();
+      renderOfflineCbzShelf();
+      renderPortablePluginsPanel();
+      plugins?.renderChapterUpdateCategoryFilter?.();
+      plugins?.renderDeadSourceAlerts?.();
+      downloads?.hydrateDownloadPrefs?.();
+      downloads?.refreshOfflineIndex?.();
+      trackers?.renderTrackerIntegrationsPanel?.();
+    }, 0);
   };
-  renderAllForProfile();
+
+  renderActiveViewOnly();
   void hydrateProfileDataFromIdb(profileId).then((hydrated) => {
     if (hydrated && getActiveProfile().profileId === profileId) {
-      renderAllForProfile();
+      state.homeDirty = true;
+      state.libraryDirty = true;
+      state.searchDirty = true;
+      if (state.activeView === "home") renderHome();
+      else if (state.activeView === "library") renderLibrary();
+      else if (state.activeView === "search") renderSearchView();
     }
   });
 }
@@ -2675,11 +2729,23 @@ async function boot() {
   applyTheme(loadTheme());
   applyLanguage(loadLanguage());
   applyGridColumns(state.gridColumns);
-  await hydrateProfileDataFromIdb(getActiveProfile().profileId);
+  const bootProfileId = getActiveProfile().profileId;
+  await hydrateProfileDataFromIdb(bootProfileId);
+  const bootParams = new URLSearchParams(window.location.search);
+  const hasOAuthCode = bootParams.has("code");
+  if (hasOAuthCode) {
+    state.syncLoadingMessage = "Completing GLC Account sign-in…";
+  } else if (getLibrary().length === 0 && isSyncConfiguredForProfile(bootProfileId)) {
+    state.syncLoadingMessage = "Syncing your library from GLC Drive…";
+  }
   syncStartTabControls();
   hydrateProviderForm();
   bindEvents();
   switchView(loadStartTab());
+  // Paint the initial start tab synchronously on boot so SplashScreen hides onto populated UI (not blank).
+  if (state.activeView === "home") renderHome();
+  else if (state.activeView === "library") renderLibrary();
+  else if (state.activeView === "search") renderSearchView();
   // Signal native Android SplashScreen that the themed shell is painted and ready.
   requestAnimationFrame(() => {
     try {
@@ -2727,7 +2793,8 @@ async function boot() {
     );
     $("wasm-dot")?.classList.add("ready");
     if ($("wasm-label")) $("wasm-label").textContent = "Engine ready";
-    onActiveProfileChanged();
+    const sameBootProfile = getActiveProfile().profileId === bootProfileId;
+    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile });
     renderStatusFooter();
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();

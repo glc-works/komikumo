@@ -489,7 +489,15 @@ export function createSyncManager(ctx) {
 
     window.history.replaceState({}, document.title, getCurrentCleanUrl());
 
+    const setSyncLoadingStage = (msg) => {
+      state.syncLoadingMessage = msg || "";
+      if (state.activeView === "home" && typeof renderHome === "function") {
+        renderHome();
+      }
+    };
+
     if (errParam) {
+      setSyncLoadingStage("");
       showToast(`GLC Drive sign-in declined: ${errParam}`);
       consumePendingPkceSession();
       return;
@@ -497,10 +505,12 @@ export function createSyncManager(ctx) {
 
     const pending = consumePendingPkceSession();
     if (!pending) {
+      setSyncLoadingStage("");
       showToast("GLC OAuth session expired — please sign in again.");
       return;
     }
 
+    setSyncLoadingStage("Completing GLC Account sign-in…");
     try {
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
       const tokens = await oauth.exchangeAuthorizationCode({
@@ -512,6 +522,7 @@ export function createSyncManager(ctx) {
         createdAtMs: pending.createdAtMs ?? 0,
       });
 
+      setSyncLoadingStage("Connecting to GLC Drive…");
       const platform = detectDriveDevicePlatform();
       const deviceName = `MSync (${platform === "ios" ? "iPhone/iPad" : platform})`;
       let paired = await oauth.pairDriveDevice({
@@ -552,8 +563,9 @@ export function createSyncManager(ctx) {
       saveOnboardingSeen(true);
       hydrateSyncForm();
       if (typeof renderStatusFooter === "function") renderStatusFooter();
+      setSyncLoadingStage(`Signed in as ${paired.email} · Downloading your library…`);
       showToast(`Signed in as ${paired.email} · Syncing…`);
-      // Pull remote library in the background without popping open raw sync settings.
+      // Pull remote library without popping open raw sync settings.
       const pulled = await pullSyncPeers({ silent: true });
       if (!pulled?.ok) {
         showToast(`Signed in as ${paired.email} · Could not reach GLC Drive yet (tap ↻ to retry)`);
@@ -569,6 +581,8 @@ export function createSyncManager(ctx) {
     } catch (err) {
       showToast(`GLC OAuth callback failed: ${err.message}`);
       return true;
+    } finally {
+      setSyncLoadingStage("");
     }
   }
 
@@ -1369,6 +1383,13 @@ export function createSyncManager(ctx) {
     const client = new MsyncSyncClient({ bridge: state.bridge, httpFetch: getRuntimeHttpFetch() });
     const e2eOptions = e2eSecret ? { secret: e2eSecret, saltHex: cfg.e2eSaltHex } : null;
     const knownPeerHeads = incremental ? getPersistedPeerHeads(active.profileId) : null;
+    const setLoadingForEmptyShelf = getLibrary().length === 0 && !state.syncLoadingMessage;
+    if (setLoadingForEmptyShelf) {
+      state.syncLoadingMessage = "Downloading your library from cloud…";
+      if (state.activeView === "home" && typeof renderHome === "function") {
+        renderHome();
+      }
+    }
     setAutoSyncPhase("syncing", cfg);
     try {
       const activeCfg = await ensureFreshGlcAccessToken(active.profileId, cfg);
@@ -1509,6 +1530,7 @@ export function createSyncManager(ctx) {
 
       let added = 0;
       let libraryUpdated = false;
+      const newlyAdded = [];
       for (const mangaState of Object.values(merged.state?.manga || {})) {
         if (!mangaState.favorite || !mangaState.meta?.title || !mangaState.manga) continue;
         const bindKey = `${Number(mangaState.manga.source) || 0}|${String(mangaState.manga.url || "")}`;
@@ -1552,8 +1574,12 @@ export function createSyncManager(ctx) {
         };
         existingById.set(workId, newWork);
         existingByBinding.set(bindKey, newWork);
-        nextLibrary.unshift(newWork);
+        newlyAdded.push(newWork);
         added += 1;
+      }
+      if (newlyAdded.length > 0) {
+        newlyAdded.reverse();
+        nextLibrary.unshift(...newlyAdded);
       }
 
       // Hydrate profile categories from synced Android/peer category state
@@ -1892,6 +1918,7 @@ export function createSyncManager(ctx) {
         } else {
           state.homeDirty = true;
         }
+        state.searchDirty = true;
         ctx.sourceAssistant?.renderMissingBanners?.();
         if (typeof renderStatusFooter === "function") renderStatusFooter();
         if (added > 0 || progressMerged > 0 || historyMerged > 0) {
@@ -1971,6 +1998,13 @@ export function createSyncManager(ctx) {
         showToast(`Pull failed: ${err.message}`);
       }
       return { ok: false, error: err.message };
+    } finally {
+      if (setLoadingForEmptyShelf && state.syncLoadingMessage) {
+        state.syncLoadingMessage = "";
+        if (state.activeView === "home" && typeof renderHome === "function") {
+          renderHome();
+        }
+      }
     }
   }
 
@@ -1998,7 +2032,7 @@ export function createSyncManager(ctx) {
           : cfg.baseUrl || "not configured";
 
     return formatSyncDiagnostics({
-      appVersion: "0.9.8",
+      appVersion: "0.9.9",
       platform,
       flavor,
       coreVersion: state.coreVersion || "unknown",
