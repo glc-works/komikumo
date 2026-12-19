@@ -2513,8 +2513,8 @@ function bindEvents() {
 
   // Sync & GLC Drive OAuth2 / PKCE events
   $("sync-backend")?.addEventListener("change", updateSyncBackendFields);
-  $("btn-glc-oauth-signin")?.addEventListener("click", () => startGlcOAuthSignIn());
-  $("btn-glc-oauth-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
+  $("btn-glc-oauth-signin")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
+  $("btn-glc-oauth-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ useActiveSession: true }));
   $("btn-sync-quick-switch")?.addEventListener("click", () => startGlcOAuthSignIn({ prompt: "login" }));
   $("btn-sync-quick-signout")?.addEventListener("click", signOutAndRevokeGlcOAuth);
   $("btn-sync-quick-pull")?.addEventListener("click", triggerQuickSync);
