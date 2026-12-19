@@ -460,8 +460,11 @@ export function createSyncManager(ctx) {
       const profileId = getActiveProfile().profileId;
       const cfg = loadProfileSyncConfig(profileId);
       const explicitPrompt = opts && typeof opts === "object" && "prompt" in opts ? opts.prompt : null;
-      // After a user signs out, default to prompt=login so account.glcode.id lets them choose another account.
-      const prompt = explicitPrompt || (cfg?.glcForceAccountChooser ? "login" : null);
+      const isWebBrowser = !window.MsyncAndroid && !window.__TAURI__;
+      // On web browsers (multi-session) or after sign-out, default to prompt=login so account.glcode.id
+      // always lets the user confirm or choose the exact GLC ID account.
+      const prompt =
+        explicitPrompt || (cfg?.glcForceAccountChooser || isWebBrowser ? "login" : null);
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
       const req = await oauth.createAuthorizationRequest({
         redirectUri: getGlcOAuthRedirectUri(),
