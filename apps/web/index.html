@@ -1695,7 +1695,7 @@
 
   <!-- Reading Stats & Wrapped Modal -->
   <div class="backdrop backdrop-sheet" id="modal-reading-stats" role="dialog" aria-modal="true" aria-labelledby="reading-stats-title">
-    <div class="modal sheet-modal stack" style="max-width:480px; gap:14px;">
+    <div class="modal sheet-modal stack" style="max-width:520px; gap:14px; max-height:86vh; overflow-y:auto;">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="row-between">
         <div style="min-width:0;">
@@ -1705,17 +1705,45 @@
         <button class="icon-close-circle" id="btn-close-reading-stats" type="button" aria-label="Close reading stats">×</button>
       </div>
       <div class="stats-kpi-grid" id="reading-stats-kpis"></div>
+      <div id="reading-stats-formats-wrap" class="stack" style="gap:8px;" hidden>
+        <div class="sheet-label" style="margin:0;">Content Types (Manga · Manhwa · Manhua · Webtoon)</div>
+        <div class="stats-stacked-bar" id="reading-stats-formats-bar"></div>
+        <div class="stats-list" id="reading-stats-formats"></div>
+      </div>
+      <div id="reading-stats-tags-wrap" class="stack" style="gap:8px;">
+        <div class="row-between">
+          <div class="sheet-label" style="margin:0;">Top Genres</div>
+          <span class="muted" id="reading-stats-genre-count" style="font-size:11px;"></span>
+        </div>
+        <div class="stats-list" id="reading-stats-tags"></div>
+      </div>
+      <div id="reading-stats-status-wrap" class="stack" style="gap:8px;" hidden>
+        <div class="sheet-label" style="margin:0;">Library Composition</div>
+        <div class="stats-stacked-bar" id="reading-stats-status-bar"></div>
+        <div class="row" id="reading-stats-status-legend" style="gap:10px; flex-wrap:wrap; font-size:12px;"></div>
+      </div>
       <div class="stack" style="gap:6px;">
         <div class="sheet-label" style="margin:0;">Last 7 Days</div>
         <div class="stats-bar-chart" id="reading-stats-chart"></div>
       </div>
-      <div id="reading-stats-tags-wrap" class="stack" style="gap:6px;" hidden>
-        <div class="sheet-label" style="margin:0;">Top Genres</div>
-        <div class="row" id="reading-stats-tags" style="gap:6px; flex-wrap:wrap;"></div>
+      <div id="reading-stats-weekday-wrap" class="stack" style="gap:6px;" hidden>
+        <div class="row-between">
+          <div class="sheet-label" style="margin:0;">Reading Rhythm by Day</div>
+          <span class="muted" id="reading-stats-peak-day" style="font-size:11px;"></span>
+        </div>
+        <div class="stats-bar-chart" id="reading-stats-weekday"></div>
+      </div>
+      <div id="reading-stats-mostread-wrap" class="stack" style="gap:8px;" hidden>
+        <div class="sheet-label" style="margin:0;">Most Read Series</div>
+        <div class="stats-list" id="reading-stats-mostread"></div>
       </div>
       <div id="reading-stats-authors-wrap" class="stack" style="gap:6px;" hidden>
         <div class="sheet-label" style="margin:0;">Favorite Authors</div>
-        <div class="row" id="reading-stats-authors" style="gap:6px; flex-wrap:wrap;"></div>
+        <div class="stats-list" id="reading-stats-authors"></div>
+      </div>
+      <div id="reading-stats-sources-wrap" class="stack" style="gap:6px;" hidden>
+        <div class="sheet-label" style="margin:0;">Top Sources</div>
+        <div class="stats-list" id="reading-stats-sources"></div>
       </div>
       <div class="row-between" style="gap:8px; padding-top:4px;">
         <span class="muted" style="font-size:11.5px;">Computed 100% locally · Never shares vault titles</span>

@@ -2364,12 +2364,94 @@ function bindEvents() {
     const kpisEl = $("reading-stats-kpis");
     if (kpisEl) {
       kpisEl.innerHTML = `
-        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalChaptersRead}</div><div class="stats-kpi-lbl">Chapters Read</div></div>
-        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.currentStreakDays}d</div><div class="stats-kpi-lbl">Streak (Best ${stats.longestStreakDays}d)</div></div>
-        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalWorks}</div><div class="stats-kpi-lbl">${stats.readingCount} reading · ${stats.completedCount} done</div></div>
-        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.chaptersLast7Days}</div><div class="stats-kpi-lbl">Chapters (Last 7d)</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalChaptersRead}</div><div class="stats-kpi-lbl">Chapters Read (${stats.totalPagesRead} pages)</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.currentStreakDays}d</div><div class="stats-kpi-lbl">Streak · Best ${stats.longestStreakDays}d</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.totalWorks}</div><div class="stats-kpi-lbl">${stats.startedPct}% started · ${stats.completedCount} done</div></div>
+        <div class="stats-kpi-card"><div class="stats-kpi-val">${stats.chaptersLast30Days}</div><div class="stats-kpi-lbl">30d ch · ${stats.avgChaptersPerActiveDay.toFixed(1)}/active day</div></div>
       `;
     }
+
+    const formatPalette = {
+      manga: "#6366f1",
+      manhwa: "#ec4899",
+      manhua: "#f59e0b",
+      webtoon: "#10b981",
+      comics: "#3b82f6",
+      oneshot: "#8b5cf6",
+      novel: "#14b8a6",
+      other: "#64748b",
+    };
+    const formatsWrap = $("reading-stats-formats-wrap");
+    const formatsBar = $("reading-stats-formats-bar");
+    const formatsEl = $("reading-stats-formats");
+    if (formatsWrap && formatsBar && formatsEl) {
+      formatsWrap.hidden = stats.formatBreakdown.length === 0;
+      formatsBar.innerHTML = stats.formatBreakdown
+        .map((f) => {
+          const color = formatPalette[f.key] || "#64748b";
+          return `<span class="stats-stacked-seg" style="width:${Math.max(4, f.sharePct)}%; background:${color};" title="${escapeHtml(f.label)}: ${f.titleCount} (${f.sharePct}%)"></span>`;
+        })
+        .join("");
+      formatsEl.innerHTML = stats.formatBreakdown
+        .map((f) => {
+          const color = formatPalette[f.key] || "#64748b";
+          return `<div class="stats-row"><span class="stats-row-name"><span class="stats-dot" style="background:${color};"></span>${escapeHtml(f.label)}</span><span class="stats-row-meta">${f.sharePct}% · ${f.titleCount} titles · ${f.readChapters} ch</span></div>`;
+        })
+        .join("");
+    }
+
+    const tagsWrap = $("reading-stats-tags-wrap");
+    const tagsEl = $("reading-stats-tags");
+    const genreCountEl = $("reading-stats-genre-count");
+    if (tagsWrap && tagsEl) {
+      tagsWrap.hidden = stats.totalWorks === 0 && stats.topGenres.length === 0;
+      if (genreCountEl) {
+        genreCountEl.textContent = stats.totalUniqueGenres > 0 ? `${stats.totalUniqueGenres} genres` : "";
+      }
+      if (stats.topGenres.length === 0) {
+        tagsEl.innerHTML = `<div class="muted" style="font-size:12px;">Sync or refresh title metadata to see genre insights (Action, Fantasy, Romance, etc.).</div>`;
+      } else {
+        tagsEl.innerHTML = stats.topGenres
+          .slice(0, 8)
+          .map(
+            (g, idx) => `
+              <div class="stats-progress-item">
+                <div class="stats-row">
+                  <span class="stats-row-name"><strong>#${idx + 1}</strong> ${escapeHtml(g.label)}</span>
+                  <span class="stats-row-meta">${g.sharePct}% · ${g.titleCount} titles · ${g.readChapters} ch</span>
+                </div>
+                <div class="stats-track"><div class="stats-track-fill" style="width:${g.barPct}%;"></div></div>
+              </div>
+            `,
+          )
+          .join("");
+      }
+    }
+
+    const statusWrap = $("reading-stats-status-wrap");
+    const statusBar = $("reading-stats-status-bar");
+    const statusLegend = $("reading-stats-status-legend");
+    if (statusWrap && statusBar && statusLegend) {
+      statusWrap.hidden = stats.totalWorks === 0;
+      const slices = [
+        { label: "Reading", count: stats.readingCount, color: "#6366f1" },
+        { label: "Completed", count: stats.completedCount, color: "#10b981" },
+        { label: "Unread", count: stats.unreadCount, color: "#64748b" },
+      ].filter((s) => s.count > 0);
+      statusBar.innerHTML = slices
+        .map((s) => {
+          const pct = Math.round((s.count / Math.max(1, stats.totalWorks)) * 100);
+          return `<span class="stats-stacked-seg" style="width:${Math.max(4, pct)}%; background:${s.color};" title="${s.label}: ${s.count}"></span>`;
+        })
+        .join("");
+      statusLegend.innerHTML = slices
+        .map((s) => {
+          const pct = Math.round((s.count / Math.max(1, stats.totalWorks)) * 100);
+          return `<span class="stats-row-name"><span class="stats-dot" style="background:${s.color};"></span>${s.label} (${s.count} · ${pct}%)</span>`;
+        })
+        .join("");
+    }
+
     const chartEl = $("reading-stats-chart");
     if (chartEl) {
       const maxCount = Math.max(1, ...stats.daily7.map((d) => d.count));
@@ -2380,22 +2462,81 @@ function bindEvents() {
         })
         .join("");
     }
-    const tagsWrap = $("reading-stats-tags-wrap");
-    const tagsEl = $("reading-stats-tags");
-    if (tagsWrap && tagsEl) {
-      tagsWrap.hidden = stats.topTags.length === 0;
-      tagsEl.innerHTML = stats.topTags
-        .map((x) => `<span class="tag-badge accent">${escapeHtml(x.tag)}</span>`)
+
+    const weekdayWrap = $("reading-stats-weekday-wrap");
+    const weekdayEl = $("reading-stats-weekday");
+    const peakDayEl = $("reading-stats-peak-day");
+    if (weekdayWrap && weekdayEl) {
+      weekdayWrap.hidden = stats.weekdayRhythm.length === 0;
+      if (peakDayEl) peakDayEl.textContent = stats.peakDayLabel ? `Peak: ${stats.peakDayLabel}` : "";
+      weekdayEl.innerHTML = stats.weekdayRhythm
+        .map((d) => {
+          const isPeak = d.label === stats.peakDayLabel && d.count > 0;
+          return `<div class="stats-bar-col" title="${escapeHtml(d.label)}: ${d.count} ch"><div class="stats-bar-fill" style="height:${d.count > 0 ? Math.max(10, d.barPct) : 6}%; opacity:${d.count > 0 ? (isPeak ? 1 : 0.65) : 0.22};"></div><div class="stats-bar-lbl">${escapeHtml(d.label)}</div></div>`;
+        })
         .join("");
     }
+
+    const mostReadWrap = $("reading-stats-mostread-wrap");
+    const mostReadEl = $("reading-stats-mostread");
+    if (mostReadWrap && mostReadEl) {
+      mostReadWrap.hidden = stats.mostReadTitles.length === 0;
+      const maxCh = Math.max(1, stats.mostReadTitles[0]?.readChapters || 1);
+      mostReadEl.innerHTML = stats.mostReadTitles
+        .map(
+          (item, idx) => `
+            <div class="stats-progress-item">
+              <div class="stats-row">
+                <span class="stats-row-name"><strong>#${idx + 1}</strong> ${escapeHtml(item.title)}</span>
+                <span class="stats-row-meta">${item.readChapters} ch</span>
+              </div>
+              <div class="stats-track"><div class="stats-track-fill accent-alt" style="width:${Math.max(8, Math.round((item.readChapters / maxCh) * 100))}%;"></div></div>
+            </div>
+          `,
+        )
+        .join("");
+    }
+
     const authorsWrap = $("reading-stats-authors-wrap");
     const authorsEl = $("reading-stats-authors");
     if (authorsWrap && authorsEl) {
       authorsWrap.hidden = stats.topAuthors.length === 0;
+      const maxAuth = Math.max(1, stats.topAuthors[0]?.titleCount || 1);
       authorsEl.innerHTML = stats.topAuthors
-        .map((x) => `<span class="tag-badge">${escapeHtml(x.author)}</span>`)
+        .map(
+          (x) => `
+            <div class="stats-progress-item">
+              <div class="stats-row">
+                <span class="stats-row-name">${escapeHtml(x.author)}</span>
+                <span class="stats-row-meta">${x.titleCount} titles · ${x.readChapters} ch</span>
+              </div>
+              <div class="stats-track"><div class="stats-track-fill" style="width:${Math.max(8, Math.round((x.titleCount / maxAuth) * 100))}%;"></div></div>
+            </div>
+          `,
+        )
         .join("");
     }
+
+    const sourcesWrap = $("reading-stats-sources-wrap");
+    const sourcesEl = $("reading-stats-sources");
+    if (sourcesWrap && sourcesEl) {
+      sourcesWrap.hidden = stats.topSources.length === 0;
+      const maxSrc = Math.max(1, stats.topSources[0]?.titleCount || 1);
+      sourcesEl.innerHTML = stats.topSources
+        .map(
+          (s) => `
+            <div class="stats-progress-item">
+              <div class="stats-row">
+                <span class="stats-row-name">${escapeHtml(s.name)}</span>
+                <span class="stats-row-meta">${s.titleCount} titles · ${s.readChapters} ch</span>
+              </div>
+              <div class="stats-track"><div class="stats-track-fill accent-alt" style="width:${Math.max(8, Math.round((s.titleCount / maxSrc) * 100))}%;"></div></div>
+            </div>
+          `,
+        )
+        .join("");
+    }
+
     const copyBtn = $("btn-copy-reading-wrapped");
     if (copyBtn) {
       copyBtn.hidden = Boolean(profile.isStealth || profile.isVault || profile.nsfw);

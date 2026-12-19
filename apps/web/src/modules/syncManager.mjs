@@ -1561,6 +1561,14 @@ export function createSyncManager(ctx) {
             existingWork.author = mangaState.meta.author;
             libraryUpdated = true;
           }
+          if (
+            (!Array.isArray(existingWork.canonicalTags) || existingWork.canonicalTags.length === 0) &&
+            Array.isArray(mangaState.meta.canonicalTags) &&
+            mangaState.meta.canonicalTags.length > 0
+          ) {
+            existingWork.canonicalTags = mangaState.meta.canonicalTags;
+            libraryUpdated = true;
+          }
           continue;
         }
 
@@ -2035,7 +2043,7 @@ export function createSyncManager(ctx) {
           : cfg.baseUrl || "not configured";
 
     return formatSyncDiagnostics({
-      appVersion: "0.9.12",
+      appVersion: "0.9.13",
       platform,
       flavor,
       coreVersion: state.coreVersion || "unknown",
