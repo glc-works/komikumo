@@ -74,6 +74,25 @@ export function bindingKey(b) {
   return [b.provider || "", b.sourceId ?? "", b.mangaId ?? "", b.seriesId ?? "", b.url || ""].join("|");
 }
 
+/**
+ * Returns true when the active profile has an empty library and zero configured reading sources
+ * (portable plugins, Android APK extensions, or self-hosted server providers), so onboarding and
+ * empty-state CTAs guide the user straight to adding their first source.
+ */
+export function shouldGuideToAddSource({
+  workCount = 0,
+  pluginCount = 0,
+  apkCount = 0,
+  hasServerProvider = false,
+} = {}) {
+  return (
+    Number(workCount) <= 0 &&
+    Number(pluginCount) <= 0 &&
+    Number(apkCount) <= 0 &&
+    !hasServerProvider
+  );
+}
+
 export const APK_EXT_OPT_IN_KEY = "msync_apk_ext_opt_in_v1";
 
 export function isApkExtensionsSupported() {

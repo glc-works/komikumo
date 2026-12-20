@@ -148,18 +148,18 @@
               <div class="home-onboard-head">
                 <span class="tag-badge accent" data-i18n="homeOnboardBadge">Free · Syncs Across Devices</span>
                 <h2 data-i18n="homeOnboardTitle">Pick up your comics on any screen.</h2>
-                <p class="muted" data-i18n="homeOnboardSub">Sign in to sync your library &amp; reading progress across phone and computer, add a comic source, or open local CBZ files.</p>
+                <p class="muted" data-i18n="homeOnboardSub">Start by adding a reading source (repo, OPDS, WebDAV, or RSS), sign in to sync across devices, or open local .cbz &amp; .pdf files.</p>
               </div>
               <div class="home-onboard-grid">
+                <button class="onboard-card onboard-card-primary" id="btn-home-open-browse" type="button">
+                  <div class="onboard-icon">◎</div>
+                  <strong data-i18n="homeCardBrowseTitle">Add Your First Source</strong>
+                  <span data-i18n="homeCardBrowseSub">Paste a repo, OPDS, WebDAV, or RSS URL — or open local .cbz &amp; .pdf files.</span>
+                </button>
                 <button class="onboard-card" id="btn-home-setup-sync" type="button">
                   <div class="onboard-icon">↻</div>
                   <strong data-i18n="homeCardSyncTitle">Sign in &amp; Sync Library</strong>
                   <span data-i18n="homeCardSyncSub">Keep your comics, chapters, and reading history in sync across devices.</span>
-                </button>
-                <button class="onboard-card" id="btn-home-open-browse" type="button">
-                  <div class="onboard-icon">◎</div>
-                  <strong data-i18n="homeCardBrowseTitle">Add Comic Sources</strong>
-                  <span data-i18n="homeCardBrowseSub">Add a community source list or read local CBZ chapters right here.</span>
                 </button>
                 <button class="onboard-card" id="btn-home-import-tachibk" type="button">
                   <div class="onboard-icon">↑</div>
@@ -282,9 +282,10 @@
               <div class="work-grid compact-grid" id="library-grid"></div>
               <div class="empty-state" id="library-empty" hidden>
                 <h3 data-i18n="libEmptyTitle">Your library is empty</h3>
-                <p data-i18n="libEmptySub">Sign in to load your synced comics, add a comic source in Browse, or import a backup.</p>
-                <div class="row" style="justify-content:center;">
-                  <button class="btn btn-primary" id="btn-empty-migrate" type="button" data-i18n="accountBackup">Backup &amp; Import</button>
+                <p data-i18n="libEmptySub">Add a comic source first to start browsing and reading, sign in to sync, or import a backup.</p>
+                <div class="row" style="justify-content:center; flex-wrap:wrap;">
+                  <button class="btn btn-primary" id="btn-empty-add-source" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
+                  <button class="btn" id="btn-empty-migrate" type="button" data-i18n="accountBackup">Backup &amp; Import</button>
                   <button class="btn" id="btn-empty-reader" type="button" data-i18n="browseLocal">Local Files</button>
                 </div>
               </div>
@@ -366,6 +367,16 @@
                 <div class="profile-list" id="plugin-repo-list"></div>
               </div>
 
+              <!-- Friendly Empty Guide (shown at top when 0 sources installed) -->
+              <div class="panel stack" id="browse-empty-guide" style="text-align:center; padding:26px 20px; gap:10px;" hidden>
+                <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">Add your first reading source</h2>
+                <p class="muted" style="margin:0 auto; max-width:460px; font-size:13.5px;" data-i18n="browseEmptyGuideSub">MSync doesn't bundle comic websites. Paste a plugin repo, OPDS catalog, WebDAV folder, or RSS feed once, and it syncs across your devices.</p>
+                <div class="row" style="justify-content:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
+                  <button class="btn btn-primary btn-sm" id="btn-browse-empty-add" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
+                  <a class="btn btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
+                </div>
+              </div>
+
               <!-- Built-in MSync Creators (Original Self-Published Comics — zero setup!) -->
               <div class="panel stack" id="creators-shelf-panel" style="gap:12px;">
                 <div class="row-between" style="gap:10px; flex-wrap:wrap;">
@@ -386,16 +397,6 @@
                 </div>
                 <div id="creators-feed-status" class="muted" style="font-size:12.5px;" hidden></div>
                 <div class="work-grid compact-grid" id="creators-feed-grid"></div>
-              </div>
-
-              <!-- Friendly Empty Guide (shown when 0 sources installed) -->
-              <div class="panel stack" id="browse-empty-guide" style="text-align:center; padding:26px 20px; gap:10px;" hidden>
-                <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">No comic sources added yet</h2>
-                <p class="muted" style="margin:0 auto; max-width:440px; font-size:13.5px;" data-i18n="browseEmptyGuideSub">MSync doesn't bundle comic websites. Paste a community source link once, and it syncs across all your devices.</p>
-                <div class="row" style="justify-content:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
-                  <button class="btn btn-primary btn-sm" id="btn-browse-empty-add" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
-                  <a class="btn btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
-                </div>
               </div>
 
               <!-- Installed Sources & Popular / Latest Feed Controls -->
@@ -1591,7 +1592,7 @@
     </div>
   </div>
 
-  <!-- First-Run Welcome Onboarding Sheet (Clean 2-button casual onboarding) -->
+  <!-- First-Run Welcome Onboarding Sheet -->
   <div class="backdrop backdrop-sheet" id="modal-onboarding" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
     <div class="modal onboarding-modal stack">
       <div class="sheet-handle" aria-hidden="true"></div>
@@ -1600,14 +1601,17 @@
           <img class="onboarding-brand" src="./icon.svg" alt="MSync" width="52" height="52" />
           <span class="tag-badge accent" data-i18n="onboardBadge">Read Anywhere · Auto-Sync</span>
           <h3 id="onboarding-title" data-i18n="onboardTitle">Welcome to MSync</h3>
-          <p class="onboarding-sub" data-i18n="onboardSub">Sign in with your free GLC Account so your comics and reading progress stay synced across Android, Web, and Desktop.</p>
+          <p class="onboarding-sub" data-i18n="onboardSub">Sign in to sync across Android, Web, and Desktop — or add your first reading source (repo, OPDS, WebDAV, RSS) to start reading right away.</p>
         </div>
 
         <div class="onboarding-actions stack">
           <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
             Sign in with GLC Account
           </button>
-          <button class="btn onboarding-btn-lg" id="btn-onboard-skip" type="button" data-i18n="onboardSkip">
+          <button class="btn onboarding-btn-lg" id="btn-onboard-add-source" type="button" data-i18n="onboardAddSource">
+            + Add Your First Source
+          </button>
+          <button class="btn btn-ghost onboarding-btn-lg" id="btn-onboard-skip" type="button" data-i18n="onboardSkip">
             Continue without account
           </button>
         </div>

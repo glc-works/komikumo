@@ -1468,7 +1468,8 @@ export function createPluginsManager(ctx) {
 
     const emptyGuide = $("browse-empty-guide");
     const repoPanel = $("plugin-repo-panel");
-    if (emptyGuide) emptyGuide.hidden = installed.length > 0;
+    const hasApkSources = (ctx.apkExt?.getInstalledApkSources?.()?.length || 0) > 0;
+    if (emptyGuide) emptyGuide.hidden = installed.length > 0 || hasApkSources;
     if (repoPanel) repoPanel.hidden = installed.length === 0 && repos.length === 0;
 
     const updatesBannerEl = $("plugin-updates-banner");

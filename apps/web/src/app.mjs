@@ -51,6 +51,7 @@ import {
   isNativeAppRuntime,
   requestAndroidBiometricAuth,
   setApkExtensionsOptedIn,
+  shouldGuideToAddSource,
 } from "./modules/runtime.mjs";
 import { observeLazyCovers } from "./modules/coverLoader.mjs";
 import {
@@ -1189,10 +1190,47 @@ function bindEvents() {
     });
   });
 
+  // Zero-source onboarding helpers shared by Home, Library empty state, Browse, and Welcome modal
+  const getZeroSourceState = () => {
+    const pid = getActiveProfile().profileId;
+    const installed = loadProfileInstalledPlugins(pid);
+    const apkSources = apkExt.getInstalledApkSources();
+    const provCfg = loadProviderConfig();
+    const hasServerProvider = Boolean(provCfg?.baseUrl && provCfg.baseUrl !== "http://127.0.0.1:4567");
+    return {
+      workCount: getLibrary().length,
+      pluginCount: installed.length,
+      apkCount: apkSources.length,
+      hasServerProvider,
+    };
+  };
+  const openAddSourceDrawer = () => {
+    const el = $("drawer-plugin-setup");
+    if (el) {
+      el.hidden = false;
+      $("plugin-repo-url")?.focus();
+    }
+  };
+  const navigateToAddFirstSource = () => {
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    switchView("browse");
+    openAddSourceDrawer();
+  };
+
   // Home Hub controls (Onboarding, Updates | History switcher, Clear history)
   $("btn-home-setup-sync")?.addEventListener("click", () => openAccountSheet("sync"));
   $("btn-home-import-tachibk")?.addEventListener("click", () => openAccountSheet("backup"));
-  $("btn-home-open-browse")?.addEventListener("click", () => switchView("browse"));
+  $("btn-home-open-browse")?.addEventListener("click", () => {
+    const srcState = getZeroSourceState();
+    if (srcState.pluginCount === 0 && srcState.apkCount === 0 && !srcState.hasServerProvider) {
+      navigateToAddFirstSource();
+    } else {
+      switchView("browse");
+    }
+  });
   $("btn-home-goto-library")?.addEventListener("click", () => switchView("library"));
 
   document.querySelectorAll("[data-home-activity]").forEach((btn) => {
@@ -1243,13 +1281,6 @@ function bindEvents() {
       renderBrowseSummary();
     });
   });
-  const openAddSourceDrawer = () => {
-    const el = $("drawer-plugin-setup");
-    if (el) {
-      el.hidden = false;
-      $("plugin-repo-url")?.focus();
-    }
-  };
   $("btn-toggle-plugin-setup")?.addEventListener("click", () => {
     const el = $("drawer-plugin-setup");
     if (el) el.hidden = !el.hidden;
@@ -1304,7 +1335,7 @@ function bindEvents() {
     browseLocalDrop.classList.remove("dragover");
     const files = e.dataTransfer?.files;
     if (!files?.length) return;
-    if (files.length === 1 && /\.(cbz|zip)$/i.test(files[0].name)) openCbzFile(files[0]);
+    if (files.length === 1 && /\.(cbz|zip|pdf)$/i.test(files[0].name)) openCbzFile(files[0]);
     else openLooseFolderFiles(files);
   });
 
@@ -1469,6 +1500,7 @@ function bindEvents() {
   $("btn-status-sync")?.addEventListener("click", () => openAccountSheet("main"));
 
   $("btn-goto-migrate")?.addEventListener("click", () => openAccountSheet("backup"));
+  $("btn-empty-add-source")?.addEventListener("click", navigateToAddFirstSource);
   $("btn-empty-migrate")?.addEventListener("click", () => openAccountSheet("backup"));
   $("btn-empty-reader")?.addEventListener("click", () => {
     state.browseTab = "local";
@@ -1587,7 +1619,7 @@ function bindEvents() {
     $("cbz-dropzone")?.classList.remove("dragover");
     const files = e.dataTransfer?.files;
     if (!files?.length) return;
-    if (files.length === 1 && /\.(cbz|zip)$/i.test(files[0].name)) {
+    if (files.length === 1 && /\.(cbz|zip|pdf)$/i.test(files[0].name)) {
       openCbzFile(files[0]);
     } else {
       openLooseFolderFiles(files);
@@ -2733,6 +2765,10 @@ function bindEvents() {
     dismissOnboarding();
     startGlcOAuthSignIn();
   });
+  $("btn-onboard-add-source")?.addEventListener("click", () => {
+    dismissOnboarding();
+    navigateToAddFirstSource();
+  });
   $("btn-onboard-glc-signup")?.addEventListener("click", () => {
     saveOnboardingSeen(true);
   });
@@ -2745,7 +2781,12 @@ function bindEvents() {
     dismissOnboarding();
     openAccountSheet("backup");
   });
-  $("btn-onboard-skip")?.addEventListener("click", dismissOnboarding);
+  $("btn-onboard-skip")?.addEventListener("click", () => {
+    dismissOnboarding();
+    if (shouldGuideToAddSource(getZeroSourceState())) {
+      navigateToAddFirstSource();
+    }
+  });
   onboardModal?.addEventListener("click", (ev) => {
     if (ev.target === onboardModal) dismissOnboarding();
   });

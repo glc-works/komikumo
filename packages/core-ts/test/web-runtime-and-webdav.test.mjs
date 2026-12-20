@@ -24,6 +24,7 @@ import {
   guessImageMime,
   naturalCompare,
   sanitizeSafeImageUrl,
+  shouldGuideToAddSource,
 } from "../../../apps/web/src/modules/runtime.mjs";
 import {
   buildCoverInnerHtml,
@@ -824,6 +825,31 @@ test("category-filtered Smart Updates, scheduled auto-check, and dead-source str
   streaks = updateWorkFailureStreaks(streaks, { succeededWorkIds: ["w_bad"] });
   assert.equal(streaks.w_bad, undefined);
 });
+
+test("shouldGuideToAddSource guides fresh empty profiles to add their first source", () => {
+  assert.equal(shouldGuideToAddSource(), true);
+  assert.equal(
+    shouldGuideToAddSource({ workCount: 0, pluginCount: 0, apkCount: 0, hasServerProvider: false }),
+    true,
+  );
+  assert.equal(
+    shouldGuideToAddSource({ workCount: 1, pluginCount: 0, apkCount: 0, hasServerProvider: false }),
+    false,
+  );
+  assert.equal(
+    shouldGuideToAddSource({ workCount: 0, pluginCount: 1, apkCount: 0, hasServerProvider: false }),
+    false,
+  );
+  assert.equal(
+    shouldGuideToAddSource({ workCount: 0, pluginCount: 0, apkCount: 2, hasServerProvider: false }),
+    false,
+  );
+  assert.equal(
+    shouldGuideToAddSource({ workCount: 0, pluginCount: 0, apkCount: 0, hasServerProvider: true }),
+    false,
+  );
+});
+
 
 
 

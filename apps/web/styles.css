@@ -2217,6 +2217,11 @@ body.privacy-shield .privacy-curtain {
   transform: translateY(-2px);
 }
 
+.onboard-card-primary {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--hairline));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elevated));
+}
+
 .onboard-icon {
   width: 34px;
   height: 34px;
