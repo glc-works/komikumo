@@ -850,6 +850,44 @@ test("shouldGuideToAddSource guides fresh empty profiles to add their first sour
   );
 });
 
+test("i18n supports EN, ID, zh-CN, zh-TW, ja, ko, and ar with complete keys", async () => {
+  const {
+    SUPPORTED_LANGUAGES,
+    TRANSLATIONS,
+    detectDefaultLanguage,
+    normalizeLanguage,
+    t,
+  } = await import("../../../apps/web/src/i18n.mjs");
+
+  const expectedCodes = ["en", "id", "zh-CN", "zh-TW", "ja", "ko", "ar"];
+  assert.deepEqual(
+    SUPPORTED_LANGUAGES.map((l) => l.code),
+    expectedCodes,
+  );
+
+  assert.equal(normalizeLanguage("zh_CN"), "zh-CN");
+  assert.equal(normalizeLanguage("zh-Hans"), "zh-CN");
+  assert.equal(normalizeLanguage("zh-TW"), "zh-TW");
+  assert.equal(normalizeLanguage("zh-HK"), "zh-TW");
+  assert.equal(normalizeLanguage("zh-Hant-TW"), "zh-TW");
+  assert.equal(normalizeLanguage("ja-JP"), "ja");
+  assert.equal(normalizeLanguage("ko-KR"), "ko");
+  assert.equal(normalizeLanguage("ar-SA"), "ar");
+  assert.equal(normalizeLanguage("in-ID"), "id");
+  assert.equal(detectDefaultLanguage("fr-FR"), "en");
+
+  const baseKeys = Object.keys(TRANSLATIONS.en);
+  for (const code of expectedCodes) {
+    assert.ok(TRANSLATIONS[code], `missing dictionary for ${code}`);
+    for (const key of baseKeys) {
+      assert.equal(typeof TRANSLATIONS[code][key], "string", `missing key ${code}.${key}`);
+      assert.ok(TRANSLATIONS[code][key].trim().length > 0, `empty key ${code}.${key}`);
+    }
+    assert.ok(t("onboardAddSource", code).length > 0);
+  }
+});
+
+
 
 
 

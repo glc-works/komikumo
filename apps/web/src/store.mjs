@@ -8,6 +8,7 @@
  * with 2,000+ works and tens of thousands of chapters never hit the 5-10 MB localStorage cap.
  */
 import { getProfileDataRecord, putProfileDataRecord } from "./cbzStore.mjs";
+import { detectDefaultLanguage, normalizeLanguage } from "./i18n.mjs";
 
 const REGISTRY_KEY = "msync.v1.registry";
 const THEME_KEY = "msync.v1.theme";
@@ -494,13 +495,12 @@ const LANG_KEY = "msync.v1.lang";
 
 export function loadLanguage() {
   const saved = localStorage.getItem(LANG_KEY);
-  if (saved === "id" || saved === "en") return saved;
-  const navLang = typeof navigator !== "undefined" ? String(navigator.language || "").toLowerCase() : "";
-  return navLang.startsWith("id") || navLang.startsWith("in") ? "id" : "en";
+  if (saved) return normalizeLanguage(saved);
+  return detectDefaultLanguage();
 }
 
 export function saveLanguage(lang) {
-  localStorage.setItem(LANG_KEY, lang === "id" ? "id" : "en");
+  localStorage.setItem(LANG_KEY, normalizeLanguage(lang));
 }
 
 export function loadDownloadPrefs(profileId) {

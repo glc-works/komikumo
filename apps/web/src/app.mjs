@@ -37,7 +37,7 @@ import {
   loadBiometricLockEnabled,
   saveBiometricLockEnabled,
 } from "./store.mjs";
-import { applyTranslationsToDocument, t } from "./i18n.mjs";
+import { applyTranslationsToDocument, getLanguageMeta, t } from "./i18n.mjs";
 import {
   VIEW_TITLES,
   bytesToBase64,
@@ -1187,10 +1187,17 @@ function bindEvents() {
   backups.wireBackupEvents();
   migration.wireMigrationEvents();
 
+  const onPickLanguage = (rawLang) => {
+    const meta = getLanguageMeta(rawLang);
+    applyLanguage(meta.code);
+    showToast(meta.toast);
+  };
+  $("select-language")?.addEventListener("change", (ev) => {
+    onPickLanguage(ev.target.value);
+  });
   document.querySelectorAll("[data-lang-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      applyLanguage(btn.dataset.langPick === "id" ? "id" : "en");
-      showToast(btn.dataset.langPick === "id" ? "Bahasa diubah ke Indonesia" : "Language set to English");
+      onPickLanguage(btn.dataset.langPick);
     });
   });
 
