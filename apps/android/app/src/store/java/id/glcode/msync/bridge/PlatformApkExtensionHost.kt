@@ -15,7 +15,7 @@ class PlatformApkExtensionHost(
 
     override suspend fun handleAction(action: String, payloadJson: String): String {
         throw UnsupportedOperationException(
-            "APK extensions are not enabled in the Store flavor. Install MSync Android Full APK to opt in.",
+            "APK extensions are not enabled in the Store flavor. Install MSync Exp Full APK to opt in.",
         )
     }
 }

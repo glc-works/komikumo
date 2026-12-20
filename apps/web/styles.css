@@ -997,6 +997,11 @@ img.cover-img[data-cover-state="failed"] {
   border-color: var(--accent);
 }
 
+#modal-downloads .profile-item .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .tag-badge {
   display: inline-block;
   padding: 2px 8px;

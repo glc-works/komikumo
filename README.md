@@ -1,16 +1,16 @@
 # MSync — Cross-Platform Manga Reader & Sync Clients
 
-Unified multi-platform client monorepo for **Android, iOS, HarmonyOS NEXT (5+), Desktop (Windows/macOS/Linux), and Browser**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
+Unified multi-platform client monorepo for **MSync Exp (experimental Android)**, iOS, HarmonyOS NEXT (5+), **MSync Desktop** (Windows/macOS/Linux), and **MSync Web Reader**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
 
-> Existing Android & HarmonyOS 2–4 (AOSP) users with full `.apk` extension support continue using [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync) (`id.glcode.mihonsync`) — every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
+> The main Android app is **MSync** ([`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync), `id.glcode.mihonsync`). The experimental Android client in this repo is labeled **MSync Exp** (`id.glcode.msync`) so both apps can sit side-by-side on one phone. Every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
 
 ## Repository Layout
 
 | Path | Target Platforms | Core Bridge | Status |
 | :--- | :--- | :--- | :--- |
 | `packages/core-ts/` | Browser & HarmonyOS NEXT shared logic | `MsyncCoreBridge` (`msync-wasm` / `libmsync_napi`) | Implemented & unit-tested |
-| `apps/web/` | **Browser / PWA** ([Live at msync-app.glcode.id](https://msync-app.glcode.id/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
-| `apps/android/` | **Native Android (`id.glcode.msync`)** — Huawei AppGallery & Play Store ready | Pure Jetpack Compose + Material 3 + `msync-sources` v2 (Ed25519/SHA-256) + CBZ + MSE2 Sync v1 | 1.8 MB R8 APK · 2 permissions (`INTERNET`, `ACCESS_NETWORK_STATE`) |
+| `apps/web/` | **MSync Web Reader** ([Live at msync-app.glcode.id](https://msync-app.glcode.id/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
+| `apps/android/` | **MSync Exp** — experimental Android (`id.glcode.msync`) | Pure Jetpack Compose + Material 3 + `msync-sources` v2 (Ed25519/SHA-256) + CBZ + MSE2 Sync v1 | 1.8 MB R8 APK · 2 permissions (`INTERNET`, `ACCESS_NETWORK_STATE`) |
 | `apps/harmony/` | **HarmonyOS NEXT (5+ / API 12+)** | NAPI C++ (`msync_napi.cpp` → `libmsync_ffi.so`) + HUKS + `userAuth` | Full C ABI NAPI parity + ArkUI shell |
 | `apps/mobile-desktop/` | **Android, iOS, Windows, macOS, Linux** | `msync-ffi` (`msync_ffi.h`) + `msync` native Desktop CLI (`glc-works/msync-core` releases) | C ABI & native Desktop CLI ready |
 

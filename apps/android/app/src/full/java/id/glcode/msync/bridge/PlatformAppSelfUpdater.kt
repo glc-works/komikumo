@@ -44,7 +44,7 @@ class PlatformAppSelfUpdater(private val context: Context) : AppSelfUpdater {
         onProgress("downloading", 0L, 0L, "Downloading $versionTag…")
         DownloadForegroundService.update(
             context = context,
-            title = "Downloading MSync $versionTag",
+            title = "Downloading MSync Exp $versionTag",
             body = "Starting download…",
             progress = 0,
             max = 100,
@@ -102,7 +102,7 @@ class PlatformAppSelfUpdater(private val context: Context) : AppSelfUpdater {
                                     onProgress("downloading", downloaded, total, label)
                                     DownloadForegroundService.update(
                                         context = context,
-                                        title = "Downloading MSync $versionTag",
+                                        title = "Downloading MSync Exp $versionTag",
                                         body = label,
                                         progress = pct,
                                         max = 100,
@@ -151,7 +151,7 @@ class PlatformAppSelfUpdater(private val context: Context) : AppSelfUpdater {
                 "permission_required",
                 finalSize,
                 finalSize,
-                "Allow MSync to install updates in Settings, then tap Update Now again.",
+                "Allow MSync Exp to install updates in Settings, then tap Update Now again.",
             )
             runCatching {
                 val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {

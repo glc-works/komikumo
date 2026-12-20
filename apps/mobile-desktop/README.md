@@ -10,4 +10,4 @@ This directory hosts the cross-platform native/Flutter client layer consuming **
 | **iOS** | `libmsync_ffi.a` (`aarch64-apple-ios`, `aarch64-apple-ios-sim`) | UniFFI Swift bindings + `LocalAuthentication` (Face ID / Touch ID) + Keychain |
 | **Desktop** (Windows / macOS / Linux) | `msync_ffi.dll` / `libmsync_ffi.dylib` / `libmsync_ffi.so` | C ABI / UniFFI / Flutter Rust Bridge |
 
-> Note: Existing Android & HarmonyOS 2–4 users relying on local `.apk` extensions continue using [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync) (`id.glcode.mihonsync`), which shares the identical Sync v1 wire format.
+> Note: The main Android app is **MSync** ([`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync), `id.glcode.mihonsync`). The experimental Android client in this monorepo is **MSync Exp** (`id.glcode.msync`). Both share the identical Sync v1 wire format.

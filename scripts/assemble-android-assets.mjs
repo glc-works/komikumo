@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Assembles the self-contained MSync web frontend + Rust WASM bundle into
- * `apps/android/app/src/main/assets/msync/` for the MSync Android (Experimental) APK.
+ * `apps/android/app/src/main/assets/msync/` for the MSync Exp APK.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -22,5 +22,5 @@ export function assembleAndroidAssets(outDir = ANDROID_ASSETS_DIR) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = assembleAndroidAssets();
-  console.log(`Assembled MSync Android assets at ${out}`);
+  console.log(`Assembled MSync Exp assets at ${out}`);
 }
