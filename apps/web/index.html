@@ -296,12 +296,12 @@
                 <div class="row-between">
                   <div>
                     <h2 style="font-size:17px;" data-i18n="browseSetupTitle">Add Comic Source</h2>
-                    <p class="muted" style="margin-bottom:0;" data-i18n="browseSetupSub">Paste a community source list URL (index.json) to start browsing comics.</p>
+                    <p class="muted" style="margin-bottom:0;" data-i18n="browseSetupSub">Paste any source URL — supports signed repos (index.json), Sandboxed JS, OPDS 1.2/2.0, RSS/Atom feeds, and WebDAV archives.</p>
                   </div>
                   <button class="btn btn-ghost btn-sm" id="btn-close-plugin-setup" type="button">Close</button>
                 </div>
                 <div class="row" style="gap:8px;">
-                  <input class="input" id="plugin-repo-url" placeholder="https://…/index.json" style="flex:1 1 260px;" />
+                  <input class="input" id="plugin-repo-url" placeholder="https://…/index.json · OPDS · RSS · WebDAV" style="flex:1 1 260px;" />
                   <button class="btn btn-primary btn-sm" id="btn-plugin-add-repo" type="button" data-i18n="browseSetupVerify">Add Source</button>
                 </div>
                 <details class="advanced-tools" style="margin-top:2px;">
@@ -443,19 +443,19 @@
                   <div class="panel stack">
                     <div class="row-between">
                       <div>
-                        <h2 style="font-size:16px; margin:0;">Self-Hosted Server</h2>
-                        <span class="muted" id="browse-server-status" style="font-size:12.5px;">Suwayomi / Komga</span>
+                        <h2 style="font-size:16px; margin:0;">Self-Hosted Server &amp; Feeds</h2>
+                        <span class="muted" id="browse-server-status" style="font-size:12.5px;">Suwayomi / Komga / OPDS / RSS / WebDAV</span>
                       </div>
                       <button class="btn btn-ghost btn-sm" id="btn-browse-edit-server" type="button">Configure</button>
                     </div>
                     <div class="row">
-                      <input class="input" id="prov-query" placeholder="Browse connected Suwayomi / Komga catalog…" style="flex:1 1 220px;" />
-                      <button class="btn btn-sm" id="btn-prov-search" type="button">Browse Server</button>
+                      <input class="input" id="prov-query" placeholder="Browse connected server, OPDS, RSS, or WebDAV…" style="flex:1 1 220px;" />
+                      <button class="btn btn-sm" id="btn-prov-search" type="button">Browse</button>
                     </div>
                     <div id="prov-error" style="color:var(--accent); font-size:13px;" hidden></div>
                   </div>
 
-                  <!-- Collapsible: Connect Suwayomi or Komga Server + BYO CORS Relay -->
+                  <!-- Collapsible: Connect Server / Open Feed + BYO CORS Relay -->
                   <div class="panel stack" id="drawer-server-setup">
                     <div class="row-between">
                       <div>
@@ -476,14 +476,14 @@
                         </select>
                       </div>
                       <div class="field">
-                        <label for="prov-url">Server Base URL</label>
+                        <label for="prov-url" id="prov-url-label">Server Base URL</label>
                         <input class="input" id="prov-url" placeholder="http://127.0.0.1:4567" />
                       </div>
                       <div class="field" id="prov-source-wrap">
                         <label for="prov-source-id">Suwayomi Source ID</label>
                         <input class="input" id="prov-source-id" value="0" />
                       </div>
-                      <div class="field">
+                      <div class="field" id="prov-auth-wrap">
                         <label for="prov-auth">Authorization Header (Optional)</label>
                         <input class="input" id="prov-auth" type="password" placeholder="Optional" />
                       </div>
@@ -710,10 +710,10 @@
 
           <div class="reader-stage" id="reader-stage">
             <div class="dropzone" id="cbz-dropzone" style="margin:24px; max-width:540px;">
-              <div class="dropzone-title">Drop a .cbz archive or loose chapter images here</div>
-              <div class="dropzone-sub">Parsed 100% locally inside Rust WebAssembly with natural page sorting and ComicInfo.xml support.</div>
+              <div class="dropzone-title">Drop a .cbz, .pdf archive or loose chapter images here</div>
+              <div class="dropzone-sub">Parsed 100% locally with natural page sorting, ComicInfo.xml, and PDF comic pages.</div>
               <div class="row" style="justify-content:center;">
-                <label class="btn btn-primary btn-sm" for="input-cbz-file">Open .cbz</label>
+                <label class="btn btn-primary btn-sm" for="input-cbz-file">Open .cbz / .pdf</label>
                 <label class="btn btn-sm" for="input-folder-files">Open Folder</label>
               </div>
             </div>

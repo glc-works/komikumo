@@ -1748,10 +1748,7 @@ function bindEvents() {
 
   // Provider events
   $("prov-type")?.addEventListener("change", () => {
-    const isSuwayomi = $("prov-type").value === "suwayomi";
-    $("prov-source-wrap").hidden = !isSuwayomi;
-    $("btn-prov-list-sources").hidden = !isSuwayomi;
-    if (!isSuwayomi) $("prov-sources-list").hidden = true;
+    plugins.syncProviderFormUi($("prov-type").value);
   });
   $("btn-prov-save")?.addEventListener("click", () => {
     saveProviderConfig({

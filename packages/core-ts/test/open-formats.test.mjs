@@ -335,3 +335,61 @@ test("Tier 4 JsSandboxPluginRunner executes sans-I/O scripts with strict global 
   const hugeBundle = { ...bundle, script: "a".repeat(MAX_JS_SANDBOX_SCRIPT_BYTES + 1) };
   assert.throws(() => validateJsSandboxBundle(hugeBundle), /exceeds/);
 });
+
+test("SourcePluginClient.fetchAndDetectSourceOrRepo auto-detects and executes OPDS, RSS, and WebDAV as multi-entry sources", async () => {
+  const opdsXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom" xmlns:pse="http://vaemendis.net/opds-pse/ns">
+      <title>Unified OPDS</title>
+      <entry>
+        <id>b1</id>
+        <title>Vol 1</title>
+        <link rel="http://vaemendis.net/opds-pse/ns" href="/pse/1/{pageNumber}.jpg" pse:count="2"/>
+      </entry>
+    </feed>`;
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <title>Unified Strip</title>
+      <link>https://comic.example.org/</link>
+      <item><guid>ep1</guid><title>Ep 1</title><enclosure url="https://comic.example.org/1.png" type="image/png"/></item>
+    </channel></rss>`;
+  const davXml = `<?xml version="1.0" encoding="utf-8"?>
+    <d:multistatus xmlns:d="DAV:">
+      <d:response><d:href>/dav/comics/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+      <d:response><d:href>/dav/comics/SeriesA/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+    </d:multistatus>`;
+
+  const client = new SourcePluginClient({
+    bridge: {},
+    httpFetch: async (url, init) => {
+      if (url.includes("/opds")) return new Response(opdsXml, { status: 200 });
+      if (url.includes("/feed.xml")) return new Response(rssXml, { status: 200 });
+      if (init?.method === "PROPFIND") return new Response(davXml, { status: 207 });
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+
+  // 1. OPDS auto-detect + execute
+  const opdsRes = await client.fetchAndDetectSourceOrRepo({ indexUrl: "https://lib.example.org/opds" });
+  assert.equal(opdsRes.format, "opds_feed");
+  assert.equal(opdsRes.autoInstallPlugin.kind, "opds_catalog");
+  const opdsSearch = await client.search({ bundle: opdsRes.autoInstallPlugin.bundle, query: "" });
+  assert.equal(opdsSearch.items[0].title, "Vol 1");
+  const opdsPages = await client.pages({ bundle: opdsRes.autoInstallPlugin.bundle, chapterId: opdsSearch.items[0].id });
+  assert.deepEqual(opdsPages.pageUrls, [
+    "https://lib.example.org/pse/1/0.jpg",
+    "https://lib.example.org/pse/1/1.jpg",
+  ]);
+
+  // 2. RSS auto-detect + execute
+  const rssRes = await client.fetchAndDetectSourceOrRepo({ indexUrl: "https://comic.example.org/feed.xml" });
+  assert.equal(rssRes.format, "rss_feed");
+  const rssChapters = await client.chapters({ bundle: rssRes.autoInstallPlugin.bundle, mangaId: "rss-series::root" });
+  assert.equal(rssChapters[0].name, "Ep 1");
+
+  // 3. WebDAV auto-detect + execute
+  const davRes = await client.fetchAndDetectSourceOrRepo({ indexUrl: "webdavs://drive.example.org/dav/comics/" });
+  assert.equal(davRes.format, "webdav_remote");
+  const davSearch = await client.search({ bundle: davRes.autoInstallPlugin.bundle, query: "" });
+  assert.equal(davSearch.items[0].title, "SeriesA");
+});
+

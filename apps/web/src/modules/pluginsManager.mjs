@@ -363,15 +363,94 @@ export function createPluginsManager(ctx) {
     banner.hidden = false;
   }
 
+  function getProviderUiMeta(type) {
+    switch (String(type || "suwayomi")) {
+      case "komga":
+        return {
+          statusLabel: "Komga",
+          urlLabel: "Komga Server URL",
+          urlPlaceholder: "https://komga.example.org",
+          queryPlaceholder: "Search Komga series…",
+          showSourceId: false,
+          showAuth: true,
+        };
+      case "opds":
+        return {
+          statusLabel: "OPDS 1.2 / 2.0",
+          urlLabel: "OPDS Feed URL",
+          urlPlaceholder: "https://library.example.org/opds/v1.2",
+          queryPlaceholder: "Search OPDS catalog…",
+          showSourceId: false,
+          showAuth: true,
+        };
+      case "rss_webcomic":
+        return {
+          statusLabel: "RSS / Atom Feed",
+          urlLabel: "RSS / Atom Feed URL",
+          urlPlaceholder: "https://comic.example.org/feed.xml",
+          queryPlaceholder: "Filter webcomic episodes…",
+          showSourceId: false,
+          showAuth: false,
+        };
+      case "webdav_archive":
+        return {
+          statusLabel: "WebDAV Archive",
+          urlLabel: "WebDAV Directory URL",
+          urlPlaceholder: "https://drive.example.org/dav/comics/",
+          queryPlaceholder: "Filter WebDAV folders / .cbz…",
+          showSourceId: false,
+          showAuth: true,
+        };
+      default:
+        return {
+          statusLabel: "Suwayomi",
+          urlLabel: "Suwayomi Server URL",
+          urlPlaceholder: "http://127.0.0.1:4567",
+          queryPlaceholder: "Browse connected Suwayomi catalog…",
+          showSourceId: true,
+          showAuth: true,
+        };
+    }
+  }
+
+  function formatPluginKindLabel(kind) {
+    switch (String(kind || "")) {
+      case "wasm_sandbox":
+        return "WASM Sandbox";
+      case "declarative_html":
+        return "HTML Selectors";
+      case "js_sandbox":
+        return "Sandboxed JS";
+      case "opds_catalog":
+        return "OPDS 1.2 / 2.0";
+      case "rss_webcomic":
+        return "RSS / Atom";
+      case "webdav_archive":
+        return "WebDAV Archive";
+      default:
+        return "JSON API";
+    }
+  }
+
+  function syncProviderFormUi(type) {
+    const meta = getProviderUiMeta(type);
+    if ($("prov-source-wrap")) $("prov-source-wrap").hidden = !meta.showSourceId;
+    if ($("btn-prov-list-sources")) $("btn-prov-list-sources").hidden = !meta.showSourceId;
+    if (!meta.showSourceId && $("prov-sources-list")) $("prov-sources-list").hidden = true;
+    if ($("prov-auth-wrap")) $("prov-auth-wrap").hidden = !meta.showAuth;
+    if ($("prov-url-label")) $("prov-url-label").textContent = meta.urlLabel;
+    if ($("prov-url")) $("prov-url").placeholder = meta.urlPlaceholder;
+    if ($("prov-query")) $("prov-query").placeholder = meta.queryPlaceholder;
+    if ($("browse-server-status")) $("browse-server-status").textContent = meta.statusLabel;
+  }
+
   function hydrateProviderForm() {
     const cfg = loadProviderConfig();
     if ($("prov-type")) $("prov-type").value = cfg.type;
     if ($("prov-url")) $("prov-url").value = cfg.baseUrl;
     if ($("prov-source-id")) $("prov-source-id").value = cfg.sourceId;
     if ($("prov-auth")) $("prov-auth").value = cfg.authHeader;
-    const isSuwayomi = cfg.type === "suwayomi";
-    if ($("prov-source-wrap")) $("prov-source-wrap").hidden = !isSuwayomi;
-    if ($("btn-prov-list-sources")) $("btn-prov-list-sources").hidden = !isSuwayomi;
+    syncProviderFormUi(cfg.type);
     hydrateRelayForm();
   }
 
@@ -1266,9 +1345,17 @@ export function createPluginsManager(ctx) {
               <div style="font-weight:600; font-size:14px;">${escapeHtml(savedRepo.name || savedRepo.repoId)}</div>
               <div class="muted mono" style="font-size:11.5px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(savedRepo.indexUrl)}</div>
               <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
-                <span class="tag-badge ${isPendingVerify ? "" : "sage"}">${isPendingVerify ? "Synced · Tap Refresh" : "Ed25519 Verified"}</span>
-                <span class="tag-badge mono">Key: ${escapeHtml(keyShort)}</span>
-                <span class="tag-badge">${visibleEntries.length} plugin(s)</span>
+                ${
+                  savedRepo.format === "opds_feed"
+                    ? `<span class="tag-badge sage">OPDS Feed</span>`
+                    : savedRepo.format === "rss_feed"
+                      ? `<span class="tag-badge sage">RSS / Atom</span>`
+                      : savedRepo.format === "webdav_remote"
+                        ? `<span class="tag-badge sage">WebDAV</span>`
+                        : `<span class="tag-badge ${isPendingVerify ? "" : "sage"}">${isPendingVerify ? "Synced · Tap Refresh" : "Ed25519 Verified"}</span>
+                           <span class="tag-badge mono">Key: ${escapeHtml(keyShort)}</span>`
+                }
+                <span class="tag-badge">${visibleEntries.length} source(s)</span>
               </div>
             </div>
             <button class="btn btn-sm btn-ghost" data-remove-repo="1">Remove</button>
@@ -1281,12 +1368,23 @@ export function createPluginsManager(ctx) {
             (r) => r.indexUrl !== savedRepo.indexUrl,
           );
           saveProfilePluginRepos(profile.profileId, next);
+          const isDirectOpenSource =
+            savedRepo.format === "opds_feed" ||
+            savedRepo.format === "rss_feed" ||
+            savedRepo.format === "webdav_remote";
+          if (isDirectOpenSource) {
+            const removedIds = new Set((savedRepo.plugins || []).map((e) => e?.manifest?.pluginId).filter(Boolean));
+            const remaining = loadProfileInstalledPlugins(profile.profileId).filter(
+              (p) => p?.repoIndexUrl !== savedRepo.indexUrl && !removedIds.has(p?.manifest?.pluginId),
+            );
+            saveProfileInstalledPlugins(profile.profileId, remaining);
+          }
           const tombstones = loadProfilePluginRepoTombstones(profile.profileId);
           tombstones[savedRepo.indexUrl] = Date.now();
           saveProfilePluginRepoTombstones(profile.profileId, tombstones);
           ctx.sync?.scheduleAutoPush?.("plugin_repo_remove");
           renderPortablePluginsPanel();
-          showToast(`Removed repository "${savedRepo.name || savedRepo.repoId}"`);
+          showToast(`Removed "${savedRepo.name || savedRepo.repoId}"`);
         });
 
         const entriesEl = wrap.querySelector("[data-repo-entries]");
@@ -1302,7 +1400,7 @@ export function createPluginsManager(ctx) {
               <div style="font-weight:600; font-size:13.5px;">${escapeHtml(entry.manifest.name)} <span class="muted mono" style="font-weight:400; font-size:11.5px;">v${escapeHtml(entry.manifest.version)}</span></div>
               <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
                 <span class="tag-badge">${escapeHtml(String(entry.manifest.lang || "all").toUpperCase())}</span>
-                <span class="tag-badge">${entry.kind === "wasm_sandbox" ? "WASM Sandbox" : entry.kind === "declarative_html" ? "HTML Selectors" : "JSON API"}</span>
+                <span class="tag-badge">${escapeHtml(formatPluginKindLabel(entry.kind))}</span>
                 ${entry.manifest.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">NSFW</span>` : ""}
                 <span class="tag-badge mono">SHA-256: ${escapeHtml(String(entry.sha256Hex || "").slice(0, 10))}…</span>
               </div>
@@ -1490,7 +1588,7 @@ export function createPluginsManager(ctx) {
     errEl.hidden = true;
 
     if (!indexUrl) {
-      errEl.textContent = "Enter a third-party repository https://…/index.json URL.";
+      errEl.textContent = "Enter a source URL (index.json, OPDS, RSS/Atom, or WebDAV).";
       errEl.hidden = false;
       return;
     }
@@ -1500,7 +1598,7 @@ export function createPluginsManager(ctx) {
         bridge: state.bridge,
         httpFetch: getPluginFetch(),
       });
-      const verified = await client.fetchAndVerifyRepo({
+      const verified = await client.fetchAndDetectSourceOrRepo({
         indexUrl,
         expectedSigningKeyHex: pinnedKey,
         allowNsfw: activeProfileAllowsNsfw(),
@@ -1515,8 +1613,23 @@ export function createPluginsManager(ctx) {
         signingKeyHex: verified.repo.signingKeyHex,
         updatedAtMs: Math.max(Number(verified.repo.updatedAtMs) || 0, Date.now()),
         plugins: verified.repo.plugins,
+        format: verified.format || "msync_signed",
       });
       saveProfilePluginRepos(profileId, repos);
+
+      if (verified.autoInstallPlugin) {
+        const installed = loadProfileInstalledPlugins(profileId).filter(
+          (p) => p?.manifest?.pluginId !== verified.autoInstallPlugin.manifest.pluginId,
+        );
+        installed.unshift(verified.autoInstallPlugin);
+        saveProfileInstalledPlugins(profileId, installed);
+        const pluginTombstones = loadProfileInstalledPluginTombstones(profileId);
+        if (pluginTombstones[verified.autoInstallPlugin.manifest.pluginId]) {
+          delete pluginTombstones[verified.autoInstallPlugin.manifest.pluginId];
+          saveProfileInstalledPluginTombstones(profileId, pluginTombstones);
+        }
+      }
+
       const tombstones = loadProfilePluginRepoTombstones(profileId);
       if (tombstones[verified.indexUrl]) {
         delete tombstones[verified.indexUrl];
@@ -1526,11 +1639,21 @@ export function createPluginsManager(ctx) {
       $("plugin-repo-url").value = "";
       $("plugin-repo-key").value = "";
       renderPortablePluginsPanel();
-      showToast(
-        `Verified & pinned repo "${verified.repo.name}" (${verified.repo.plugins.length} plugin(s))`,
-      );
+
+      if (verified.autoInstallPlugin) {
+        if ($("plugin-active-select")) {
+          $("plugin-active-select").value = verified.autoInstallPlugin.manifest.pluginId;
+        }
+        if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
+        searchPortablePlugin({ mode: "popular", silent: true }).catch(() => {});
+        showToast(`Added "${verified.autoInstallPlugin.manifest.name}" — ready to browse`);
+      } else {
+        showToast(
+          `Verified & pinned repo "${verified.repo.name}" (${verified.repo.plugins.length} plugin(s))`,
+        );
+      }
     } catch (err) {
-      errEl.textContent = `Repo verification failed: ${err.message}`;
+      errEl.textContent = `Could not add source: ${err.message}`;
       errEl.hidden = false;
       showBrowserLimitationBanner("browse", err);
     }
@@ -1555,9 +1678,10 @@ export function createPluginsManager(ctx) {
     const errors = [];
     for (const r of repos) {
       try {
-        const verified = await client.fetchAndVerifyRepo({
+        const isSigned = !r.format || r.format === "msync_signed";
+        const verified = await client.fetchAndDetectSourceOrRepo({
           indexUrl: r.indexUrl,
-          expectedSigningKeyHex: r.signingKeyHex || null,
+          expectedSigningKeyHex: isSigned ? r.signingKeyHex || null : null,
           allowNsfw: activeProfileAllowsNsfw(),
         });
         updated.push({
@@ -1568,6 +1692,7 @@ export function createPluginsManager(ctx) {
           signingKeyHex: verified.repo.signingKeyHex,
           updatedAtMs: Math.max(Number(verified.repo.updatedAtMs) || 0, Number(r.updatedAtMs) || 0),
           plugins: verified.repo.plugins,
+          format: verified.format || r.format || "msync_signed",
         });
       } catch (err) {
         errors.push(`${r.name || r.indexUrl}: ${err.message}`);
@@ -1579,11 +1704,11 @@ export function createPluginsManager(ctx) {
     if (!silent) {
       if (errors.length) {
         if (errEl) {
-          errEl.textContent = `Some repos failed pinned verification: ${errors.join("; ")}`;
+          errEl.textContent = `Some sources failed refresh: ${errors.join("; ")}`;
           errEl.hidden = false;
         }
       } else {
-        showToast(`Refreshed & verified ${updated.length} repository(s)`);
+        showToast(`Refreshed ${updated.length} source(s)`);
       }
     }
   }
@@ -2635,6 +2760,7 @@ export function createPluginsManager(ctx) {
   }
 
   return {
+    syncProviderFormUi,
     hydrateProviderForm,
     hydrateRelayForm,
     saveRelayConfigFromForm,

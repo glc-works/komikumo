@@ -147,8 +147,8 @@ export function createReaderManager(ctx) {
     if ($("reader-stage")) {
       $("reader-stage").innerHTML = `
         <div class="dropzone" id="cbz-dropzone" style="margin:24px; max-width:540px;">
-          <div class="dropzone-title">Drop a .cbz archive or loose chapter images here</div>
-          <div class="dropzone-sub">Parsed 100% locally inside Rust WebAssembly with natural page sorting (<code>2.jpg</code> before <code>10.jpg</code>), <code>ComicInfo.xml</code>, and <code>msync.json</code> metadata support.</div>
+          <div class="dropzone-title">Drop a .cbz, .pdf archive or loose chapter images here</div>
+          <div class="dropzone-sub">Parsed 100% locally with natural page sorting (<code>2.jpg</code> before <code>10.jpg</code>), <code>ComicInfo.xml</code>, <code>msync.json</code>, and PDF comic pages.</div>
         </div>`;
     }
   }
@@ -161,7 +161,7 @@ export function createReaderManager(ctx) {
       const records = await listCbzForProfile(profileId);
       listEl.innerHTML = "";
       if (!records.length) {
-        listEl.innerHTML = `<div class="muted" style="font-size:13px;">No offline .cbz chapters cached in this profile yet.</div>`;
+        listEl.innerHTML = `<div class="muted" style="font-size:13px;">No offline .cbz or .pdf chapters cached in this profile yet.</div>`;
         return;
       }
       const works = getLibrary();
