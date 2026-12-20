@@ -1,4 +1,4 @@
-name: Build MSync Android Experimental (APK & AAB)
+name: Build MSync Exp (APK & AAB)
 
 on:
   push:
@@ -154,7 +154,7 @@ jobs:
         run: |
           TAG="${{ steps.pkg.outputs.tag }}"
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
-          NOTES="Experimental standalone **MSync Android** (**id.glcode.msync**) — installs side-by-side safely alongside **Mihon Sync** (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`).
+          NOTES="Experimental standalone **MSync Exp** (**id.glcode.msync**) — installs side-by-side safely alongside the main **MSync** Android app (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`). Launcher name: **MSync Exp**.
 
           ### Choose Your Variant
           - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes **opt-in Mihon / Keiyoushi \`.apk\` extension support** (1-tap private install inside app storage + auto-detects already-installed shared extensions on your phone), plus MSync Portable Plugins.
@@ -170,6 +170,6 @@ jobs:
           else
             gh release create "$TAG" dist/* \
               --prerelease \
-              --title "MSync Android ${TAG} (Experimental)" \
+              --title "MSync Exp ${TAG}" \
               --notes "$NOTES"
           fi

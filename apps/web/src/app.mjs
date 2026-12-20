@@ -902,10 +902,10 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
 function checkNativeAppUpdate({ silent = false } = {}) {
   try {
     if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
-      if (!silent) showToast("App update checker is available in MSync Android.");
+      if (!silent) showToast("App update checker is available in MSync Exp.");
       return;
     }
-    if (!silent) showToast("Checking for MSync Android updates…");
+    if (!silent) showToast("Checking for MSync Exp updates…");
     window.__MSYNC_ANDROID_UPDATE_RESULT__ = (jsonStr) => {
       try {
         const res = JSON.parse(jsonStr);
@@ -931,7 +931,7 @@ function checkNativeAppUpdate({ silent = false } = {}) {
             badge.className = "tag-badge";
             badge.hidden = false;
           }
-          if (!silent) showToast(`MSync Android v${res?.currentVersion || ""} is up to date`);
+          if (!silent) showToast(`MSync Exp v${res?.currentVersion || ""} is up to date`);
         }
       } catch {
         if (!silent) showToast("Could not check for app updates right now.");
@@ -1168,7 +1168,7 @@ function bindEvents() {
   });
 
   $("btn-pin-biometric")?.addEventListener("click", async () => {
-    const res = await requestAndroidBiometricAuth("Unlock MSync", "Use fingerprint, face, or device PIN");
+    const res = await requestAndroidBiometricAuth("Unlock MSync Exp", "Use fingerprint, face, or device PIN");
     if (res.ok) {
       $("modal-pin")?.classList.remove("open");
       document.body.classList.remove("privacy-shield");
@@ -2008,7 +2008,7 @@ function bindEvents() {
   });
   $("btn-dismiss-curtain")?.addEventListener("click", async () => {
     if (loadBiometricLockEnabled() && isAndroidBiometricAvailable()) {
-      const res = await requestAndroidBiometricAuth("Unlock MSync", "Verify your identity to resume");
+      const res = await requestAndroidBiometricAuth("Unlock MSync Exp", "Verify your identity to resume");
       if (!res.ok) {
         showToast(res.message || "Authentication required");
         return;
@@ -2904,7 +2904,7 @@ async function boot() {
     if ($("btn-pin-biometric")) $("btn-pin-biometric").hidden = false;
     if (loadBiometricLockEnabled()) {
       document.body.classList.add("privacy-shield");
-      requestAndroidBiometricAuth("Unlock MSync", "Use fingerprint, face, or device PIN").then((res) => {
+      requestAndroidBiometricAuth("Unlock MSync Exp", "Use fingerprint, face, or device PIN").then((res) => {
         if (res.ok) document.body.classList.remove("privacy-shield");
       });
     }

@@ -184,7 +184,7 @@ function ensureAndroidExtCallback() {
 
 export function invokeAndroidApkExt(action, payload = {}, timeoutMs = 60000) {
   if (!isApkExtensionsSupported()) {
-    return Promise.reject(new Error("APK extensions are only available in MSync Android Full APK."));
+    return Promise.reject(new Error("APK extensions are only available in MSync Exp Full APK."));
   }
   ensureAndroidExtCallback();
   const reqId = `ax_${++androidExtSeq}_${Date.now().toString(36)}`;
@@ -218,7 +218,7 @@ export function isAndroidCloudflareSolverSupported() {
 
 export function openAndroidCloudflareSolver(url) {
   if (!isAndroidCloudflareSolverSupported()) {
-    return Promise.reject(new Error("Interactive Cloudflare WebView solver is available in MSync Android."));
+    return Promise.reject(new Error("Interactive Cloudflare WebView solver is available in MSync Exp."));
   }
   if (typeof window.__MSYNC_ANDROID_CF_RESOLVE__ !== "function") {
     window.__MSYNC_ANDROID_CF_RESOLVE__ = (reqId, ok, message) => {
@@ -420,7 +420,7 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Android",
       isNativeApp: true,
       hasNativeApp: true,
-      appName: "MSync Android (Experimental)",
+      appName: "MSync Exp",
       ctaLabel: "Running Native App",
       downloadUrl: "https://msync.glcode.id/download",
       note: "Native Android HTTP is active — no browser CORS limits apply.",
@@ -448,10 +448,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Android",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "Mihon Sync & MSync Android",
+      appName: "MSync & MSync Exp",
       ctaLabel: "Download for Android",
       downloadUrl: "https://msync.glcode.id/download",
-      note: "Choose Mihon Sync (full Mihon + APK extensions) or MSync Android Experimental (CORS-free casual UI).",
+      note: "Choose MSync (full Mihon + APK extensions) or MSync Exp (CORS-free casual UI).",
     };
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || isIpadDesktopUa) {
@@ -559,10 +559,10 @@ if (typeof window !== "undefined") {
   };
 }
 
-export function requestAndroidBiometricAuth(title = "Unlock MSync", subtitle = "Confirm your identity to continue") {
+export function requestAndroidBiometricAuth(title = "Unlock MSync Exp", subtitle = "Confirm your identity to continue") {
   const b = getAndroidBridge();
   if (!b || typeof b.authenticateBiometric !== "function") {
-    return Promise.resolve({ ok: false, message: "Biometric lock is only available on MSync Android." });
+    return Promise.resolve({ ok: false, message: "Biometric lock is only available on MSync Exp." });
   }
   return new Promise((resolve) => {
     const reqId = `bio_${++biometricReqSeq}_${Date.now().toString(36)}`;

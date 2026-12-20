@@ -1030,7 +1030,7 @@ test("detectDeviceDownloadRecommendation recognizes native Android runtime and a
   });
   assert.equal(nativeAndroid.os, "android");
   assert.equal(nativeAndroid.isNativeApp, true);
-  assert.match(nativeAndroid.appName, /MSync Android/);
+  assert.equal(nativeAndroid.appName, "MSync Exp");
 
   const outDir = join(tmpdir(), `msync-android-assets-test-${Date.now()}`);
   try {

@@ -1,6 +1,6 @@
-# Huawei AppGallery Connect Submission Checklist — MSync (`id.glcode.msync`)
+# Huawei AppGallery Connect Submission Checklist — MSync Exp (`id.glcode.msync`)
 
-Panduan lengkap untuk mendaftarkan **MSync** ke **Huawei AppGallery Connect** (https://developer.huawei.com/consumer/en/service/josp/agc/index.html) agar mendapatkan *official cloud whitelisting* di Huawei EMUI / HarmonyOS tanpa warning *Threat detected*.
+Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect** (https://developer.huawei.com/consumer/en/service/josp/agc/index.html) agar mendapatkan *official cloud whitelisting* di Huawei EMUI / HarmonyOS tanpa warning *Threat detected*.
 
 ---
 
@@ -8,7 +8,7 @@ Panduan lengkap untuk mendaftarkan **MSync** ke **Huawei AppGallery Connect** (h
 
 | Field AppGallery Connect | Nilai Siap Tempel |
 |---|---|
-| **App Name** | `MSync` |
+| **App Name** | `MSync Exp` |
 | **Package Name** | `id.glcode.msync` |
 | **App Category** | `Books & Reference` → `Comics` (atau `Tools` → `Document Reader`) |
 | **Default Language** | English (`en-US`) + Indonesian (`id-ID`) |
@@ -54,7 +54,7 @@ Panduan lengkap untuk mendaftarkan **MSync** ke **Huawei AppGallery Connect** (h
 
 ### Full Description (EN)
 ```text
-MSync is a lightweight, privacy-first comic and document reader built for fast local reading and cross-device synchronization.
+MSync Exp is a lightweight, privacy-first comic and document reader built for fast local reading and cross-device synchronization.
 
 Key Features:
 • Local CBZ/ZIP Reader: Open local .cbz comic archives directly via the Android file picker with zero broad storage permissions, supporting both vertical Webtoon scroll and paged modes.
@@ -66,7 +66,7 @@ Key Features:
 
 ### Full Description (ID)
 ```text
-MSync adalah pembaca komik dan dokumen lokal yang ringan, mengutamakan privasi, dan mendukung sinkronisasi lintas perangkat.
+MSync Exp adalah pembaca komik dan dokumen lokal yang ringan, mengutamakan privasi, dan mendukung sinkronisasi lintas perangkat.
 
 Fitur Utama:
 • Pembaca CBZ/ZIP Lokal: Buka arsip komik .cbz langsung melalui pemilih berkas Android tanpa izin akses seluruh penyimpanan, mendukung mode Webtoon vertikal dan mode halaman.

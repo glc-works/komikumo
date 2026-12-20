@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MSync</string>
+    <string name="app_name">MSync Exp</string>
     <string name="export_saved_toast">Backup file saved</string>
     <string name="notif_channel_updates">Chapter Updates</string>
     <string name="notif_channel_downloads">Chapter Downloads</string>
     <string name="notif_channel_sync">Sync &amp; App Updates</string>
     <string name="notif_downloading_fallback">Downloading chapters…</string>
-    <string name="notif_app_update_title">MSync Android %1$s available</string>
+    <string name="notif_app_update_title">MSync Exp %1$s available</string>
     <string name="notif_app_update_body">Open Account → Check App Updates to upgrade from v%1$s.</string>
 </resources>
