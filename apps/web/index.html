@@ -470,6 +470,9 @@
                         <select class="select" id="prov-type">
                           <option value="suwayomi">Suwayomi (Tachidesk)</option>
                           <option value="komga">Komga (CBZ / EPUB)</option>
+                          <option value="opds">OPDS 1.2 / 2.0 Catalog</option>
+                          <option value="rss_webcomic">RSS / Atom Webcomic Feed</option>
+                          <option value="webdav_archive">WebDAV Archive (.cbz / .zip)</option>
                         </select>
                       </div>
                       <div class="field">
@@ -529,15 +532,15 @@
                   <p class="muted" style="margin-bottom:0;">100% local inside Rust WebAssembly — natural page sort (<code>2.jpg</code> before <code>10.jpg</code>), <code>ComicInfo.xml</code>, and <code>msync.json</code>.</p>
                 </div>
                 <div class="dropzone" id="browse-local-dropzone">
-                  <div class="dropzone-title">Drop a .cbz archive or image folder</div>
+                  <div class="dropzone-title">Drop a .cbz, .pdf archive or image folder</div>
                   <div class="dropzone-sub">Opens directly in MSync's full-screen Immersive Reader and caches offline inside your active profile.</div>
                   <div class="row" style="justify-content:center;">
-                    <label class="btn btn-primary" for="input-cbz-file">Open .cbz File</label>
+                    <label class="btn btn-primary" for="input-cbz-file">Open .cbz / .pdf</label>
                     <label class="btn" for="input-folder-files">Open Loose Folder</label>
                     <button class="btn btn-sm" id="btn-reader-pack-cbz" type="button" hidden>Pack to .cbz</button>
                   </div>
                 </div>
-                <input id="input-cbz-file" type="file" accept=".cbz,.zip" hidden />
+                <input id="input-cbz-file" type="file" accept=".cbz,.zip,.pdf,application/pdf" hidden />
                 <input id="input-folder-files" type="file" webkitdirectory directory multiple hidden />
               </div>
 

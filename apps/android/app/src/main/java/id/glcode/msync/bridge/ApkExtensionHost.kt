@@ -39,7 +39,7 @@ data class ApkCatalogItemDto(
 )
 
 /**
- * Pure Keiyoushi / Tachiyomi `index.min.json` URL normalizer and catalog parser,
+ * Pure APK extension `index.min.json` URL normalizer and catalog parser,
  * decoupled from Android framework classes for JVM unit testing across all flavors.
  */
 object ApkExtensionRepoParser {
@@ -95,7 +95,7 @@ object ApkExtensionRepoParser {
 }
 
 /**
- * Flavor-abstracted host for opt-in Tachiyomi/Mihon/Keiyoushi `.apk` extensions.
+ * Flavor-abstracted host for opt-in third-party `.apk` extensions.
  * `store` flavor compiles a minimal no-op stub with zero DEX/package-query code;
  * `full` flavor compiles the private/shared extension loader and ABI shim.
  */

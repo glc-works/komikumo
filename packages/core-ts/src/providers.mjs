@@ -1,7 +1,7 @@
 /**
  * Abstract content source provider adapters for HarmonyOS NEXT, Browser, and Desktop clients.
  *
- * Supports Suwayomi/Tachidesk (running 1,000+ Keiyoushi APK extensions on a companion server)
+ * Supports Suwayomi/Tachidesk (running third-party APK extensions on a companion server)
  * and Komga (self-hosted CBZ/EPUB server) with full search, chapter/book listing, and page streaming.
  */
 export class SuwayomiProvider {

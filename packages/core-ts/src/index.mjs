@@ -35,4 +35,26 @@ export {
   computeGridWindow,
 } from "./migration.mjs";
 export { formatSyncDiagnostics } from "./diagnostics.mjs";
+export {
+  MAX_JS_SANDBOX_SCRIPT_BYTES,
+  MAX_ARCHIVE_BYTES,
+  naturalCompare,
+  guessImageMime,
+  resolveTemplateUrl,
+  validateSandboxedHttpsUrl,
+  detectOpenFormat,
+  parseOpds12Xml,
+  parseOpds20Json,
+  parseOpdsFeed,
+  OpdsProvider,
+  parseRssOrAtomWebcomic,
+  RssWebcomicProvider,
+  parseWebDavPropfindXml,
+  extractZipComicPages,
+  WebDavArchiveProvider,
+  extractPdfComicPages,
+  validateJsSandboxBundle,
+  JsSandboxPluginRunner,
+} from "./openFormats.mjs";
+
 

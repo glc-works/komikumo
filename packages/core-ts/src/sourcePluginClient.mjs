@@ -7,6 +7,11 @@
  * via WASM / UniFFI / NAPI). This client only performs the host HTTP fetch requested by Rust.
  */
 
+import {
+  JsSandboxPluginRunner,
+  validateJsSandboxBundle,
+} from "./openFormats.mjs";
+
 function unwrap(rawJson) {
   const parsed = JSON.parse(rawJson);
   if (!parsed.ok) {
@@ -106,11 +111,30 @@ export class SourcePluginClient {
   }
 
   /**
-   * Validates a local or fetched `.msync-src.json` plugin bundle string inside Rust,
-   * while preserving optional HTTPS-validated `auth` declaration for local per-source login.
+   * Validates a local or fetched `.msync-src.json` plugin bundle string inside Rust (Tiers 1–3)
+   * or Tier 4 `js_sandbox` validator, while preserving optional HTTPS-validated `auth` declaration.
    */
   verifyPluginBundleJson(bundleJson, expectedSha256Hex = null) {
     const rawStr = String(bundleJson);
+    let parsedMaybe = null;
+    try {
+      parsedMaybe = JSON.parse(rawStr);
+    } catch {
+      parsedMaybe = null;
+    }
+
+    if (parsedMaybe && parsedMaybe.kind === "js_sandbox") {
+      validateJsSandboxBundle(parsedMaybe);
+      const authConfig = extractSafePluginAuthConfig(parsedMaybe, parsedMaybe.manifest);
+      return {
+        manifest: parsedMaybe.manifest,
+        kind: "js_sandbox",
+        sha256Hex: expectedSha256Hex ? String(expectedSha256Hex).trim().toLowerCase() : "",
+        bundle: parsedMaybe,
+        ...(authConfig ? { authConfig } : {}),
+      };
+    }
+
     const verified = unwrap(
       this.bridge.verifySourcePluginBundle(
         JSON.stringify({
@@ -120,7 +144,7 @@ export class SourcePluginClient {
       ),
     );
     try {
-      const parsed = JSON.parse(rawStr);
+      const parsed = parsedMaybe || JSON.parse(rawStr);
       const authConfig = extractSafePluginAuthConfig(parsed, verified?.manifest);
       if (authConfig) {
         verified.authConfig = authConfig;
@@ -133,12 +157,19 @@ export class SourcePluginClient {
 
   /**
    * Executes a sans-I/O plugin action (`search`, `chapters`, or `pages`):
-   * 1. Rust validates NSFW policy, manifest, HTTPS-only, SSRF, and host allowlist and builds the request.
-   * 2. Host fetches the request URL via `httpFetch` (Browser fetch or CORS-free Tauri `msync_native_fetch`).
-   * 3. Rust checks for Cloudflare/Turnstile challenges, parses JSON or CSS selectors, normalizes tags/chapters,
-   *    and re-validates every extracted URL against `allowedHosts`.
+   * - Tier 4 `js_sandbox` executes inside `JsSandboxPluginRunner` with strict global shadowing & SSRF checks.
+   * - Tiers 1–3 execute inside Rust (`msync-core`) with host `httpFetch`.
    */
   async executeAction({ bundle, allowNsfw = false, action }) {
+    if (bundle?.kind === "js_sandbox") {
+      return JsSandboxPluginRunner.executeAction({
+        bundle,
+        action,
+        allowNsfw,
+        httpFetch: this.httpFetch,
+      });
+    }
+
     const reqSpec = unwrap(
       this.bridge.buildSourcePluginRequest(
         JSON.stringify({

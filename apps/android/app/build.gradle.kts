@@ -107,7 +107,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
 
-    // Opt-in Mihon/Keiyoushi APK extension ABI dependencies (full sideload flavor only)
+    // Opt-in APK extension ABI dependencies (full sideload flavor only)
     "fullImplementation"("uy.kohesive.injekt:injekt-core:1.16.1")
     "fullImplementation"("io.reactivex:rxjava:1.3.8")
     "fullImplementation"("org.jsoup:jsoup:1.24.1")

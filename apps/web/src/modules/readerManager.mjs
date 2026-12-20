@@ -3,6 +3,7 @@ import {
   KomgaProvider,
   SourcePluginClient,
   detectMissingChapters,
+  extractPdfComicPages,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -61,9 +62,34 @@ export function createReaderManager(ctx) {
     state.reader.urls = [];
   }
 
-
+  async function openPdfBytes(bytes, fileName, { persist = true } = {}) {
+    const pages = extractPdfComicPages(bytes);
+    if (!pages.length) {
+      throw new Error("No embedded comic page images found in this PDF file.");
+    }
+    revokeReaderUrls();
+    const urls = pages.map((p) => URL.createObjectURL(new Blob([p.bytes], { type: p.mime })));
+    const title = String(fileName || "Comic.pdf").replace(/\.pdf$/i, "");
+    loadReaderChapter(title, urls, { seriesTitle: title, chapterTitle: title }, { looseFiles: null });
+    if (persist) {
+      saveCbzForProfile(getActiveProfile().profileId, {
+        title,
+        fileName,
+        pageCount: urls.length,
+        meta: { seriesTitle: title, chapterTitle: title },
+        bytes,
+      })
+        .then(() => renderOfflineCbzShelf())
+        .catch(() => {});
+    }
+    showToast(`Opened PDF ${fileName} (${urls.length} pages)`);
+  }
 
   async function openCbzBytes(bytes, fileName, { persist = true } = {}) {
+    if (String(fileName || "").toLowerCase().endsWith(".pdf")) {
+      await openPdfBytes(bytes, fileName, { persist });
+      return;
+    }
     if (!state.bridge) {
       showToast("Rust WASM is still loading…");
       return;
@@ -101,7 +127,7 @@ export function createReaderManager(ctx) {
       const bytes = new Uint8Array(await file.arrayBuffer());
       await openCbzBytes(bytes, file.name, { persist: true });
     } catch (err) {
-      showToast(`CBZ error: ${err.message}`);
+      showToast(`File error: ${err.message}`);
     }
   }
 

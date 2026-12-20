@@ -1,6 +1,9 @@
 import {
   SuwayomiProvider,
   KomgaProvider,
+  OpdsProvider,
+  RssWebcomicProvider,
+  WebDavArchiveProvider,
   SourcePluginClient,
   wrapFetchWithPluginAuth,
   filterAndSortChapters,
@@ -544,7 +547,7 @@ export function createPluginsManager(ctx) {
           ? state.reader.preloadedNext.pageInfo
           : null;
       const effectiveSourceId = sourceId || chapter?.sourceId;
-      const pageInfo =
+      const rawPageInfo =
         preloaded ||
         (providerType === "msync_creator"
           ? await ctx.creators.fetchCreatorPages(chapter.chapterId || chapter.id || chapter.url, baseUrl)
@@ -556,22 +559,39 @@ export function createPluginsManager(ctx) {
                   allowNsfw: activeProfileAllowsNsfw(),
                   chapterId: chapter.id || chapter.url,
                 })
-              : providerType === "komga"
-                ? await new KomgaProvider({ baseUrl, authHeader, httpFetch }).listBookPages(chapter.bookId)
-                : await new SuwayomiProvider({ baseUrl, authHeader, httpFetch }).listChapterPages(
-                    chapter.mangaId,
-                    chapter.chapterIndex,
-                  ));
+              : providerType === "opds"
+                ? await new OpdsProvider({ feedUrl: baseUrl, authHeader, httpFetch }).listPages(chapter)
+                : providerType === "rss_webcomic"
+                  ? await new RssWebcomicProvider({ feedUrl: baseUrl, httpFetch }).listEpisodePages(
+                      chapter.id || chapter.url,
+                    )
+                  : providerType === "webdav_archive"
+                    ? await new WebDavArchiveProvider({ baseUrl, authHeader, httpFetch }).listChapterPages(chapter)
+                    : providerType === "komga"
+                      ? await new KomgaProvider({ baseUrl, authHeader, httpFetch }).listBookPages(chapter.bookId)
+                      : await new SuwayomiProvider({ baseUrl, authHeader, httpFetch }).listChapterPages(
+                          chapter.mangaId,
+                          chapter.chapterIndex,
+                        ));
 
-      if (!pageInfo.pageUrls.length) {
+      const pageInfo =
+        rawPageInfo?.kind === "archive_pages" && Array.isArray(rawPageInfo.pages)
+          ? {
+              pageUrls: rawPageInfo.pages.map((p) => URL.createObjectURL(new Blob([p.bytes], { type: p.mime }))),
+              alreadyBlobUrls: true,
+            }
+          : rawPageInfo;
+
+      if (!pageInfo?.pageUrls?.length) {
         showToast("Source returned 0 pages for this chapter.");
         return;
       }
 
       const pluginHeaders =
         providerType === "msync_plugin" && pluginBundle?.headers ? pluginBundle.headers : null;
-      const resolvedUrls =
-        providerType === "android_apk"
+      const resolvedUrls = pageInfo.alreadyBlobUrls
+        ? pageInfo.pageUrls
+        : providerType === "android_apk"
           ? await resolveApkPageUrlsForReader(effectiveSourceId, pageInfo.pageUrls)
           : providerType === "msync_creator"
             ? pageInfo.pageUrls
@@ -605,7 +625,7 @@ export function createPluginsManager(ctx) {
     const httpFetch = type === "msync_plugin" ? getPluginFetch() : getRuntimeHttpFetch();
 
     if (type !== "msync_plugin" && type !== "android_apk" && type !== "msync_creator" && !baseUrl) {
-      statusEl.textContent = "Set your Suwayomi or Komga Server Base URL in the Sources tab first.";
+      statusEl.textContent = "Set your Server / Feed Base URL in the Sources tab first.";
       statusEl.hidden = false;
       return;
     }
@@ -653,6 +673,40 @@ export function createPluginsManager(ctx) {
           allowNsfw: activeProfileAllowsNsfw(),
           mangaId,
         });
+      } else if (type === "opds") {
+        const opds = new OpdsProvider({ feedUrl: baseUrl, authHeader, httpFetch });
+        if (binding.subsectionHref) {
+          const subFeed = await opds.fetchFeed(binding.subsectionHref);
+          chapters = subFeed.entries.map((entry, idx) => ({
+            ...entry,
+            name: entry.title,
+            chapterNumber: subFeed.entries.length - idx,
+          }));
+        } else {
+          chapters = [
+            {
+              id: binding.url || work.workId,
+              name: work.canonicalTitle || "Volume 1",
+              chapterNumber: 1,
+              pseHref: binding.pseHref || null,
+              pseCount: Number(binding.pseCount) || 0,
+              manifestHref: binding.manifestHref || null,
+              acquisitionHref: binding.acquisitionHref || null,
+            },
+          ];
+        }
+      } else if (type === "rss_webcomic") {
+        const feed = await new RssWebcomicProvider({ feedUrl: baseUrl, httpFetch }).getFeed();
+        chapters = feed.episodes.map((ep, idx) => ({
+          id: ep.id,
+          url: ep.link || ep.id,
+          name: ep.title,
+          chapterNumber: feed.episodes.length - idx,
+          scanlator: ep.author || null,
+        }));
+      } else if (type === "webdav_archive") {
+        const seriesHref = binding.url || baseUrl;
+        chapters = await new WebDavArchiveProvider({ baseUrl, authHeader, httpFetch }).listChapters(seriesHref);
       } else if (type === "komga") {
         const seriesId = binding.seriesId || binding.url;
         if (!seriesId) throw new Error("Missing Komga seriesId on source binding.");
@@ -998,13 +1052,39 @@ export function createPluginsManager(ctx) {
             seriesId: item.seriesId,
             url: `/series/${item.seriesId}`,
           }
-        : {
-            provider: "suwayomi",
-            baseUrl: baseUrl.replace(/\/+$/, ""),
-            sourceId: Number(item.sourceId) || 0,
-            mangaId: item.mangaId,
-            url: item.url || (item.mangaId ? `/manga/${item.mangaId}` : ""),
-          };
+        : type === "opds"
+          ? {
+              provider: "opds",
+              baseUrl: baseUrl.trim(),
+              sourceId: 0,
+              url: item.subsectionHref || item.id,
+              subsectionHref: item.subsectionHref || null,
+              pseHref: item.pseHref || null,
+              pseCount: item.pseCount || 0,
+              manifestHref: item.manifestHref || null,
+              acquisitionHref: item.acquisitionHref || null,
+            }
+          : type === "rss_webcomic"
+            ? {
+                provider: "rss_webcomic",
+                baseUrl: baseUrl.trim(),
+                sourceId: 0,
+                url: item.siteUrl || baseUrl.trim(),
+              }
+            : type === "webdav_archive"
+              ? {
+                  provider: "webdav_archive",
+                  baseUrl: baseUrl.trim(),
+                  sourceId: 0,
+                  url: item.href || item.id,
+                }
+              : {
+                  provider: "suwayomi",
+                  baseUrl: baseUrl.replace(/\/+$/, ""),
+                  sourceId: Number(item.sourceId) || 0,
+                  mangaId: item.mangaId,
+                  url: item.url || (item.mangaId ? `/manga/${item.mangaId}` : ""),
+                };
     return {
       workId: `msw_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
       canonicalTitle: item.title,
@@ -1025,16 +1105,49 @@ export function createPluginsManager(ctx) {
     $("prov-error").hidden = true;
 
     if (!baseUrl) {
-      $("prov-error").textContent = "Enter your Suwayomi or Komga server URL.";
+      $("prov-error").textContent = "Enter your Server, OPDS, RSS/Atom, or WebDAV URL.";
       $("prov-error").hidden = false;
       return;
     }
 
     try {
-      const res =
-        type === "komga"
-          ? await new KomgaProvider({ baseUrl, authHeader, httpFetch: getRuntimeHttpFetch() }).searchSeries(query)
-          : await new SuwayomiProvider({ baseUrl, authHeader, httpFetch: getRuntimeHttpFetch() }).searchManga(sourceId, query);
+      const httpFetch = getRuntimeHttpFetch();
+      let res;
+      if (type === "komga") {
+        res = await new KomgaProvider({ baseUrl, authHeader, httpFetch }).searchSeries(query);
+      } else if (type === "opds") {
+        const feed = await new OpdsProvider({ feedUrl: baseUrl, authHeader, httpFetch }).search(query);
+        res = { hasNextPage: Boolean(feed.nextHref), items: feed.entries };
+      } else if (type === "rss_webcomic") {
+        const feed = await new RssWebcomicProvider({ feedUrl: baseUrl, httpFetch }).getFeed();
+        const matches =
+          !query ||
+          feed.title.toLowerCase().includes(query.toLowerCase()) ||
+          feed.episodes.some((e) => e.title.toLowerCase().includes(query.toLowerCase()));
+        res = {
+          hasNextPage: false,
+          items: matches
+            ? [
+                {
+                  id: baseUrl,
+                  title: feed.title,
+                  author: feed.episodes[0]?.author || "Webcomic Feed",
+                  thumbnailUrl: feed.iconUrl,
+                  siteUrl: feed.siteUrl,
+                },
+              ]
+            : [],
+        };
+      } else if (type === "webdav_archive") {
+        const series = await new WebDavArchiveProvider({ baseUrl, authHeader, httpFetch }).listSeries();
+        const q = query.toLowerCase();
+        res = {
+          hasNextPage: false,
+          items: series.filter((s) => !q || s.title.toLowerCase().includes(q)),
+        };
+      } else {
+        res = await new SuwayomiProvider({ baseUrl, authHeader, httpFetch }).searchManga(sourceId, query);
+      }
 
       const grid = $("prov-results");
       grid.innerHTML = "";

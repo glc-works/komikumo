@@ -169,7 +169,7 @@ private data class StatusResponseDto(
 )
 
 /**
- * Full-flavor opt-in Tachiyomi/Mihon/Keiyoushi `.apk` extension host.
+ * Full-flavor opt-in `.apk` extension host.
  * Supports 1-tap Private Extensions under `filesDir/exts/<pkg>.ext` (read-only for Android 14+ Safer DCL)
  * and auto-detection of already-installed shared extensions on the device.
  */

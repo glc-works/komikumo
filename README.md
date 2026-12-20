@@ -2,7 +2,7 @@
 
 Unified multi-platform client monorepo for **Android, iOS, HarmonyOS NEXT (5+), Desktop (Windows/macOS/Linux), and Browser**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
 
-> Existing Android & HarmonyOS 2–4 (AOSP) users with full Keiyoushi `.apk` extension support continue using [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync) (`id.glcode.mihonsync`) — every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
+> Existing Android & HarmonyOS 2–4 (AOSP) users with full `.apk` extension support continue using [`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync) (`id.glcode.mihonsync`) — every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
 
 ## Repository Layout
 
