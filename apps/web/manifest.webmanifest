@@ -1,7 +1,7 @@
 {
-  "name": "MSync — Cross-Platform Manga Reader & Sync",
+  "name": "MSync — Manga, Manhwa & Manhua Reader & Sync",
   "short_name": "MSync",
-  "description": "Local-first multi-profile manga reader and Sync v1 client powered by Rust WebAssembly.",
+  "description": "Local-first multi-profile Manga, Manhwa & Manhua reader (CBZ, PDF, OPDS, WebDAV, RSS) with zero-server Sync v1 powered by Rust WebAssembly.",
   "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0f1116",

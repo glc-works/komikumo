@@ -1,6 +1,8 @@
-# MSync — Cross-Platform Manga Reader & Sync Clients
+# MSync — Cross-Platform Manga, Manhwa & Manhua Reader & Sync Clients
 
 Unified multi-platform client monorepo for **MSync Exp (experimental Android)**, iOS, HarmonyOS NEXT (5+), **MSync Desktop** (Windows/macOS/Linux), and **MSync Web Reader**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
+
+> **Why MSync?** The name **MSync** comes from its origin as an independent fork of [Mihon](https://github.com/mihonapp/mihon) built around zero-server multi-device **Sync**, while **M** also stands for **Manga, Manhwa, Manhua**, and comics unified across every screen.
 
 > The main Android app is **MSync** ([`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync), `id.glcode.mihonsync`). The experimental Android client in this repo is labeled **MSync Exp** (`id.glcode.msync`) so both apps can sit side-by-side on one phone. Every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
 

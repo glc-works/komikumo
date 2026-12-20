@@ -4,21 +4,67 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1116" />
-  <meta name="description" content="MSync — Local-first multi-profile manga reader, .tachibk & CBZ migrator, and E2E-encrypted Sync v1 client powered by Rust WebAssembly." />
-  <meta property="og:title" content="MSync — Cross-Platform Manga Reader &amp; Mihon Sync Client" />
-  <meta property="og:description" content="Local-first multi-profile manga reader, .tachibk & CBZ migrator, and E2E-encrypted Sync v1 client powered by Rust WebAssembly." />
+  <title>MSync Web Reader — Manga, Manhwa &amp; Manhua Reader with Zero-Server Sync</title>
+  <meta name="description" content="MSync Web Reader (from Mihon + Sync, and M for Manga, Manhwa &amp; Manhua): local-first multi-profile reader for .cbz, .pdf, OPDS, WebDAV, RSS, and .tachibk migration with E2E-encrypted Sync v1 powered by Rust WebAssembly." />
+  <meta name="keywords" content="MSync, MSync Web Reader, Mihon Sync Web, manga reader PWA, manhwa reader, manhua reader, CBZ PDF reader, OPDS reader, WebDAV comic reader, tachibk migrator" />
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+  <meta name="author" content="GLC Works" />
+  <meta property="og:site_name" content="MSync" />
+  <meta property="og:title" content="MSync Web Reader — Manga, Manhwa &amp; Manhua Reader with Zero-Server Sync" />
+  <meta property="og:description" content="Local-first multi-profile Manga, Manhwa &amp; Manhua reader (CBZ, PDF, OPDS, WebDAV, RSS) with .tachibk migration and E2E-encrypted Sync v1 powered by Rust WebAssembly." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://msync-app.glcode.id/" />
+  <meta property="og:image" content="https://msync.glcode.id/assets/og-card-en.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="MSync Web Reader — Manga, Manhwa &amp; Manhua Sync Client" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="MSync Web Reader — Manga, Manhwa &amp; Manhua Reader with Zero-Server Sync" />
+  <meta name="twitter:description" content="Local-first multi-profile Manga, Manhwa &amp; Manhua reader with .tachibk migration, CBZ/PDF/OPDS/WebDAV support, and zero-server Sync v1." />
+  <meta name="twitter:image" content="https://msync.glcode.id/assets/og-card-en.png" />
   <link rel="canonical" href="https://msync-app.glcode.id/" />
-  <title>MSync — Cross-Platform Manga Reader &amp; Sync</title>
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "MSync Web Reader",
+      "alternateName": ["MSync", "Mihon Sync Web"],
+      "url": "https://msync-app.glcode.id/",
+      "applicationCategory": "EntertainmentApplication",
+      "operatingSystem": "Web, iOS (PWA), Android, Windows, macOS, Linux",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "MSync",
+        "url": "https://msync.glcode.id/"
+      },
+      "author": {
+        "@type": "Organization",
+        "name": "GLC Works",
+        "url": "https://msync.glcode.id/"
+      },
+      "description": "MSync (from Mihon + Sync, and M for Manga, Manhwa & Manhua) — local-first cross-platform WebAssembly reader with zero-server multi-device sync, encrypted Private Vaults, .tachibk migration, and OPDS/WebDAV/RSS/CBZ/PDF support."
+    }
+  </script>
 </head>
 <body>
+  <noscript>
+    <div style="padding:24px;max-width:680px;margin:0 auto;font-family:sans-serif;color:#f5f5f5;">
+      <h1>MSync Web Reader — Manga, Manhwa &amp; Manhua Reader</h1>
+      <p>MSync (born from Mihon + Sync, with M also standing for Manga, Manhwa &amp; Manhua) requires JavaScript and WebAssembly to run locally in your browser. Visit the <a href="https://msync.glcode.id/">MSync Hub</a> to browse the community catalog or download the Android and Desktop apps.</p>
+    </div>
+  </noscript>
   <div class="app-shell">
     <!-- Desktop Left Sidebar Rail (4 Primary Tabs) -->
     <aside class="rail" aria-label="Primary Navigation">
