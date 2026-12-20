@@ -999,6 +999,8 @@ const downloads = createDownloadManager({
 });
 const social = createSocialManager({
   ...appCtx,
+  switchView: (...args) => switchView(...args),
+  scheduleSyncPush: (...args) => sync.scheduleSyncPush?.(...args),
   startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
 });
 const trackers = createTrackersManager(appCtx);
@@ -1012,6 +1014,8 @@ appCtx.sync = sync;
 appCtx.plugins = plugins;
 appCtx.downloads = downloads;
 appCtx.social = social;
+appCtx.shareCategoryAsList = (...args) => social.shareCategoryAsList(...args);
+appCtx.importSharedList = (...args) => social.importSharedList(...args);
 appCtx.trackers = trackers;
 appCtx.backups = backups;
 appCtx.migration = migration;
@@ -2993,8 +2997,13 @@ async function boot() {
         const openPane = params.get("open")?.trim();
         const addRepoUrl = params.get("addRepo")?.trim();
         const addRepoKey = params.get("key")?.trim() || null;
+        const importListParam = params.get("importList")?.trim();
+        const pathListMatch = parsed.pathname.replace(/\/+$/, "").match(/^\/(?:l|lists)\/([^/]+)$/);
+        const importListSlug = importListParam || (pathListMatch ? decodeURIComponent(pathListMatch[1]) : "");
 
-        if (addRepoUrl) {
+        if (importListSlug) {
+          await social.importSharedList(importListSlug);
+        } else if (addRepoUrl) {
           await plugins.handleAddRepoDeepLink(addRepoUrl, addRepoKey);
         } else if (openPane === "sync") {
           openAccountSheet("sync");
@@ -3029,7 +3038,7 @@ async function boot() {
 
         if (rawUrl === window.location.href) {
           const cleanUrl = new URL(window.location.href);
-          for (const key of ["addRepo", "key", "q", "openTitle", "open"]) {
+          for (const key of ["importList", "addRepo", "key", "q", "openTitle", "open"]) {
             cleanUrl.searchParams.delete(key);
           }
           window.history.replaceState({}, "", cleanUrl.toString());

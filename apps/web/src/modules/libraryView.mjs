@@ -222,9 +222,26 @@ export function createLibraryView(ctx) {
         });
         catRail.appendChild(chip);
       }
+      if (typeof ctx.importSharedList === "function") {
+        const importBtn = document.createElement("button");
+        importBtn.type = "button";
+        importBtn.className = "chip";
+        importBtn.textContent = "+ Import List…";
+        importBtn.addEventListener("click", () => {
+          const input = window.prompt(
+            "Paste an MSync List link (https://msync.glcode.id/l/...) or slug:",
+            "",
+          );
+          if (input && input.trim()) {
+            void ctx.importSharedList(input.trim());
+          }
+        });
+        catRail.appendChild(importBtn);
+      }
     }
     if (sheetCatsSection) {
-      sheetCatsSection.hidden = orderedCatNames.length === 0;
+      sheetCatsSection.hidden =
+        orderedCatNames.length === 0 && typeof ctx.importSharedList !== "function";
     }
 
     const activeBar = $("library-active-filters");
@@ -243,6 +260,17 @@ export function createLibraryView(ctx) {
           renderLibrary();
         });
         activeBar.appendChild(chip);
+
+        if (typeof ctx.shareCategoryAsList === "function") {
+          const shareBtn = document.createElement("button");
+          shareBtn.type = "button";
+          shareBtn.className = "chip";
+          shareBtn.textContent = "Share List ↗";
+          shareBtn.addEventListener("click", () => {
+            void ctx.shareCategoryAsList(state.selectedCategory);
+          });
+          activeBar.appendChild(shareBtn);
+        }
       }
       if (hasCustomSort) {
         const sortLabel = state.sortBy === "unread" ? "Sort: Unread" : "Sort: Recent";

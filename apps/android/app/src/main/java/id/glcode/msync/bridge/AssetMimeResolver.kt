@@ -104,6 +104,10 @@ object AssetMimeResolver {
                     "${APP_ORIGIN}?${params.joinToString("&")}"
                 }
                 "sync" -> "${APP_ORIGIN}?open=sync"
+                "l", "list", "lists" -> {
+                    val slug = remainder.trim('/').substringBefore('/').trim()
+                    if (slug.isBlank()) null else "${APP_ORIGIN}?importList=${enc(slug)}"
+                }
                 else -> null
             }
         }
@@ -123,6 +127,12 @@ object AssetMimeResolver {
                     if (slug.isNotBlank()) params.add("openTitle=${enc(slug)}")
                     if (q.isNotBlank()) params.add("q=${enc(q)}")
                     "${APP_ORIGIN}?${params.joinToString("&")}"
+                }
+                "l", "list", "lists" -> {
+                    val slug = segments.getOrNull(1)?.let {
+                        runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
+                    }.orEmpty().trim()
+                    if (slug.isBlank()) null else "${APP_ORIGIN}?importList=${enc(slug)}"
                 }
                 "add-repo" -> {
                     val repoUrl = query["url"] ?: query["addRepo"] ?: return null

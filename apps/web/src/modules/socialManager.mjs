@@ -1,12 +1,21 @@
 import { GlcOAuthPkceClient } from "../../../../packages/core-ts/src/index.mjs";
 import {
+  loadProfileCategories,
   loadProfileSyncConfig,
   peekProfileLibrary,
   peekProfileProgress,
+  saveProfileCategories,
   saveProfileSyncConfig,
 } from "../store.mjs";
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
+import {
+  buildCategorySyncPayloads,
+  DEFAULT_HUB_ORIGIN,
+  isPrivateOrNsfwProfile,
+  mergeSharedListIntoLibrary,
+  parseSharedListSlug,
+} from "./sharedLists.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://msync-api.glcode.id";
 const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
@@ -1007,6 +1016,10 @@ export function createSocialManager(ctx) {
         }
       }
 
+      if (hasSignedInGlcAccount()) {
+        syncCategoriesToCloudLists({ silent: true }).catch(() => {});
+      }
+
       if (!silent && (totalProcessed > 0 || totalEnriched > 0)) {
         showToast(
           `Normalized ${totalProcessed} title(s)${totalEnriched > 0 ? ` · enriched ${totalEnriched} locally` : ""}${totalChapters > 0 ? ` · ${totalChapters} ch.` : ""}`,
@@ -1017,6 +1030,192 @@ export function createSocialManager(ctx) {
       return { processed: totalProcessed, chaptersSynced: totalChapters, enrichedCount: totalEnriched };
     } finally {
       isContributingCatalog = false;
+    }
+  }
+
+  let isSyncingCategoryLists = false;
+
+  async function syncCategoriesToCloudLists({
+    silent = true,
+    includePrivateProfile = false,
+    onlyCategoryName = null,
+    visibility = null,
+    isNsfw = null,
+    description = null,
+  } = {}) {
+    if (isSyncingCategoryLists || state.incognitoMode) return [];
+    if (!hasSignedInGlcAccount()) return [];
+    const profile = getActiveProfile?.();
+    if (!profile) return [];
+
+    isSyncingCategoryLists = true;
+    try {
+      const works = peekProfileLibrary(profile.profileId);
+      const categories = loadProfileCategories(profile.profileId);
+      const payloads = buildCategorySyncPayloads(works, categories, profile, {
+        includePrivateProfile,
+        onlyCategoryName,
+        visibility,
+        isNsfw,
+        description,
+      });
+      if (!payloads.length) return [];
+
+      const resp = await apiFetch("/v1/me/lists/sync-categories", {
+        method: "POST",
+        body: { categories: payloads },
+        requireAuth: true,
+      });
+      if (!resp.ok) {
+        if (!silent) showToast(`Failed to sync category lists (HTTP ${resp.status})`);
+        return [];
+      }
+      const data = await resp.json().catch(() => ({}));
+      return Array.isArray(data.lists) ? data.lists : [];
+    } catch {
+      return [];
+    } finally {
+      isSyncingCategoryLists = false;
+    }
+  }
+
+  async function shareCategoryAsList(categoryName) {
+    const cleanName = String(categoryName || "").trim();
+    if (!cleanName) return null;
+    if (!hasSignedInGlcAccount()) {
+      showToast("Sign in with GLC Account to share categories as lists.");
+      startGlcOAuthSignIn?.();
+      return null;
+    }
+    const profile = getActiveProfile?.();
+    if (!profile) return null;
+
+    const isPrivProf = isPrivateOrNsfwProfile(profile);
+    if (isPrivProf) {
+      const ok = window.confirm(
+        `Category "${cleanName}" belongs to a Hidden/NSFW profile. Share it as an 18+ list anyway?`,
+      );
+      if (!ok) return null;
+    }
+
+    const visChoice = window.prompt(
+      `Choose visibility for "${cleanName}":\n- unlisted (anyone with the link)\n- public (visible on Community Lists)\n- private (only you)`,
+      "unlisted",
+    );
+    if (visChoice === null) return null;
+    const normVis = visChoice.trim().toLowerCase();
+    const visibility =
+      normVis === "public" || normVis === "private" || normVis === "unlisted" ? normVis : "unlisted";
+
+    showToast(`Syncing "${cleanName}" to MSync Lists…`);
+
+    // Resolve any titles in this category that do not yet have a canonical cloudWorkId
+    const currentWorks = peekProfileLibrary(profile.profileId);
+    let updatedAny = false;
+    const nextWorks = currentWorks.map((w) => ({ ...w }));
+    for (let i = 0; i < nextWorks.length; i++) {
+      const w = nextWorks[i];
+      const inCat = (w.categories || []).some(
+        (c) => String(c || "").trim().toLowerCase() === cleanName.toLowerCase(),
+      );
+      if (!inCat || w.cloudWorkId) continue;
+      try {
+        const resolved = await resolveCloudWork(w);
+        if (resolved?.workId) {
+          nextWorks[i].cloudWorkId = resolved.workId;
+          updatedAny = true;
+        }
+      } catch {
+        // skip unresolved work
+      }
+    }
+    if (updatedAny && typeof ctx.setLibrary === "function") {
+      ctx.setLibrary(nextWorks);
+    }
+
+    const synced = await syncCategoriesToCloudLists({
+      silent: false,
+      includePrivateProfile: isPrivProf,
+      onlyCategoryName: cleanName,
+      visibility,
+      isNsfw: isPrivProf ? true : undefined,
+    });
+    const list = synced[0];
+    if (!list?.slug) {
+      showToast(`Could not publish "${cleanName}" — ensure it has at least one catalog-matched title.`);
+      return null;
+    }
+
+    const shareUrl = `${DEFAULT_HUB_ORIGIN}/l/${encodeURIComponent(list.slug)}`;
+    try {
+      await navigator.clipboard?.writeText(shareUrl);
+      showToast(`List "${list.title}" (${visibility}) link copied: ${shareUrl}`);
+    } catch {
+      window.prompt(`Share link for "${list.title}" (${visibility}):`, shareUrl);
+    }
+    return list;
+  }
+
+  async function importSharedList(rawSlugOrUrl) {
+    const slug = parseSharedListSlug(rawSlugOrUrl);
+    if (!slug) {
+      showToast("Invalid MSync List link or slug.");
+      return null;
+    }
+    const profile = getActiveProfile?.();
+    if (!profile) return null;
+
+    showToast("Loading shared list…");
+    try {
+      const resp = await apiFetch(`/v1/lists/${encodeURIComponent(slug)}`, {
+        method: "GET",
+        requireAuth: false,
+      });
+      if (!resp.ok) {
+        showToast(
+          resp.status === 404
+            ? "Shared list not found or is private."
+            : `Failed to load shared list (HTTP ${resp.status}).`,
+        );
+        return null;
+      }
+      const detail = await resp.json();
+      if (detail?.list?.isNsfw) {
+        const ok = window.confirm(
+          `"${detail.list.title}" is marked 18+ NSFW by @${detail.list.ownerHandle || "reader"}. Import it into your active profile?`,
+        );
+        if (!ok) return null;
+      }
+
+      const existingWorks = peekProfileLibrary(profile.profileId);
+      const merged = mergeSharedListIntoLibrary(detail, existingWorks, DEFAULT_MSYNC_CLOUD_API_URL);
+
+      const existingCats = loadProfileCategories(profile.profileId);
+      if (
+        !existingCats.some(
+          (c) => String(c?.name || "").trim().toLowerCase() === merged.categoryName.toLowerCase(),
+        )
+      ) {
+        saveProfileCategories(profile.profileId, [
+          ...existingCats,
+          { id: `cat-${Date.now()}`, name: merged.categoryName, order: existingCats.length },
+        ]);
+      }
+
+      if (typeof ctx.setLibrary === "function") {
+        ctx.setLibrary(merged.works);
+      }
+      state.selectedCategory = merged.categoryName;
+      ctx.switchView?.("library");
+      ctx.renderLibrary?.();
+      ctx.scheduleSyncPush?.();
+      showToast(
+        `Loaded "${merged.categoryName}" (${merged.addedCount} new, ${merged.updatedCount} tagged) — ready without installing sources!`,
+      );
+      return merged;
+    } catch (err) {
+      showToast(`Failed to import list: ${err?.message || "network error"}`);
+      return null;
     }
   }
 
@@ -1240,6 +1439,9 @@ export function createSocialManager(ctx) {
     syncCloudChapters,
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,
+    syncCategoriesToCloudLists,
+    shareCategoryAsList,
+    importSharedList,
     bindSocialEvents,
   };
 }
