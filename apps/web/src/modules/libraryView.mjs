@@ -212,10 +212,20 @@ export function createLibraryView(ctx) {
       catRail.innerHTML = "";
       for (const catName of orderedCatNames) {
         const count = catCounts.get(catName) || 0;
+        const badge = typeof ctx.getCategoryListBadge === "function" ? ctx.getCategoryListBadge(catName) : null;
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = `chip${state.selectedCategory === catName ? " selected" : ""}`;
-        chip.innerHTML = `<span>${escapeHtml(catName)}</span><span class="chip-badge">${count}</span>`;
+        const followerPill =
+          badge && (badge.isFollowed || badge.followerCount > 0)
+            ? `<span class="chip-badge" title="${escapeHtml(`${badge.followerCount} followers`)}">${badge.isFollowed ? "★ " : ""}${badge.followerCount}</span>`
+            : "";
+        chip.innerHTML = `<span>${escapeHtml(catName)}</span><span class="chip-badge">${count}</span>${followerPill}`;
+        if (badge?.isFollowed) {
+          chip.title = `Following @${badge.ownerHandle} · ${badge.followerCount} followers (auto-updates)`;
+        } else if (badge?.isOwner && badge.followerCount > 0) {
+          chip.title = `Shared List (${badge.visibility}) · ${badge.followerCount} followers`;
+        }
         chip.addEventListener("click", () => {
           state.selectedCategory = state.selectedCategory === catName ? "" : catName;
           renderLibrary();
@@ -226,14 +236,14 @@ export function createLibraryView(ctx) {
         const importBtn = document.createElement("button");
         importBtn.type = "button";
         importBtn.className = "chip";
-        importBtn.textContent = "+ Import List…";
+        importBtn.textContent = "+ Follow / Import List…";
         importBtn.addEventListener("click", () => {
           const input = window.prompt(
-            "Paste an MSync List link (https://msync.glcode.id/l/...) or slug:",
+            "Paste an MSync List link (https://msync.glcode.id/l/...) or slug to follow & load:",
             "",
           );
           if (input && input.trim()) {
-            void ctx.importSharedList(input.trim());
+            void ctx.importSharedList(input.trim(), { follow: true });
           }
         });
         catRail.appendChild(importBtn);
@@ -251,6 +261,10 @@ export function createLibraryView(ctx) {
       const hasActiveChips = Boolean(state.selectedCategory) || state.selectedTags.size > 0 || hasCustomSort;
       activeBar.hidden = !hasActiveChips;
       if (state.selectedCategory) {
+        const activeBadge =
+          typeof ctx.getCategoryListBadge === "function"
+            ? ctx.getCategoryListBadge(state.selectedCategory)
+            : null;
         const chip = document.createElement("button");
         chip.type = "button";
         chip.className = "chip selected";
@@ -261,11 +275,42 @@ export function createLibraryView(ctx) {
         });
         activeBar.appendChild(chip);
 
-        if (typeof ctx.shareCategoryAsList === "function") {
+        if (activeBadge?.isFollowed) {
+          const infoChip = document.createElement("span");
+          infoChip.className = "chip";
+          infoChip.textContent = `Following @${activeBadge.ownerHandle} · ${activeBadge.followerCount} ${activeBadge.followerCount === 1 ? "follower" : "followers"}`;
+          activeBar.appendChild(infoChip);
+
+          if (typeof ctx.syncFollowedLists === "function") {
+            const syncBtn = document.createElement("button");
+            syncBtn.type = "button";
+            syncBtn.className = "chip";
+            syncBtn.textContent = "↻ Sync List";
+            syncBtn.addEventListener("click", () => {
+              void ctx.syncFollowedLists({ force: true, silent: false });
+            });
+            activeBar.appendChild(syncBtn);
+          }
+
+          if (typeof ctx.unfollowCategoryList === "function") {
+            const unfollowBtn = document.createElement("button");
+            unfollowBtn.type = "button";
+            unfollowBtn.className = "chip";
+            unfollowBtn.textContent = "Unfollow";
+            unfollowBtn.addEventListener("click", () => {
+              void ctx.unfollowCategoryList(state.selectedCategory);
+            });
+            activeBar.appendChild(unfollowBtn);
+          }
+        } else if (typeof ctx.shareCategoryAsList === "function") {
           const shareBtn = document.createElement("button");
           shareBtn.type = "button";
           shareBtn.className = "chip";
-          shareBtn.textContent = "Share List ↗";
+          const followerSuffix =
+            activeBadge && activeBadge.followerCount > 0
+              ? ` · ${activeBadge.followerCount} ${activeBadge.followerCount === 1 ? "follower" : "followers"}`
+              : "";
+          shareBtn.textContent = `Share List ↗${followerSuffix}`;
           shareBtn.addEventListener("click", () => {
             void ctx.shareCategoryAsList(state.selectedCategory);
           });

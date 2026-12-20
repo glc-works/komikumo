@@ -229,3 +229,145 @@ export function mergeSharedListIntoLibrary(listDetail, existingWorks, apiBase) {
     updatedCount,
   };
 }
+
+export function normalizeFollowedListRecord(listSummary, categoryName, profileId) {
+  const slug = String(listSummary?.slug || "").trim();
+  const listId = String(listSummary?.listId || "").trim();
+  const cleanProfileId = String(profileId || "default").trim() || "default";
+  const cleanCat = String(categoryName || listSummary?.title || "").trim() || "Shared List";
+  if (!slug && !listId) return null;
+  return {
+    listId,
+    slug,
+    title: String(listSummary?.title || cleanCat).trim() || cleanCat,
+    categoryName: cleanCat,
+    profileId: cleanProfileId,
+    ownerHandle: String(listSummary?.ownerHandle || "reader").trim() || "reader",
+    visibility: String(listSummary?.visibility || "unlisted"),
+    followerCount: Math.max(0, Number(listSummary?.followerCount || 0) || 0),
+    itemCount: Math.max(0, Number(listSummary?.itemCount || 0) || 0),
+    isNsfw: Boolean(listSummary?.isNsfw),
+    lastSyncedUpdatedAtMs: Math.max(0, Number(listSummary?.updatedAtMs || 0) || 0),
+  };
+}
+
+export function upsertFollowedListRecord(records, incoming) {
+  const safe = Array.isArray(records) ? records.filter(Boolean) : [];
+  if (!incoming || (!incoming.slug && !incoming.listId)) return safe;
+  const idx = safe.findIndex(
+    (r) =>
+      r.profileId === incoming.profileId &&
+      ((incoming.listId && r.listId === incoming.listId) ||
+        (incoming.slug && r.slug === incoming.slug) ||
+        r.categoryName.toLowerCase() === incoming.categoryName.toLowerCase()),
+  );
+  if (idx >= 0) {
+    const next = [...safe];
+    next[idx] = { ...safe[idx], ...incoming };
+    return next;
+  }
+  return [...safe, incoming];
+}
+
+export function removeFollowedListRecord(records, profileId, categoryNameOrSlug) {
+  const safe = Array.isArray(records) ? records.filter(Boolean) : [];
+  const target = String(categoryNameOrSlug || "").trim().toLowerCase();
+  const pid = String(profileId || "default").trim() || "default";
+  if (!target) return safe;
+  return safe.filter(
+    (r) =>
+      !(
+        r.profileId === pid &&
+        (r.categoryName.toLowerCase() === target ||
+          r.slug.toLowerCase() === target ||
+          r.listId.toLowerCase() === target)
+      ),
+  );
+}
+
+/**
+ * Selects cloud-followed lists that should be refreshed locally for the given profile:
+ * - Already bound lists whose cloud `updatedAtMs` advanced (or force=true)
+ * - Newly followed non-NSFW lists (e.g. followed from msync.glcode.id) when on a standard profile
+ */
+export function selectFollowedListsNeedingRefresh(
+  cloudFollowingLists,
+  localFollowedRecords,
+  profile,
+  { force = false } = {},
+) {
+  const following = Array.isArray(cloudFollowingLists) ? cloudFollowingLists : [];
+  const local = Array.isArray(localFollowedRecords) ? localFollowedRecords : [];
+  const profileId = String(profile?.profileId || "default").trim() || "default";
+  const isPriv = isPrivateOrNsfwProfile(profile);
+
+  const boundByIdOrSlug = new Map();
+  for (const r of local) {
+    if (r?.profileId !== profileId) continue;
+    if (r.listId) boundByIdOrSlug.set(`id:${r.listId}`, r);
+    if (r.slug) boundByIdOrSlug.set(`slug:${r.slug}`, r);
+  }
+
+  const out = [];
+  for (const cloudList of following) {
+    if (!cloudList?.slug) continue;
+    const bound =
+      (cloudList.listId && boundByIdOrSlug.get(`id:${cloudList.listId}`)) ||
+      boundByIdOrSlug.get(`slug:${cloudList.slug}`) ||
+      null;
+
+    if (bound) {
+      const cloudUpdated = Number(cloudList.updatedAtMs || 0) || 0;
+      const localUpdated = Number(bound.lastSyncedUpdatedAtMs || 0) || 0;
+      if (force || cloudUpdated > localUpdated || cloudUpdated === 0) {
+        out.push({ cloudList, bound });
+      }
+    } else if (!isPriv && !cloudList.isNsfw) {
+      // Automatically pull newly followed safe lists into the standard profile
+      out.push({ cloudList, bound: null });
+    }
+  }
+  return out;
+}
+
+export function buildCategoryListBadgeMap(ownedLists, followedRecords, profile) {
+  const map = new Map();
+  const profileId = String(profile?.profileId || "default").trim() || "default";
+  const prefix = `${normalizeListKey(profileId) || "default"}:`;
+
+  for (const list of Array.isArray(ownedLists) ? ownedLists : []) {
+    if (!list?.title) continue;
+    const key = String(list.sourceCategoryKey || "");
+    if (key && !key.startsWith(prefix)) continue;
+    const catKey = String(list.title).trim().toLowerCase();
+    if (!catKey) continue;
+    map.set(catKey, {
+      isFollowed: false,
+      isOwner: true,
+      listId: list.listId || "",
+      slug: list.slug || "",
+      ownerHandle: list.ownerHandle || "",
+      visibility: list.visibility || "private",
+      followerCount: Math.max(0, Number(list.followerCount || 0) || 0),
+      itemCount: Math.max(0, Number(list.itemCount || 0) || 0),
+    });
+  }
+
+  for (const rec of Array.isArray(followedRecords) ? followedRecords : []) {
+    if (!rec || rec.profileId !== profileId || !rec.categoryName) continue;
+    const catKey = String(rec.categoryName).trim().toLowerCase();
+    if (!catKey) continue;
+    map.set(catKey, {
+      isFollowed: true,
+      isOwner: false,
+      listId: rec.listId || "",
+      slug: rec.slug || "",
+      ownerHandle: rec.ownerHandle || "reader",
+      visibility: rec.visibility || "public",
+      followerCount: Math.max(0, Number(rec.followerCount || 0) || 0),
+      itemCount: Math.max(0, Number(rec.itemCount || 0) || 0),
+    });
+  }
+
+  return map;
+}

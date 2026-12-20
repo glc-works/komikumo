@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildCategoryListBadgeMap,
   buildCategorySyncPayloads,
   mergeSharedListIntoLibrary,
+  normalizeFollowedListRecord,
   parseSharedListSlug,
+  removeFollowedListRecord,
+  selectFollowedListsNeedingRefresh,
+  upsertFollowedListRecord,
 } from "../../../apps/web/src/modules/sharedLists.mjs";
 
 test("parseSharedListSlug handles hub URLs, query params, custom scheme, and bare slugs", () => {
@@ -99,4 +104,60 @@ test("mergeSharedListIntoLibrary imports unseen titles without sources and tags 
   const existingUpdated = merged.works.find((w) => w.cloudWorkId === "wrk_1");
   assert.deepEqual(existingUpdated.sourceBindings, [{ sourceId: "src-a", remoteId: "123" }]);
   assert.deepEqual(existingUpdated.categories, ["Reading", "Sports Terbaik"]);
+});
+
+test("followed list records track live updates, skip auto-pulling NSFW into standard profile, and expose follower badges", () => {
+  const stdProfile = { profileId: "default", displayName: "Main" };
+  const initialRec = normalizeFollowedListRecord(
+    {
+      listId: "lst_1",
+      slug: "sports-terbaik",
+      title: "Sports Terbaik",
+      ownerHandle: "dexa",
+      visibility: "public",
+      followerCount: 14,
+      itemCount: 8,
+      isNsfw: false,
+      updatedAtMs: 1000,
+    },
+    "Sports Terbaik",
+    "default",
+  );
+  let records = upsertFollowedListRecord([], initialRec);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].followerCount, 14);
+
+  // Cloud list updated to ts=2000 + a brand new safe list followed from Web Hub + an NSFW list (must NOT auto-pull)
+  const cloudFollowing = [
+    { listId: "lst_1", slug: "sports-terbaik", title: "Sports Terbaik", isNsfw: false, updatedAtMs: 2000, followerCount: 19 },
+    { listId: "lst_2", slug: "seinen-top", title: "Seinen Top", isNsfw: false, updatedAtMs: 1500, followerCount: 7 },
+    { listId: "lst_3", slug: "vault-18", title: "Vault 18+", isNsfw: true, updatedAtMs: 1500, followerCount: 3 },
+  ];
+  const due = selectFollowedListsNeedingRefresh(cloudFollowing, records, stdProfile);
+  assert.deepEqual(
+    due.map((d) => d.cloudList.slug),
+    ["sports-terbaik", "seinen-top"],
+  );
+
+  // Badge map merges owned follower counts and followed list metadata per profile
+  const owned = [
+    {
+      listId: "lst_own",
+      slug: "favoritku",
+      title: "Favoritku",
+      sourceCategoryKey: "default:favoritku",
+      visibility: "public",
+      followerCount: 25,
+      itemCount: 12,
+    },
+  ];
+  const badges = buildCategoryListBadgeMap(owned, records, stdProfile);
+  assert.equal(badges.get("favoritku")?.isOwner, true);
+  assert.equal(badges.get("favoritku")?.followerCount, 25);
+  assert.equal(badges.get("sports terbaik")?.isFollowed, true);
+  assert.equal(badges.get("sports terbaik")?.ownerHandle, "dexa");
+  assert.equal(badges.get("sports terbaik")?.followerCount, 14);
+
+  records = removeFollowedListRecord(records, "default", "Sports Terbaik");
+  assert.equal(records.length, 0);
 });

@@ -10,16 +10,23 @@ import {
 import { getWorkProgressSummary } from "./canonicalLibrary.mjs";
 import { escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
 import {
+  buildCategoryListBadgeMap,
   buildCategorySyncPayloads,
   DEFAULT_HUB_ORIGIN,
   isPrivateOrNsfwProfile,
   mergeSharedListIntoLibrary,
+  normalizeFollowedListRecord,
   parseSharedListSlug,
+  removeFollowedListRecord,
+  selectFollowedListsNeedingRefresh,
+  upsertFollowedListRecord,
 } from "./sharedLists.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://msync-api.glcode.id";
 const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
 const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
+const FOLLOWED_LISTS_KEY = "msync.v1.followedLists";
+const OWNED_LISTS_CACHE_KEY = "msync.v1.ownedListsCache";
 const BATCH_CONTRIBUTE_CHUNK_SIZE = 25;
 const FALLBACK_CONTRIBUTE_MAX_PER_PASS = 25;
 const FALLBACK_CONTRIBUTE_DELAY_MS = 220;
@@ -1018,6 +1025,7 @@ export function createSocialManager(ctx) {
 
       if (hasSignedInGlcAccount()) {
         syncCategoriesToCloudLists({ silent: true }).catch(() => {});
+        syncFollowedLists({ silent: true }).catch(() => {});
       }
 
       if (!silent && (totalProcessed > 0 || totalEnriched > 0)) {
@@ -1031,6 +1039,61 @@ export function createSocialManager(ctx) {
     } finally {
       isContributingCatalog = false;
     }
+  }
+
+  function loadFollowedLists() {
+    try {
+      const raw = localStorage.getItem(FOLLOWED_LISTS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveFollowedLists(records) {
+    try {
+      localStorage.setItem(FOLLOWED_LISTS_KEY, JSON.stringify(Array.isArray(records) ? records : []));
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  function loadOwnedListsCache() {
+    try {
+      const raw = localStorage.getItem(OWNED_LISTS_CACHE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveOwnedListsCache(lists) {
+    try {
+      localStorage.setItem(OWNED_LISTS_CACHE_KEY, JSON.stringify(Array.isArray(lists) ? lists : []));
+    } catch {
+      // ignore quota errors
+    }
+  }
+
+  function getCategoryListBadge(categoryName) {
+    const clean = String(categoryName || "").trim().toLowerCase();
+    if (!clean) return null;
+    const profile = getActiveProfile?.();
+    if (!profile) return null;
+    const map = buildCategoryListBadgeMap(loadOwnedListsCache(), loadFollowedLists(), profile);
+    return map.get(clean) || null;
+  }
+
+  async function toggleFollowListApi(slugOrId) {
+    const resp = await apiFetch(`/v1/lists/${encodeURIComponent(slugOrId)}/follow`, {
+      method: "POST",
+      body: {},
+      requireAuth: true,
+    });
+    if (!resp.ok) return null;
+    return resp.json().catch(() => null);
   }
 
   let isSyncingCategoryLists = false;
@@ -1052,7 +1115,15 @@ export function createSocialManager(ctx) {
     try {
       const works = peekProfileLibrary(profile.profileId);
       const categories = loadProfileCategories(profile.profileId);
-      const payloads = buildCategorySyncPayloads(works, categories, profile, {
+      const followedSet = new Set(
+        loadFollowedLists()
+          .filter((r) => r?.profileId === profile.profileId)
+          .map((r) => String(r.categoryName || "").trim().toLowerCase()),
+      );
+      const ownedCategories = onlyCategoryName
+        ? categories
+        : categories.filter((c) => !followedSet.has(String(c?.name || "").trim().toLowerCase()));
+      const payloads = buildCategorySyncPayloads(works, ownedCategories, profile, {
         includePrivateProfile,
         onlyCategoryName,
         visibility,
@@ -1071,12 +1142,200 @@ export function createSocialManager(ctx) {
         return [];
       }
       const data = await resp.json().catch(() => ({}));
-      return Array.isArray(data.lists) ? data.lists : [];
+      const synced = Array.isArray(data.lists) ? data.lists : [];
+      if (synced.length > 0) {
+        const mergedCache = new Map(loadOwnedListsCache().map((l) => [l.listId, l]));
+        for (const item of synced) {
+          if (item?.listId) mergedCache.set(item.listId, item);
+        }
+        saveOwnedListsCache(Array.from(mergedCache.values()));
+      }
+      return synced;
     } catch {
       return [];
     } finally {
       isSyncingCategoryLists = false;
     }
+  }
+
+  let isSyncingFollowedLists = false;
+
+  async function syncFollowedLists({ force = false, silent = true } = {}) {
+    if (isSyncingFollowedLists || state.incognitoMode) return { updatedLists: 0, addedTitles: 0 };
+    if (!hasSignedInGlcAccount()) return { updatedLists: 0, addedTitles: 0 };
+    const profile = getActiveProfile?.();
+    if (!profile) return { updatedLists: 0, addedTitles: 0 };
+
+    isSyncingFollowedLists = true;
+    let updatedLists = 0;
+    let addedTitles = 0;
+    try {
+      const resp = await apiFetch("/v1/me/lists", {
+        method: "GET",
+        requireAuth: true,
+      });
+      if (!resp.ok) return { updatedLists: 0, addedTitles: 0 };
+      const data = await resp.json().catch(() => ({}));
+      const owned = Array.isArray(data.owned) ? data.owned : [];
+      const following = Array.isArray(data.following) ? data.following : [];
+      saveOwnedListsCache(owned);
+
+      let localFollowed = loadFollowedLists();
+      const cloudFollowMap = new Map();
+      for (const f of following) {
+        if (f?.listId) cloudFollowMap.set(`id:${f.listId}`, f);
+        if (f?.slug) cloudFollowMap.set(`slug:${f.slug}`, f);
+      }
+
+      // Refresh cached follower counts & drop stale live bindings unfollowed on Web Hub
+      let recordsChanged = false;
+      const nextRecords = [];
+      for (const rec of localFollowed) {
+        if (rec?.profileId !== profile.profileId) {
+          nextRecords.push(rec);
+          continue;
+        }
+        const live =
+          (rec.listId && cloudFollowMap.get(`id:${rec.listId}`)) ||
+          (rec.slug && cloudFollowMap.get(`slug:${rec.slug}`)) ||
+          null;
+        if (!live) {
+          recordsChanged = true;
+          continue;
+        }
+        if (
+          live.followerCount !== rec.followerCount ||
+          live.itemCount !== rec.itemCount ||
+          live.ownerHandle !== rec.ownerHandle
+        ) {
+          recordsChanged = true;
+        }
+        nextRecords.push({
+          ...rec,
+          followerCount: Math.max(0, Number(live.followerCount || 0) || 0),
+          itemCount: Math.max(0, Number(live.itemCount || 0) || 0),
+          ownerHandle: live.ownerHandle || rec.ownerHandle,
+          visibility: live.visibility || rec.visibility,
+        });
+      }
+      localFollowed = nextRecords;
+      if (recordsChanged) saveFollowedLists(localFollowed);
+
+      const toRefresh = selectFollowedListsNeedingRefresh(following, localFollowed, profile, {
+        force,
+      });
+
+      let works = peekProfileLibrary(profile.profileId);
+      let worksMutated = false;
+      let cats = loadProfileCategories(profile.profileId);
+      let catsMutated = false;
+
+      for (const { cloudList, bound } of toRefresh) {
+        const detailResp = await apiFetch(`/v1/lists/${encodeURIComponent(cloudList.slug)}`, {
+          method: "GET",
+          requireAuth: false,
+        });
+        if (!detailResp.ok) continue;
+        const detail = await detailResp.json().catch(() => null);
+        if (!detail?.list) continue;
+
+        const targetCatName = bound?.categoryName || detail.list.title;
+        const merged = mergeSharedListIntoLibrary(
+          { ...detail, list: { ...detail.list, title: targetCatName } },
+          works,
+          DEFAULT_MSYNC_CLOUD_API_URL,
+        );
+        if (merged.addedCount > 0 || merged.updatedCount > 0) {
+          works = merged.works;
+          worksMutated = true;
+          addedTitles += merged.addedCount;
+        }
+        if (
+          !cats.some(
+            (c) => String(c?.name || "").trim().toLowerCase() === merged.categoryName.toLowerCase(),
+          )
+        ) {
+          cats = [
+            ...cats,
+            { id: `cat-${Date.now()}-${updatedLists}`, name: merged.categoryName, order: cats.length },
+          ];
+          catsMutated = true;
+        }
+        const normalizedRec = normalizeFollowedListRecord(
+          detail.list,
+          merged.categoryName,
+          profile.profileId,
+        );
+        if (normalizedRec) {
+          localFollowed = upsertFollowedListRecord(localFollowed, normalizedRec);
+          recordsChanged = true;
+        }
+        updatedLists += 1;
+      }
+
+      if (recordsChanged) saveFollowedLists(localFollowed);
+      if (catsMutated) saveProfileCategories(profile.profileId, cats);
+      if (worksMutated && typeof ctx.setLibrary === "function") {
+        ctx.setLibrary(works);
+        ctx.scheduleSyncPush?.();
+      }
+      if (worksMutated || catsMutated || recordsChanged || owned.length > 0) {
+        if (state.activeView === "library") {
+          ctx.renderLibrary?.();
+        } else {
+          state.libraryDirty = true;
+        }
+      }
+
+      if (!silent) {
+        showToast(
+          addedTitles > 0
+            ? `Synced followed lists — +${addedTitles} new title(s) added!`
+            : "Followed lists are up to date.",
+        );
+      } else if (addedTitles > 0) {
+        showToast(`Followed lists updated (+${addedTitles} new title${addedTitles === 1 ? "" : "s"})`);
+      }
+
+      return { updatedLists, addedTitles };
+    } catch {
+      return { updatedLists, addedTitles };
+    } finally {
+      isSyncingFollowedLists = false;
+    }
+  }
+
+  async function unfollowCategoryList(categoryName) {
+    const clean = String(categoryName || "").trim();
+    if (!clean) return false;
+    const profile = getActiveProfile?.();
+    if (!profile) return false;
+
+    const records = loadFollowedLists();
+    const match = records.find(
+      (r) =>
+        r?.profileId === profile.profileId &&
+        String(r.categoryName || "").trim().toLowerCase() === clean.toLowerCase(),
+    );
+    if (!match) return false;
+
+    if (hasSignedInGlcAccount() && (match.slug || match.listId)) {
+      try {
+        const res = await toggleFollowListApi(match.slug || match.listId);
+        // Endpoint toggles follow; if it flipped to true due to stale state, toggle back to false
+        if (res && res.following === true) {
+          await toggleFollowListApi(match.slug || match.listId);
+        }
+      } catch {
+        // still unbind locally so user isn't stuck
+      }
+    }
+
+    const next = removeFollowedListRecord(records, profile.profileId, clean);
+    saveFollowedLists(next);
+    ctx.renderLibrary?.();
+    showToast(`Unfollowed "${clean}" — your saved titles stay in Library.`);
+    return true;
   }
 
   async function shareCategoryAsList(categoryName) {
@@ -1146,17 +1405,19 @@ export function createSocialManager(ctx) {
       return null;
     }
 
+    ctx.renderLibrary?.();
     const shareUrl = `${DEFAULT_HUB_ORIGIN}/l/${encodeURIComponent(list.slug)}`;
+    const followerSuffix = list.followerCount > 0 ? ` · ${list.followerCount} followers` : "";
     try {
       await navigator.clipboard?.writeText(shareUrl);
-      showToast(`List "${list.title}" (${visibility}) link copied: ${shareUrl}`);
+      showToast(`List "${list.title}" (${visibility}${followerSuffix}) link copied: ${shareUrl}`);
     } catch {
       window.prompt(`Share link for "${list.title}" (${visibility}):`, shareUrl);
     }
     return list;
   }
 
-  async function importSharedList(rawSlugOrUrl) {
+  async function importSharedList(rawSlugOrUrl, { follow = true } = {}) {
     const slug = parseSharedListSlug(rawSlugOrUrl);
     if (!slug) {
       showToast("Invalid MSync List link or slug.");
@@ -1205,12 +1466,39 @@ export function createSocialManager(ctx) {
       if (typeof ctx.setLibrary === "function") {
         ctx.setLibrary(merged.works);
       }
+
+      let isFollowingLive = false;
+      let followerCount = Math.max(0, Number(detail?.list?.followerCount || 0) || 0);
+      if (follow && hasSignedInGlcAccount() && detail?.list && !detail.list.isOwner) {
+        if (detail.list.isFollowing) {
+          isFollowingLive = true;
+        } else {
+          const followRes = await toggleFollowListApi(detail.list.slug || slug).catch(() => null);
+          if (followRes?.following) {
+            isFollowingLive = true;
+            followerCount = Math.max(0, Number(followRes.followerCount ?? followerCount) || 0);
+          }
+        }
+        if (isFollowingLive) {
+          const rec = normalizeFollowedListRecord(
+            { ...detail.list, followerCount },
+            merged.categoryName,
+            profile.profileId,
+          );
+          if (rec) {
+            saveFollowedLists(upsertFollowedListRecord(loadFollowedLists(), rec));
+          }
+        }
+      }
+
       state.selectedCategory = merged.categoryName;
       ctx.switchView?.("library");
       ctx.renderLibrary?.();
       ctx.scheduleSyncPush?.();
       showToast(
-        `Loaded "${merged.categoryName}" (${merged.addedCount} new, ${merged.updatedCount} tagged) — ready without installing sources!`,
+        isFollowingLive
+          ? `Following "${merged.categoryName}" (@${detail.list.ownerHandle} · ${followerCount} followers) — ${merged.addedCount} new, ${merged.updatedCount} tagged. Auto-updates on sync!`
+          : `Loaded "${merged.categoryName}" (${merged.addedCount} new, ${merged.updatedCount} tagged) — ready without installing sources!`,
       );
       return merged;
     } catch (err) {
@@ -1440,6 +1728,9 @@ export function createSocialManager(ctx) {
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,
     syncCategoriesToCloudLists,
+    syncFollowedLists,
+    unfollowCategoryList,
+    getCategoryListBadge,
     shareCategoryAsList,
     importSharedList,
     bindSocialEvents,
