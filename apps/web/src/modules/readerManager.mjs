@@ -71,7 +71,8 @@ export function createReaderManager(ctx) {
     const urls = pages.map((p) => URL.createObjectURL(new Blob([p.bytes], { type: p.mime })));
     const title = String(fileName || "Comic.pdf").replace(/\.pdf$/i, "");
     loadReaderChapter(title, urls, { seriesTitle: title, chapterTitle: title }, { looseFiles: null });
-    if (persist) {
+    const MAX_IDB_PERSIST_PDF_BYTES = 50 * 1024 * 1024;
+    if (persist && bytes.byteLength <= MAX_IDB_PERSIST_PDF_BYTES) {
       saveCbzForProfile(getActiveProfile().profileId, {
         title,
         fileName,
@@ -82,7 +83,8 @@ export function createReaderManager(ctx) {
         .then(() => renderOfflineCbzShelf())
         .catch(() => {});
     }
-    showToast(`Opened PDF ${fileName} (${urls.length} pages)`);
+    const cacheNote = persist && bytes.byteLength > MAX_IDB_PERSIST_PDF_BYTES ? " · opened in memory (>50 MB)" : "";
+    showToast(`Opened PDF ${fileName} (${urls.length} pages${cacheNote})`);
   }
 
   async function openCbzBytes(bytes, fileName, { persist = true } = {}) {

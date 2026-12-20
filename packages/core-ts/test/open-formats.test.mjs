@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 import zlib from "node:zlib";
 import {
   detectOpenFormat,
+  validateSelfHostedUrl,
+  validateSandboxedHttpsUrl,
   parseOpds12Xml,
   parseOpds20Json,
   OpdsProvider,
   parseRssOrAtomWebcomic,
   RssWebcomicProvider,
+  extractCleanComicImagesFromHtml,
   parseWebDavPropfindXml,
   extractZipComicPages,
   WebDavArchiveProvider,
@@ -391,5 +394,193 @@ test("SourcePluginClient.fetchAndDetectSourceOrRepo auto-detects and executes OP
   assert.equal(davRes.format, "webdav_remote");
   const davSearch = await client.search({ bundle: davRes.autoInstallPlugin.bundle, query: "" });
   assert.equal(davSearch.items[0].title, "SeriesA");
+});
+
+test("validateSelfHostedUrl allows LAN http while blocking public http and cloud metadata SSRF", () => {
+  assert.equal(validateSelfHostedUrl("http://192.168.1.50:25600/opds/v1.2"), "192.168.1.50");
+  assert.equal(validateSelfHostedUrl("http://nas.local/dav/"), "nas.local");
+  assert.equal(validateSelfHostedUrl("http://localhost:8080/opds"), "localhost");
+  assert.equal(validateSelfHostedUrl("http://10.0.0.5/comics/"), "10.0.0.5");
+  assert.equal(validateSelfHostedUrl("https://library.example.org/opds"), "library.example.org");
+
+  assert.throws(() => validateSelfHostedUrl("http://public.example.org/opds"), /private LAN or localhost/);
+  assert.throws(() => validateSelfHostedUrl("http://169.254.169.254/latest/meta-data/"), /cloud metadata/);
+  assert.throws(() => validateSelfHostedUrl("https://169.254.169.254/latest/meta-data/"), /cloud metadata/);
+  assert.throws(
+    () => validateSandboxedHttpsUrl("http://192.168.1.50/api", ["192.168.1.50"]),
+    /must be https/,
+  );
+});
+
+test("OPDS HTTP 401 onboarding, multi-level auto-descent, and WebDAV PDF chapter extraction", async () => {
+  const realJpg = new Uint8Array(5000);
+  realJpg.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10], 0);
+  realJpg.set([0xff, 0xd9], realJpg.length - 2);
+  const samplePdf = buildMinimalComicPdf([realJpg]);
+
+  const rootNavXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Komga Root</title>
+      <entry>
+        <id>nav-series</id>
+        <title>All Series</title>
+        <link rel="subsection" href="/opds/v1.2/series" type="application/atom+xml;profile=opds-catalog"/>
+      </entry>
+    </feed>`;
+  const seriesFeedXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>All Series</title>
+      <entry>
+        <id>book-pdf</id>
+        <title>Atlas PDF</title>
+        <link rel="http://opds-spec.org/acquisition" href="/download/atlas.pdf" type="application/pdf"/>
+      </entry>
+    </feed>`;
+  const davRootXml = `<?xml version="1.0" encoding="utf-8"?>
+    <d:multistatus xmlns:d="DAV:">
+      <d:response><d:href>/dav/books/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>
+      <d:response><d:href>/dav/books/Volume%201.pdf</d:href><d:propstat><d:prop><d:resourcetype/><d:getcontentlength>${samplePdf.byteLength}</d:getcontentlength></d:prop></d:propstat></d:response>
+    </d:multistatus>`;
+
+  let authConfigured = false;
+  const client = new SourcePluginClient({
+    bridge: {},
+    httpFetch: async (url, init) => {
+      if (url.endsWith("/opds/v1.2") && !authConfigured) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      if (url.endsWith("/opds/v1.2")) return new Response(rootNavXml, { status: 200 });
+      if (url.endsWith("/opds/v1.2/series")) return new Response(seriesFeedXml, { status: 200 });
+      if (url.endsWith("/download/atlas.pdf")) return new Response(samplePdf, { status: 200 });
+      if (init?.method === "PROPFIND") return new Response(davRootXml, { status: 207 });
+      if (url.endsWith("Volume%201.pdf")) return new Response(samplePdf, { status: 200 });
+      return new Response("Not Found", { status: 404 });
+    },
+  });
+
+  // 1. Private LAN OPDS returning 401 still onboards cleanly
+  const opds401 = await client.fetchAndDetectSourceOrRepo({ indexUrl: "http://192.168.1.50:25600/opds/v1.2" });
+  assert.equal(opds401.format, "opds_feed");
+  assert.equal(opds401.autoInstallPlugin.kind, "opds_catalog");
+
+  // 2. Once credentials are configured, auto-descends Root -> All Series and reads PDF acquisition
+  authConfigured = true;
+  const page = await client.search({ bundle: opds401.autoInstallPlugin.bundle, query: "" });
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0].title, "Atlas PDF");
+  assert.ok(page.items[0].id.startsWith("opds-pdf::"));
+  const opdsPdfPages = await client.pages({ bundle: opds401.autoInstallPlugin.bundle, chapterId: page.items[0].id });
+  assert.equal(opdsPdfPages.kind, "archive_pages");
+  assert.equal(opdsPdfPages.pageCount, 1);
+
+  // 3. LAN WebDAV .pdf file listed & extracted directly
+  const davRes = await client.fetchAndDetectSourceOrRepo({ indexUrl: "webdav://nas.local/dav/books/" });
+  assert.equal(davRes.format, "webdav_remote");
+  const davSeries = await client.search({ bundle: davRes.autoInstallPlugin.bundle, query: "" });
+  assert.equal(davSeries.items[0].title, "Volume 1");
+  const davChapters = await client.chapters({ bundle: davRes.autoInstallPlugin.bundle, mangaId: davSeries.items[0].id });
+  assert.ok(davChapters[0].id.startsWith("webdav-pdf::"));
+  const davPages = await client.pages({ bundle: davRes.autoInstallPlugin.bundle, chapterId: davChapters[0].id });
+  assert.equal(davPages.kind, "archive_pages");
+  assert.equal(davPages.pageCount, 1);
+});
+
+test("extractPdfComicPages scans raw bytes and drops tiny EXIF thumbnails when full pages exist", () => {
+  const tinyThumb = new Uint8Array(64);
+  tinyThumb.set([0xff, 0xd8, 0xff, 0xe1, 0x00, 0x20], 0);
+  tinyThumb.set([0xff, 0xd9], tinyThumb.length - 2);
+
+  const fullPage = new Uint8Array(6000);
+  fullPage.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10], 0);
+  fullPage.set([0xff, 0xd9], fullPage.length - 2);
+
+  const pdf = buildMinimalComicPdf([tinyThumb, fullPage]);
+  const pages = extractPdfComicPages(pdf);
+  assert.equal(pages.length, 1);
+  assert.equal(pages[0].bytes.byteLength, 6000);
+  assert.equal(pages[0].name, "page_0001.jpg");
+});
+
+test("RssWebcomicProvider caches feeds for 60s and strips page chrome from HTML fallback", async () => {
+  const rssXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <title>Clean Strip</title>
+      <link>https://strip.example.org/</link>
+      <item>
+        <guid>ep-1</guid>
+        <title>Ep 1</title>
+        <link>https://strip.example.org/ep/1</link>
+      </item>
+    </channel></rss>`;
+  const html = `<html><body>
+    <header><img src="/assets/logo.png" width="200" height="60"/></header>
+    <nav><img src="/icons/home.svg"/></nav>
+    <main>
+      <img src="/uploads/avatar-me.jpg" width="32" height="32"/>
+      <img src="/comics/panel1.png" width="900" height="1200"/>
+      <img src="/comics/panel2.webp" width="900" height="1200"/>
+    </main>
+    <footer><img src="/tracking/pixel.gif" width="1" height="1"/></footer>
+  </body></html>`;
+
+  assert.deepEqual(extractCleanComicImagesFromHtml(html, "https://strip.example.org/ep/1"), [
+    "https://strip.example.org/comics/panel1.png",
+    "https://strip.example.org/comics/panel2.webp",
+  ]);
+
+  let feedFetches = 0;
+  const provider = new RssWebcomicProvider({
+    feedUrl: "https://strip.example.org/feed.xml",
+    httpFetch: async (url) => {
+      if (url.endsWith("/feed.xml")) {
+        feedFetches += 1;
+        return new Response(rssXml, { status: 200 });
+      }
+      return new Response(html, { status: 200 });
+    },
+  });
+  await provider.getFeed();
+  const ep = await provider.listEpisodePages("ep-1");
+  assert.equal(feedFetches, 1);
+  assert.deepEqual(ep.pageUrls, [
+    "https://strip.example.org/comics/panel1.png",
+    "https://strip.example.org/comics/panel2.webp",
+  ]);
+});
+
+test("JsSandboxPluginRunner blocks escape tokens and terminates infinite loops via node:vm timeout", async () => {
+  const baseBundle = {
+    kind: "js_sandbox",
+    manifest: {
+      pluginId: "js.hardened",
+      name: "Hardened JS",
+      lang: "en",
+      version: "1.0.0",
+      abiVersion: 1,
+      isNsfw: false,
+      allowedHosts: ["api.example.org"],
+    },
+    baseUrl: "https://api.example.org",
+    script: "function buildRequest(ctx) { return { url: ctx.baseUrl }; }",
+  };
+
+  for (const badScript of [
+    "function buildRequest(ctx) { return ({}).constructor.constructor('return this')(); }",
+    "function buildRequest(ctx) { var a = {}; a.__proto__.x = 1; return { url: ctx.baseUrl }; }",
+    "function buildRequest(ctx) { return eval('({ url: ctx.baseUrl })'); }",
+    "function buildRequest(ctx) { return new Function('return {}')(); }",
+    "function buildRequest(ctx) { require('node:fs'); return { url: ctx.baseUrl }; }",
+  ]) {
+    assert.throws(() => validateJsSandboxBundle({ ...baseBundle, script: badScript }), /forbidden escape token/);
+  }
+
+  const loopBundle = {
+    ...baseBundle,
+    script: "function buildRequest(ctx) { while (true) {} }",
+  };
+  await assert.rejects(
+    () => JsSandboxPluginRunner.executeAction({ bundle: loopBundle, action: { action: "search" }, timeoutMs: 80 }),
+    /timed out/i,
+  );
 });
 

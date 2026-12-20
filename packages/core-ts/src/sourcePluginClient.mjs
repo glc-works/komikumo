@@ -18,6 +18,7 @@ import {
   parseWebDavPropfindXml,
   WebDavArchiveProvider,
   validateSandboxedHttpsUrl,
+  validateSelfHostedUrl,
 } from "./openFormats.mjs";
 
 function unwrap(rawJson) {
@@ -56,7 +57,12 @@ function encodeOpdsTarget(entry) {
   if (entry.subsectionHref) return `opds-sub::${entry.subsectionHref}`;
   if (entry.pseHref && entry.pseCount > 0) return `opds-pse::${entry.pseCount}::${entry.pseHref}`;
   if (entry.manifestHref) return `opds-manifest::${entry.manifestHref}`;
-  if (entry.acquisitionHref) return `opds-archive::${entry.acquisitionHref}`;
+  if (entry.acquisitionHref) {
+    const isPdf =
+      String(entry.acquisitionType || "").toLowerCase().includes("pdf") ||
+      /\.pdf(?:\?|$)/i.test(String(entry.acquisitionHref));
+    return isPdf ? `opds-pdf::${entry.acquisitionHref}` : `opds-archive::${entry.acquisitionHref}`;
+  }
   return "";
 }
 
@@ -69,6 +75,9 @@ function decodeOpdsTargetToEntry(target) {
   }
   if (s.startsWith("opds-manifest::")) {
     return { manifestHref: s.slice("opds-manifest::".length) };
+  }
+  if (s.startsWith("opds-pdf::")) {
+    return { acquisitionHref: s.slice("opds-pdf::".length), acquisitionType: "application/pdf" };
   }
   if (s.startsWith("opds-archive::")) {
     return { acquisitionHref: s.slice("opds-archive::".length) };
@@ -91,7 +100,8 @@ export class SourcePluginClient {
   /**
    * Unified 1-field source/repo resolver: accepts signed `index.json` plugin repos,
    * OPDS 1.2/2.0 catalogs, RSS 2.0/Atom 1.0 webcomic feeds, and WebDAV archive directories
-   * (`https://`, `webdavs://`, `davs://`).
+   * (`https://`, `webdavs://`, `davs://`, plus private LAN `http://`, `webdav://`, `dav://`
+   * for self-hosted OPDS/WebDAV servers).
    */
   async fetchAndDetectSourceOrRepo({
     indexUrl,
@@ -100,9 +110,15 @@ export class SourcePluginClient {
     allowNsfw = false,
   }) {
     const rawInput = String(indexUrl || "").trim();
-    const isExplicitDav = /^(webdavs|davs):\/\//i.test(rawInput);
-    const cleanUrl = rawInput.replace(/^(webdavs|davs):\/\//i, "https://");
-    const repoHost = validateSandboxedHttpsUrl(cleanUrl);
+    const isExplicitDav = /^(webdavs?|davs?):\/\//i.test(rawInput);
+    const cleanUrl = rawInput
+      .replace(/^(webdavs|davs):\/\//i, "https://")
+      .replace(/^(webdav|dav):\/\//i, "http://");
+    const isHttpLan = /^http:\/\//i.test(cleanUrl);
+    const repoHost =
+      isExplicitDav || isHttpLan
+        ? validateSelfHostedUrl(cleanUrl)
+        : validateSandboxedHttpsUrl(cleanUrl);
 
     const buildOpenSourceResult = ({ format, kind, pluginId, title, website, bundle, signingKeyLabel, feedUrl }) => {
       const sha = slugHash(`${kind}:${feedUrl}`);
@@ -132,6 +148,36 @@ export class SourcePluginClient {
         pluginUrl: feedUrl,
       };
       return { indexUrl: feedUrl, repoHost, format, repo, autoInstallPlugin };
+    };
+
+    const buildOpdsResult = (parsed = null) => {
+      const title = parsed?.title || repoHost;
+      const pluginId = `opds.${repoHost}.${slugHash(cleanUrl)}`;
+      const manifest = {
+        pluginId,
+        name: title,
+        lang: "all",
+        version: "1.0",
+        abiVersion: 1,
+        isNsfw: false,
+        allowedHosts: [repoHost],
+      };
+      return buildOpenSourceResult({
+        format: "opds_feed",
+        kind: "opds_catalog",
+        pluginId,
+        title: `${title} (OPDS)`,
+        website: new URL(cleanUrl).origin,
+        signingKeyLabel: "opds-open",
+        feedUrl: cleanUrl,
+        bundle: {
+          kind: "opds_catalog",
+          manifest,
+          feedUrl: cleanUrl,
+          title,
+          searchTemplate: parsed?.searchTemplate || null,
+        },
+      });
     };
 
     const probeWebDav = async () => {
@@ -182,6 +228,7 @@ export class SourcePluginClient {
     let rawText = "";
     let contentType = "";
     let fetchError = null;
+    const looksLikeOpds = /\/opds|\.(opds|atom)(?:\?|$)/i.test(cleanUrl);
     try {
       res = await this.httpFetch(cleanUrl, {
         method: "GET",
@@ -190,6 +237,10 @@ export class SourcePluginClient {
             "application/json, application/opds+json, application/atom+xml, application/rss+xml, application/xml, text/xml, */*",
         },
       });
+      if (res.status === 401 && looksLikeOpds) {
+        // Allow password-protected OPDS servers to onboard so user can set credentials in Account/Login
+        return buildOpdsResult(null);
+      }
       if (!res.ok) {
         throw new Error(`Fetch failed: HTTP ${res.status}`);
       }
@@ -201,6 +252,15 @@ export class SourcePluginClient {
 
     if (!fetchError) {
       const detected = detectOpenFormat(cleanUrl, rawText, contentType);
+      if (detected === "opds_1_2" || detected === "opds_2_0") {
+        const parsed = parseOpdsFeed(rawText, cleanUrl);
+        return buildOpdsResult(parsed);
+      }
+
+      if (isHttpLan) {
+        throw new Error("Cleartext http:// on LAN is only supported for OPDS catalogs and WebDAV folders.");
+      }
+
       if (detected === "msync_signed_repo") {
         const signedIndex = JSON.parse(rawText);
         const repoAllowedHosts = Array.from(
@@ -223,37 +283,6 @@ export class SourcePluginClient {
           repo: { ...verified, format: "msync_signed" },
           autoInstallPlugin: null,
         };
-      }
-
-      if (detected === "opds_1_2" || detected === "opds_2_0") {
-        const parsed = parseOpdsFeed(rawText, cleanUrl);
-        const title = parsed.title || repoHost;
-        const pluginId = `opds.${repoHost}.${slugHash(cleanUrl)}`;
-        const manifest = {
-          pluginId,
-          name: title,
-          lang: "all",
-          version: "1.0",
-          abiVersion: 1,
-          isNsfw: false,
-          allowedHosts: [repoHost],
-        };
-        return buildOpenSourceResult({
-          format: "opds_feed",
-          kind: "opds_catalog",
-          pluginId,
-          title: `${title} (OPDS)`,
-          website: new URL(cleanUrl).origin,
-          signingKeyLabel: "opds-open",
-          feedUrl: cleanUrl,
-          bundle: {
-            kind: "opds_catalog",
-            manifest,
-            feedUrl: cleanUrl,
-            title,
-            searchTemplate: parsed.searchTemplate || null,
-          },
-        });
       }
 
       if (detected === "rss_2_0" || detected === "atom_1_0") {
@@ -458,7 +487,7 @@ export class SourcePluginClient {
       if (action?.action === "chapters") {
         const target = String(action.mangaId || "");
         if (target.startsWith("opds-sub::")) {
-          const subFeed = await opds.fetchFeed(target.slice("opds-sub::".length));
+          const subFeed = await opds.fetchFeedWithAutoDescent(target.slice("opds-sub::".length), 1);
           return {
             chapters: subFeed.entries
               .map((entry, idx) => {
@@ -546,7 +575,7 @@ export class SourcePluginClient {
         const chapters = await dav.listChapters(String(action.mangaId || bundle.baseUrl));
         return {
           chapters: chapters.map((ch, idx) => ({
-            id: ch.isArchive ? ch.href : `webdav-img::${ch.href}`,
+            id: ch.isPdf ? `webdav-pdf::${ch.href}` : ch.isArchive ? ch.href : `webdav-img::${ch.href}`,
             url: ch.href,
             name: ch.name,
             chapterNumber: idx + 1,
@@ -556,8 +585,13 @@ export class SourcePluginClient {
       if (action?.action === "pages") {
         const cid = String(action.chapterId || "");
         const isImgDir = cid.startsWith("webdav-img::");
-        const href = isImgDir ? cid.slice("webdav-img::".length) : cid;
-        const pages = await dav.listChapterPages({ href, isArchive: !isImgDir });
+        const isPdf = cid.startsWith("webdav-pdf::") || /\.pdf(?:\?|$)/i.test(cid);
+        const href = isImgDir
+          ? cid.slice("webdav-img::".length)
+          : cid.startsWith("webdav-pdf::")
+            ? cid.slice("webdav-pdf::".length)
+            : cid;
+        const pages = await dav.listChapterPages({ href, isArchive: !isImgDir, isPdf });
         return { pages: { chapterId: cid, ...pages } };
       }
       const series = await dav.listSeries();
@@ -711,6 +745,14 @@ export function isHostAllowedForPluginAuth(requestUrl, allowedHosts) {
     parsed = new URL(String(requestUrl || "").trim());
   } catch {
     return false;
+  }
+  if (parsed.protocol === "http:") {
+    try {
+      validateSelfHostedUrl(parsed.toString(), allowedHosts);
+      return true;
+    } catch {
+      return false;
+    }
   }
   if (parsed.protocol !== "https:") return false;
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");

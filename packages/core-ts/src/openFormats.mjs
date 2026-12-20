@@ -11,6 +11,7 @@
 
 const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|avif|bmp)$/i;
 const ARCHIVE_EXT_RE = /\.(cbz|zip)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
 const OPDS_PSE_REL = "http://vaemendis.net/opds-pse/ns";
 const OPDS_ACQ_PREFIX = "http://opds-spec.org/acquisition";
 const OPDS_IMAGE_REL = "http://opds-spec.org/image";
@@ -79,6 +80,27 @@ export function resolveTemplateUrl(baseUrl, candidate) {
   }
 }
 
+function isLinkLocalOrMetadataIp(host) {
+  const lower = host.toLowerCase().replace(/^\[|\]$/g, "");
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(lower)) {
+    const parts = lower.split(".").map((n) => Number(n));
+    if (parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    const [a, b] = parts;
+    if (a === 169 && b === 254) return true;
+    if (a === 0 || a >= 224) return true;
+    return false;
+  }
+  if (lower.includes(":")) {
+    if (lower === "::" || lower.startsWith("fe80:") || lower.startsWith("fe8") || lower.startsWith("fe9") || lower.startsWith("fea") || lower.startsWith("feb")) {
+      return true;
+    }
+    if (lower.startsWith("::ffff:")) {
+      return isLinkLocalOrMetadataIp(lower.slice("::ffff:".length));
+    }
+  }
+  return false;
+}
+
 function isPrivateIpLiteral(host) {
   const lower = host.toLowerCase();
   // IPv4 literal
@@ -105,6 +127,21 @@ function isPrivateIpLiteral(host) {
     }
   }
   return false;
+}
+
+function isLanOrLocalHost(host) {
+  const clean = host.toLowerCase().replace(/^\[|\]$/g, "");
+  if (isLinkLocalOrMetadataIp(clean)) return false;
+  if (
+    clean === "localhost" ||
+    clean.endsWith(".localhost") ||
+    clean.endsWith(".local") ||
+    clean.endsWith(".lan") ||
+    clean.endsWith(".home.arpa")
+  ) {
+    return true;
+  }
+  return isPrivateIpLiteral(clean);
 }
 
 export function validateSandboxedHttpsUrl(rawUrl, allowedHosts = null) {
@@ -134,6 +171,48 @@ export function validateSandboxedHttpsUrl(rawUrl, allowedHosts = null) {
     isPrivateIpLiteral(host)
   ) {
     throw new Error(`Blocked private/loopback/local host: ${host}`);
+  }
+  if (Array.isArray(allowedHosts) && allowedHosts.length > 0) {
+    const ok = allowedHosts.some((p) => {
+      const clean = String(p || "").trim().replace(/\.+$/, "").toLowerCase();
+      return clean && (host === clean || host.endsWith(`.${clean}`));
+    });
+    if (!ok) {
+      throw new Error(`Host '${host}' is not in allowedHosts`);
+    }
+  }
+  return host;
+}
+
+/**
+ * Validates URLs for user-configured self-hosted OPDS and WebDAV servers.
+ * Permits cleartext `http://` ONLY on private LAN / localhost / `.local` addresses,
+ * blocks cloud metadata / link-local endpoints (`169.254.x.x`, `fe80::`) on all schemes,
+ * and requires `https://` for all public hosts.
+ */
+export function validateSelfHostedUrl(rawUrl, allowedHosts = null) {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed || /[\u0000-\u001f\\]/.test(trimmed)) {
+    throw new Error(`Invalid URL: ${rawUrl}`);
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Malformed URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Unsupported URL scheme: ${trimmed}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("Embedded credentials in URL are not allowed");
+  }
+  const host = parsed.hostname.replace(/\.+$/, "").toLowerCase();
+  if (!host || isLinkLocalOrMetadataIp(host)) {
+    throw new Error(`Blocked link-local or cloud metadata host: ${host}`);
+  }
+  if (parsed.protocol === "http:" && !isLanOrLocalHost(host)) {
+    throw new Error(`Cleartext http:// is only allowed for private LAN or localhost servers: ${trimmed}`);
   }
   if (Array.isArray(allowedHosts) && allowedHosts.length > 0) {
     const ok = allowedHosts.some((p) => {
@@ -459,6 +538,40 @@ export function parseOpdsFeed(body, baseUrl) {
   return trimmed.startsWith("{") ? parseOpds20Json(trimmed, baseUrl) : parseOpds12Xml(body, baseUrl);
 }
 
+export function pickOpdsAutoDescendLink(feed) {
+  const entries = Array.isArray(feed?.entries) ? feed.entries : [];
+  if (!entries.length) return null;
+  const allNavOnly = entries.every(
+    (e) =>
+      Boolean(e.subsectionHref) &&
+      !e.pseHref &&
+      !e.acquisitionHref &&
+      !e.manifestHref &&
+      !e.thumbnailUrl,
+  );
+  if (!allNavOnly) return null;
+  const preferred = [
+    "all series",
+    "series",
+    "all books",
+    "all comics",
+    "all manga",
+    "comics",
+    "manga",
+    "new",
+    "latest",
+    "recent",
+    "all",
+  ];
+  for (const kw of preferred) {
+    const exact = entries.find((e) => String(e.title || "").trim().toLowerCase() === kw);
+    if (exact?.subsectionHref) return exact.subsectionHref;
+    const partial = entries.find((e) => String(e.title || "").toLowerCase().includes(kw));
+    if (partial?.subsectionHref) return partial.subsectionHref;
+  }
+  return null;
+}
+
 export class OpdsProvider {
   constructor({ feedUrl, authHeader = null, httpFetch = globalThis.fetch?.bind(globalThis) }) {
     this.id = "opds";
@@ -486,13 +599,25 @@ export class OpdsProvider {
     return parsed;
   }
 
+  async fetchFeedWithAutoDescent(startUrl = this.feedUrl, maxDepth = 2) {
+    let current = await this.fetchFeed(startUrl);
+    const visited = new Set([startUrl]);
+    for (let depth = 0; depth < maxDepth; depth++) {
+      const next = pickOpdsAutoDescendLink(current);
+      if (!next || visited.has(next)) break;
+      visited.add(next);
+      current = await this.fetchFeed(next);
+    }
+    return current;
+  }
+
   async search(query = "") {
     const q = String(query || "").trim();
     if (q && this.searchTemplate) {
       const url = this.searchTemplate.replace(/\{searchterms\}/gi, encodeURIComponent(q));
       return this.fetchFeed(url);
     }
-    const feed = await this.fetchFeed(this.feedUrl);
+    const feed = await this.fetchFeedWithAutoDescent(this.feedUrl);
     if (!q) return feed;
     const lower = q.toLowerCase();
     return {
@@ -527,7 +652,10 @@ export class OpdsProvider {
       if (bytes.byteLength > MAX_ARCHIVE_BYTES) {
         throw new Error("OPDS archive exceeds 150 MiB safety limit");
       }
-      const pages = await extractZipComicPages(bytes);
+      const isPdf =
+        String(entry.acquisitionType || "").toLowerCase().includes("pdf") ||
+        PDF_EXT_RE.test(String(entry.acquisitionHref).split("?")[0]);
+      const pages = isPdf ? extractPdfComicPages(bytes) : await extractZipComicPages(bytes);
       return { kind: "archive_pages", pageCount: pages.length, pages };
     }
     return { kind: "urls", pageCount: 0, pageUrls: [] };
@@ -537,6 +665,36 @@ export class OpdsProvider {
 // ---------------------------------------------------------------------------
 // 2. RSS 2.0 & Atom 1.0 Webcomic Feeds
 // ---------------------------------------------------------------------------
+
+const NOISE_IMAGE_RE = /(?:gravatar|avatar|emoji|favicon|sprite|badge|pixel|tracking|1x1|analytics|\/icons?\/|\/logo|share-|social-)/i;
+
+export function extractCleanComicImagesFromHtml(html, pageUrl) {
+  const cleaned = String(html || "")
+    .replace(/<(header|footer|nav|aside|script|style|noscript)\b[\s\S]*?<\/\1>/gi, " ");
+  const seen = new Set();
+  const pageUrls = [];
+  const imgRe = /<img\b([^>]*?)>/gi;
+  let m;
+  while ((m = imgRe.exec(cleaned)) !== null) {
+    const attrs = parseXmlAttrs(m[1]);
+    const raw = (attrs["data-src"] || attrs.src || "").trim();
+    if (!raw || /^data:/i.test(raw)) continue;
+    const w = parseInt(attrs.width || "", 10);
+    const h = parseInt(attrs.height || "", 10);
+    if ((Number.isFinite(w) && w > 0 && w <= 48) || (Number.isFinite(h) && h > 0 && h <= 48)) {
+      continue;
+    }
+    const resolved = resolveTemplateUrl(pageUrl, raw);
+    if (!/^https?:\/\//i.test(resolved)) continue;
+    if (/\.svg(?:\?|$)/i.test(resolved)) continue;
+    if (NOISE_IMAGE_RE.test(resolved)) continue;
+    if (!seen.has(resolved)) {
+      seen.add(resolved);
+      pageUrls.push(resolved);
+    }
+  }
+  return pageUrls;
+}
 
 function extractImagesFromFeedItem(innerXml, baseUrl) {
   const seen = new Set();
@@ -665,20 +823,30 @@ export function parseRssOrAtomWebcomic(xml, feedUrl) {
 }
 
 export class RssWebcomicProvider {
-  constructor({ feedUrl, httpFetch = globalThis.fetch?.bind(globalThis) }) {
+  constructor({ feedUrl, httpFetch = globalThis.fetch?.bind(globalThis), cacheTtlMs = 60_000 }) {
     this.id = "rss_webcomic";
     this.feedUrl = String(feedUrl || "").trim();
     this.httpFetch = httpFetch;
+    this.cacheTtlMs = Math.max(0, Number(cacheTtlMs) || 60_000);
+    this._cachedFeed = null;
+    this._cachedFeedAtMs = 0;
   }
 
-  async getFeed() {
+  async getFeed({ forceRefresh = false } = {}) {
+    const now = Date.now();
+    if (!forceRefresh && this._cachedFeed && now - this._cachedFeedAtMs < this.cacheTtlMs) {
+      return this._cachedFeed;
+    }
     const res = await this.httpFetch(this.feedUrl, {
       method: "GET",
       headers: { Accept: "application/rss+xml, application/atom+xml, application/xml, text/xml, */*" },
     });
     if (!res.ok) throw new Error(`RSS/Atom fetch failed: HTTP ${res.status}`);
     const xml = await res.text();
-    return parseRssOrAtomWebcomic(xml, this.feedUrl);
+    const parsed = parseRssOrAtomWebcomic(xml, this.feedUrl);
+    this._cachedFeed = parsed;
+    this._cachedFeedAtMs = now;
+    return parsed;
   }
 
   async listEpisodePages(episodeId) {
@@ -692,20 +860,7 @@ export class RssWebcomicProvider {
     const res = await this.httpFetch(ep.link, { method: "GET", headers: { Accept: "text/html, */*" } });
     if (!res.ok) return { episodeId, title: ep.title, pageUrls: [] };
     const html = await res.text();
-    const seen = new Set();
-    const pageUrls = [];
-    const imgRe = /<img\b([^>]*?)>/gi;
-    let m;
-    while ((m = imgRe.exec(html)) !== null) {
-      const attrs = parseXmlAttrs(m[1]);
-      const raw = attrs["data-src"] || attrs.src || "";
-      if (!raw || /^data:/i.test(raw)) continue;
-      const resolved = resolveTemplateUrl(ep.link, raw);
-      if (/^https?:\/\//i.test(resolved) && !seen.has(resolved)) {
-        seen.add(resolved);
-        pageUrls.push(resolved);
-      }
-    }
+    const pageUrls = extractCleanComicImagesFromHtml(html, ep.link);
     return { episodeId, title: ep.title, pageUrls };
   }
 }
@@ -759,6 +914,7 @@ export function parseWebDavPropfindXml(xml, baseUrl) {
       name,
       isCollection,
       isComicArchive: !isCollection && ARCHIVE_EXT_RE.test(name),
+      isPdf: !isCollection && PDF_EXT_RE.test(name),
       isImage: !isCollection && IMAGE_EXT_RE.test(name),
       contentLength,
       contentType,
@@ -862,7 +1018,9 @@ export class WebDavArchiveProvider {
     const normalized = String(baseUrl || "")
       .trim()
       .replace(/^webdavs:\/\//i, "https://")
-      .replace(/^davs:\/\//i, "https://");
+      .replace(/^davs:\/\//i, "https://")
+      .replace(/^webdav:\/\//i, "http://")
+      .replace(/^dav:\/\//i, "http://");
     this.baseUrl = normalized.endsWith("/") ? normalized : `${normalized}/`;
     this.authHeader = authHeader || null;
     this.httpFetch = httpFetch;
@@ -896,29 +1054,35 @@ export class WebDavArchiveProvider {
   async listSeries() {
     const entries = await this.propfind(this.baseUrl);
     return entries
-      .filter((e) => e.isCollection || e.isComicArchive)
+      .filter((e) => e.isCollection || e.isComicArchive || e.isPdf)
       .map((e) => ({
         providerId: this.id,
         id: e.href,
         href: e.href,
-        title: e.isCollection ? e.name : e.name.replace(ARCHIVE_EXT_RE, ""),
+        title: e.isCollection ? e.name : e.name.replace(ARCHIVE_EXT_RE, "").replace(PDF_EXT_RE, ""),
         isArchive: e.isComicArchive,
+        isPdf: e.isPdf,
       }));
   }
 
   async listChapters(seriesHref) {
     if (ARCHIVE_EXT_RE.test(seriesHref)) {
       const name = decodeURIComponent(seriesHref.split("/").pop() || "Chapter 1").replace(ARCHIVE_EXT_RE, "");
-      return [{ id: seriesHref, href: seriesHref, name, isArchive: true }];
+      return [{ id: seriesHref, href: seriesHref, name, isArchive: true, isPdf: false }];
+    }
+    if (PDF_EXT_RE.test(seriesHref)) {
+      const name = decodeURIComponent(seriesHref.split("/").pop() || "Document 1").replace(PDF_EXT_RE, "");
+      return [{ id: seriesHref, href: seriesHref, name, isArchive: true, isPdf: true }];
     }
     const entries = await this.propfind(seriesHref);
     const chapters = entries
-      .filter((e) => e.isComicArchive)
+      .filter((e) => e.isComicArchive || e.isPdf)
       .map((e) => ({
         id: e.href,
         href: e.href,
-        name: e.name.replace(ARCHIVE_EXT_RE, ""),
+        name: e.name.replace(ARCHIVE_EXT_RE, "").replace(PDF_EXT_RE, ""),
         isArchive: true,
+        isPdf: e.isPdf,
       }));
     if (entries.some((e) => e.isImage)) {
       chapters.push({
@@ -926,6 +1090,7 @@ export class WebDavArchiveProvider {
         href: seriesHref,
         name: "Loose Images",
         isArchive: false,
+        isPdf: false,
       });
     }
     return chapters;
@@ -943,78 +1108,130 @@ export class WebDavArchiveProvider {
     if (bytes.byteLength > MAX_ARCHIVE_BYTES) {
       throw new Error("WebDAV archive exceeds 150 MiB safety limit");
     }
-    const pages = await extractZipComicPages(bytes);
+    const isPdf = Boolean(chapter.isPdf) || PDF_EXT_RE.test(String(chapter.href || "").split("?")[0]);
+    const pages = isPdf ? extractPdfComicPages(bytes) : await extractZipComicPages(bytes);
     return { kind: "archive_pages", pageCount: pages.length, pages };
   }
 }
 
 // ---------------------------------------------------------------------------
-// 4. Local/Remote PDF Comic Page Extractor (Zero-Dependency JPEG/PNG Stream Scanner)
+// 4. Local/Remote PDF Comic Page Extractor (Zero-Copy Uint8Array Stream Scanner)
 // ---------------------------------------------------------------------------
 
+const STREAM_MARKER = new Uint8Array([0x73, 0x74, 0x72, 0x65, 0x61, 0x6d]); // "stream"
+const ENDSTREAM_MARKER = new Uint8Array([0x65, 0x6e, 0x64, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6d]); // "endstream"
+const MIN_COMIC_PAGE_BYTES = 4096;
+
+function indexOfBytes(haystack, needle, fromIndex = 0) {
+  const nLen = needle.length;
+  const limit = haystack.byteLength - nLen;
+  const first = needle[0];
+  outer: for (let i = Math.max(0, fromIndex); i <= limit; i++) {
+    if (haystack[i] !== first) continue;
+    for (let j = 1; j < nLen; j++) {
+      if (haystack[i + j] !== needle[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
+
 /**
- * Extracts embedded JPEG (SOI..EOI) and PNG (89 50 4E 47 .. IEND) comic page streams from a PDF byte buffer.
- * Works natively in Browser, Node, Tauri, and HarmonyOS without external PDF dependencies.
+ * Extracts embedded JPEG and PNG comic page streams directly from a PDF `Uint8Array` without
+ * allocating a full-file string copy. Filters out tiny (<4 KiB) EXIF/XMP JPEG thumbnails when
+ * full comic pages are present.
  */
 export function extractPdfComicPages(pdfBytes) {
   const bytes = pdfBytes instanceof Uint8Array ? pdfBytes : new Uint8Array(pdfBytes);
   if (bytes.byteLength < 8) {
     throw new Error("Invalid PDF file: too short");
   }
-  const header = new TextDecoder("latin1").decode(bytes.subarray(0, 8));
-  if (!header.startsWith("%PDF-")) {
+  if (
+    bytes[0] !== 0x25 || // %
+    bytes[1] !== 0x50 || // P
+    bytes[2] !== 0x44 || // D
+    bytes[3] !== 0x46 || // F
+    bytes[4] !== 0x2d    // -
+  ) {
     throw new Error("Invalid PDF header: missing %PDF- signature");
   }
 
-  const text = new TextDecoder("latin1").decode(bytes);
-  const pages = [];
-  const streamRe = /stream\r?\n/g;
-  let match;
+  const rawPages = [];
+  let cursor = 5;
+  while (cursor < bytes.byteLength) {
+    const streamIdx = indexOfBytes(bytes, STREAM_MARKER, cursor);
+    if (streamIdx < 0) break;
+    // Skip matches inside "endstream" or arbitrary ASCII words
+    if (streamIdx > 0) {
+      const prev = bytes[streamIdx - 1];
+      if ((prev >= 0x41 && prev <= 0x5a) || (prev >= 0x61 && prev <= 0x7a)) {
+        cursor = streamIdx + STREAM_MARKER.length;
+        continue;
+      }
+    }
+    let dataStart = streamIdx + STREAM_MARKER.length;
+    if (bytes[dataStart] === 0x0d && bytes[dataStart + 1] === 0x0a) {
+      dataStart += 2;
+    } else if (bytes[dataStart] === 0x0a) {
+      dataStart += 1;
+    } else {
+      cursor = dataStart;
+      continue;
+    }
 
-  while ((match = streamRe.exec(text)) !== null) {
-    const dataStart = match.index + match[0].length;
-    const endIdx = text.indexOf("endstream", dataStart);
+    const endIdx = indexOfBytes(bytes, ENDSTREAM_MARKER, dataStart);
     if (endIdx < 0) break;
     let dataEnd = endIdx;
     if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0a) dataEnd--;
     if (dataEnd > dataStart && bytes[dataEnd - 1] === 0x0d) dataEnd--;
+    cursor = endIdx + ENDSTREAM_MARKER.length;
+
     if (dataEnd - dataStart < 16) continue;
 
-    // Check JPEG magic FF D8 FF
+    // JPEG magic FF D8 FF
     if (bytes[dataStart] === 0xff && bytes[dataStart + 1] === 0xd8 && bytes[dataStart + 2] === 0xff) {
-      const slice = new Uint8Array(bytes.subarray(dataStart, dataEnd));
-      pages.push({
-        index: pages.length,
-        name: `page_${String(pages.length + 1).padStart(4, "0")}.jpg`,
+      rawPages.push({
+        ext: "jpg",
         mime: "image/jpeg",
-        bytes: slice,
+        bytes: bytes.slice(dataStart, dataEnd),
       });
       continue;
     }
 
-    // Check PNG magic 89 50 4E 47 0D 0A 1A 0A
+    // PNG magic 89 50 4E 47
     if (
       bytes[dataStart] === 0x89 &&
       bytes[dataStart + 1] === 0x50 &&
       bytes[dataStart + 2] === 0x4e &&
       bytes[dataStart + 3] === 0x47
     ) {
-      const slice = new Uint8Array(bytes.subarray(dataStart, dataEnd));
-      pages.push({
-        index: pages.length,
-        name: `page_${String(pages.length + 1).padStart(4, "0")}.png`,
+      rawPages.push({
+        ext: "png",
         mime: "image/png",
-        bytes: slice,
+        bytes: bytes.slice(dataStart, dataEnd),
       });
     }
   }
 
-  return pages;
+  const fullPages = rawPages.filter((p) => p.bytes.byteLength >= MIN_COMIC_PAGE_BYTES);
+  const selected = fullPages.length > 0 ? fullPages : rawPages;
+
+  return selected.map((p, idx) => ({
+    index: idx,
+    name: `page_${String(idx + 1).padStart(4, "0")}.${p.ext}`,
+    mime: p.mime,
+    bytes: p.bytes,
+  }));
 }
 
 // ---------------------------------------------------------------------------
 // 5. Tier 4 Sandboxed JS Plugin Runner (`js_sandbox`)
 // ---------------------------------------------------------------------------
+
+const FORBIDDEN_JS_ESCAPE_RE =
+  /(?:\b(?:__proto__|constructor|eval|Function|importScripts|XMLHttpRequest|WebSocket|Proxy|Reflect)\b|\brequire\s*\(|\bimport\s*\()/;
+
+export const DEFAULT_JS_SANDBOX_TIMEOUT_MS = 2_000;
 
 export function validateJsSandboxBundle(bundle) {
   if (!bundle || typeof bundle !== "object" || bundle.kind !== "js_sandbox") {
@@ -1039,55 +1256,246 @@ export function validateJsSandboxBundle(bundle) {
   if (byteLen > MAX_JS_SANDBOX_SCRIPT_BYTES) {
     throw new Error(`Sandboxed JS script exceeds ${MAX_JS_SANDBOX_SCRIPT_BYTES / 1024} KiB limit`);
   }
+  const forbidden = script.match(FORBIDDEN_JS_ESCAPE_RE);
+  if (forbidden) {
+    throw new Error(`Sandboxed JS script contains forbidden escape token: '${forbidden[0].trim()}'`);
+  }
   return true;
 }
 
-function invokeSandboxedJs(script, fnName, ctx) {
-  const shadowedGlobals = [
-    "fetch",
-    "XMLHttpRequest",
-    "WebSocket",
-    "importScripts",
-    "require",
-    "process",
-    "globalThis",
-    "window",
-    "self",
-    "document",
-    "localStorage",
-    "sessionStorage",
-    "indexedDB",
-    "navigator",
-    "Deno",
-    "Bun",
-  ];
-  const body = `
-    "use strict";
-    var exports = {};
-    var module = { exports: exports };
-    ${script}
-    var __target = (typeof ${fnName} === "function")
-      ? ${fnName}
-      : (typeof plugin !== "undefined" && plugin && typeof plugin.${fnName} === "function")
-        ? plugin.${fnName}
-        : (module.exports && typeof module.exports.${fnName} === "function")
-          ? module.exports.${fnName}
-          : (exports && typeof exports.${fnName} === "function")
-            ? exports.${fnName}
-            : null;
-    if (!__target) {
-      throw new Error("Missing sandboxed JS entrypoint: ${fnName}");
-    }
-    var __out = __target(JSON.parse(__ctxJson));
-    return JSON.stringify(__out === undefined ? null : __out);
+function buildSandboxWrapperSource(script, fnName, ctxJson) {
+  return `
+    (function(fetch, XMLHttpRequest, WebSocket, importScripts, require, process, globalThis, window, self, document, localStorage, sessionStorage, indexedDB, navigator, Deno, Bun) {
+      "use strict";
+      var exports = {};
+      var module = { exports: exports };
+      ${script}
+      var __target = (typeof ${fnName} === "function")
+        ? ${fnName}
+        : (typeof plugin !== "undefined" && plugin && typeof plugin.${fnName} === "function")
+          ? plugin.${fnName}
+          : (module.exports && typeof module.exports.${fnName} === "function")
+            ? module.exports.${fnName}
+            : (exports && typeof exports.${fnName} === "function")
+              ? exports.${fnName}
+              : null;
+      if (!__target) {
+        throw new Error("Missing sandboxed JS entrypoint: ${fnName}");
+      }
+      var __out = __target(JSON.parse(${JSON.stringify(ctxJson)}));
+      return JSON.stringify(__out === undefined ? null : __out);
+    })(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
   `;
-  const runner = new Function("__ctxJson", ...shadowedGlobals, body);
-  const raw = runner(JSON.stringify(ctx));
+}
+
+function getNodeVmSync() {
+  if (typeof process !== "undefined" && process.versions?.node && typeof process.getBuiltinModule === "function") {
+    try {
+      return process.getBuiltinModule("node:vm");
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function invokeSandboxedJsSync(script, fnName, ctx, timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS) {
+  const ctxJson = JSON.stringify(ctx);
+  const source = buildSandboxWrapperSource(script, fnName, ctxJson);
+  const vm = getNodeVmSync();
+  if (vm) {
+    const sandbox = vm.createContext(Object.create(null), {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    const raw = vm.runInContext(source, sandbox, { timeout: timeoutMs });
+    return raw ? JSON.parse(raw) : null;
+  }
+  const runner = new Function(`return ${source}`);
+  const raw = runner();
   return raw ? JSON.parse(raw) : null;
 }
 
+async function invokeSandboxedJsInWebWorker(script, fnName, ctxJson, timeoutMs) {
+  const workerSource = `
+    "use strict";
+    try { delete self.fetch; } catch (_) {}
+    try { delete self.XMLHttpRequest; } catch (_) {}
+    try { delete self.WebSocket; } catch (_) {}
+    try { delete self.importScripts; } catch (_) {}
+    self.onmessage = function(ev) {
+      try {
+        var res = ${buildSandboxWrapperSource(script, fnName, ctxJson)}
+        self.postMessage({ ok: true, raw: res });
+      } catch (err) {
+        self.postMessage({ ok: false, error: err && err.message ? String(err.message) : String(err) });
+      }
+    };
+  `;
+  const blob = new Blob([workerSource], { type: "application/javascript" });
+  const blobUrl = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(blobUrl);
+    let settled = false;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      try {
+        worker.terminate();
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(blobUrl);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Sandboxed JS '${fnName}' timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+    worker.onmessage = (ev) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (ev.data?.ok) {
+        try {
+          resolve(ev.data.raw ? JSON.parse(ev.data.raw) : null);
+        } catch (err) {
+          reject(err);
+        }
+      } else {
+        reject(new Error(ev.data?.error || `Sandboxed JS '${fnName}' failed`));
+      }
+    };
+    worker.onerror = (ev) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(ev?.message || `Sandboxed JS '${fnName}' worker error`));
+    };
+    worker.postMessage(null);
+  });
+}
+
+async function invokeSandboxedJsAsync(script, fnName, ctx, timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS) {
+  const ctxJson = JSON.stringify(ctx);
+  // 1. Node runtime: isolated V8 context via node:vm with hard CPU timeout
+  if (typeof process !== "undefined" && process.versions?.node) {
+    const vm = getNodeVmSync() || (await import("node:vm"));
+    const sandbox = vm.createContext(Object.create(null), {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    const raw = vm.runInContext(buildSandboxWrapperSource(script, fnName, ctxJson), sandbox, {
+      timeout: timeoutMs,
+    });
+    return raw ? JSON.parse(raw) : null;
+  }
+  // 2. Browser runtime: isolated Blob Web Worker (zero DOM/localStorage) with hard worker.terminate() timeout
+  if (
+    typeof Worker !== "undefined" &&
+    typeof Blob !== "undefined" &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    return invokeSandboxedJsInWebWorker(script, fnName, ctxJson, timeoutMs);
+  }
+  return invokeSandboxedJsSync(script, fnName, ctx, timeoutMs);
+}
+
+function finalizeBuiltRequest(bundle, out) {
+  if (!out || typeof out !== "object" || !out.url) {
+    throw new Error("Sandboxed JS buildRequest must return an object with 'url'");
+  }
+  const method = String(out.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "POST") {
+    throw new Error(`Unsupported HTTP method '${method}' from JS plugin`);
+  }
+  const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, out.url);
+  validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
+  return {
+    method,
+    url: resolvedUrl,
+    headers: { ...(bundle.headers || {}), ...(out.headers || {}) },
+    body: out.body != null ? String(out.body) : null,
+  };
+}
+
+function finalizeParsedSearch(bundle, out) {
+  const rawItems = Array.isArray(out?.items) ? out.items : [];
+  const items = [];
+  for (const item of rawItems) {
+    if (!item?.title) continue;
+    const rawUrl = item.url || item.id;
+    if (!rawUrl) continue;
+    const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, rawUrl);
+    if (/^https?:\/\//i.test(resolvedUrl)) {
+      try {
+        validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
+      } catch {
+        continue;
+      }
+    }
+    let thumb = null;
+    if (item.thumbnailUrl) {
+      const candidate = resolveTemplateUrl(bundle.baseUrl, item.thumbnailUrl);
+      try {
+        validateSandboxedHttpsUrl(candidate, bundle.manifest.allowedHosts);
+        thumb = candidate;
+      } catch {
+        thumb = null;
+      }
+    }
+    items.push({
+      id: String(item.id || resolvedUrl),
+      url: resolvedUrl,
+      title: String(item.title),
+      author: item.author ? String(item.author) : null,
+      thumbnailUrl: thumb,
+      canonicalTags: Array.isArray(item.canonicalTags) ? item.canonicalTags.map(String) : [],
+    });
+  }
+  return { hasNextPage: Boolean(out?.hasNextPage), items };
+}
+
+function finalizeParsedChapters(bundle, out) {
+  const arr = Array.isArray(out) ? out : Array.isArray(out?.chapters) ? out.chapters : [];
+  const chapters = [];
+  for (const ch of arr) {
+    if (!ch?.name) continue;
+    const rawUrl = ch.url || ch.id;
+    if (!rawUrl) continue;
+    const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, rawUrl);
+    if (/^https?:\/\//i.test(resolvedUrl)) {
+      try {
+        validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
+      } catch {
+        continue;
+      }
+    }
+    chapters.push({
+      id: String(ch.id || resolvedUrl),
+      url: resolvedUrl,
+      name: String(ch.name),
+      chapterNumber: typeof ch.chapterNumber === "number" ? ch.chapterNumber : null,
+      scanlator: ch.scanlator ? String(ch.scanlator) : null,
+    });
+  }
+  return chapters;
+}
+
+function finalizeParsedPages(bundle, chapterId, requestUrl, out) {
+  const rawUrls = Array.isArray(out) ? out : Array.isArray(out?.pageUrls) ? out.pageUrls : [];
+  const base = /^https:\/\//i.test(requestUrl) ? requestUrl : bundle.baseUrl;
+  const pageUrls = [];
+  for (const raw of rawUrls) {
+    if (!raw) continue;
+    const resolved = resolveTemplateUrl(base, raw);
+    validateSandboxedHttpsUrl(resolved, bundle.manifest.allowedHosts);
+    if (!pageUrls.includes(resolved)) pageUrls.push(resolved);
+  }
+  return { chapterId: String(chapterId || ""), pageUrls };
+}
+
 export class JsSandboxPluginRunner {
-  static buildRequest(bundle, action, allowNsfw = false) {
+  static buildRequest(bundle, action, allowNsfw = false, { timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS } = {}) {
     if (bundle?.manifest?.isNsfw && !allowNsfw) {
       throw new Error(`NSFW source '${bundle.manifest.pluginId}' is blocked by active profile policy`);
     }
@@ -1097,127 +1505,82 @@ export class JsSandboxPluginRunner {
       baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
       allowNsfw: Boolean(allowNsfw),
     };
-    const out = invokeSandboxedJs(bundle.script, "buildRequest", ctx);
-    if (!out || typeof out !== "object" || !out.url) {
-      throw new Error("Sandboxed JS buildRequest must return an object with 'url'");
+    const out = invokeSandboxedJsSync(bundle.script, "buildRequest", ctx, timeoutMs);
+    return finalizeBuiltRequest(bundle, out);
+  }
+
+  static parseSearchResponse(bundle, { body, requestUrl = "", query = "", page = 1, status = 200, timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS }) {
+    validateJsSandboxBundle(bundle);
+    const out = invokeSandboxedJsSync(
+      bundle.script,
+      "parseSearch",
+      {
+        body: String(body || ""),
+        url: requestUrl,
+        baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+        query: String(query || ""),
+        page: Math.max(1, Number(page) || 1),
+        status: Number(status) || 200,
+      },
+      timeoutMs,
+    );
+    return finalizeParsedSearch(bundle, out);
+  }
+
+  static parseChaptersResponse(bundle, { body, requestUrl = "", mangaId = "", status = 200, timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS }) {
+    validateJsSandboxBundle(bundle);
+    const out = invokeSandboxedJsSync(
+      bundle.script,
+      "parseChapters",
+      {
+        body: String(body || ""),
+        url: requestUrl,
+        baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+        mangaId: String(mangaId || ""),
+        status: Number(status) || 200,
+      },
+      timeoutMs,
+    );
+    return finalizeParsedChapters(bundle, out);
+  }
+
+  static parsePagesResponse(bundle, { chapterId = "", body, requestUrl = "", status = 200, timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS }) {
+    validateJsSandboxBundle(bundle);
+    const out = invokeSandboxedJsSync(
+      bundle.script,
+      "parsePages",
+      {
+        body: String(body || ""),
+        url: requestUrl,
+        baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+        chapterId: String(chapterId || ""),
+        status: Number(status) || 200,
+      },
+      timeoutMs,
+    );
+    return finalizeParsedPages(bundle, chapterId, requestUrl, out);
+  }
+
+  static async executeAction({
+    bundle,
+    action,
+    allowNsfw = false,
+    httpFetch = globalThis.fetch?.bind(globalThis),
+    timeoutMs = DEFAULT_JS_SANDBOX_TIMEOUT_MS,
+  }) {
+    if (bundle?.manifest?.isNsfw && !allowNsfw) {
+      throw new Error(`NSFW source '${bundle.manifest.pluginId}' is blocked by active profile policy`);
     }
-    const method = String(out.method || "GET").toUpperCase();
-    if (method !== "GET" && method !== "POST") {
-      throw new Error(`Unsupported HTTP method '${method}' from JS plugin`);
-    }
-    const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, out.url);
-    validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
-    return {
-      method,
-      url: resolvedUrl,
-      headers: { ...(bundle.headers || {}), ...(out.headers || {}) },
-      body: out.body != null ? String(out.body) : null,
+    validateJsSandboxBundle(bundle);
+    const reqCtx = {
+      ...(action || {}),
+      baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+      allowNsfw: Boolean(allowNsfw),
     };
-  }
-
-  static parseSearchResponse(bundle, { body, requestUrl = "", query = "", page = 1, status = 200 }) {
-    validateJsSandboxBundle(bundle);
-    const out = invokeSandboxedJs(bundle.script, "parseSearch", {
-      body: String(body || ""),
-      url: requestUrl,
-      baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
-      query: String(query || ""),
-      page: Math.max(1, Number(page) || 1),
-      status: Number(status) || 200,
-    });
-    const rawItems = Array.isArray(out?.items) ? out.items : [];
-    const items = [];
-    for (const item of rawItems) {
-      if (!item?.title) continue;
-      const rawUrl = item.url || item.id;
-      if (!rawUrl) continue;
-      const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, rawUrl);
-      if (/^https?:\/\//i.test(resolvedUrl)) {
-        try {
-          validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
-        } catch {
-          continue;
-        }
-      }
-      let thumb = null;
-      if (item.thumbnailUrl) {
-        const candidate = resolveTemplateUrl(bundle.baseUrl, item.thumbnailUrl);
-        try {
-          validateSandboxedHttpsUrl(candidate, bundle.manifest.allowedHosts);
-          thumb = candidate;
-        } catch {
-          thumb = null;
-        }
-      }
-      items.push({
-        id: String(item.id || resolvedUrl),
-        url: resolvedUrl,
-        title: String(item.title),
-        author: item.author ? String(item.author) : null,
-        thumbnailUrl: thumb,
-        canonicalTags: Array.isArray(item.canonicalTags) ? item.canonicalTags.map(String) : [],
-      });
-    }
-    return { hasNextPage: Boolean(out?.hasNextPage), items };
-  }
-
-  static parseChaptersResponse(bundle, { body, requestUrl = "", mangaId = "", status = 200 }) {
-    validateJsSandboxBundle(bundle);
-    const out = invokeSandboxedJs(bundle.script, "parseChapters", {
-      body: String(body || ""),
-      url: requestUrl,
-      baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
-      mangaId: String(mangaId || ""),
-      status: Number(status) || 200,
-    });
-    const arr = Array.isArray(out) ? out : Array.isArray(out?.chapters) ? out.chapters : [];
-    const chapters = [];
-    for (const ch of arr) {
-      if (!ch?.name) continue;
-      const rawUrl = ch.url || ch.id;
-      if (!rawUrl) continue;
-      const resolvedUrl = resolveTemplateUrl(bundle.baseUrl, rawUrl);
-      if (/^https?:\/\//i.test(resolvedUrl)) {
-        try {
-          validateSandboxedHttpsUrl(resolvedUrl, bundle.manifest.allowedHosts);
-        } catch {
-          continue;
-        }
-      }
-      chapters.push({
-        id: String(ch.id || resolvedUrl),
-        url: resolvedUrl,
-        name: String(ch.name),
-        chapterNumber: typeof ch.chapterNumber === "number" ? ch.chapterNumber : null,
-        scanlator: ch.scanlator ? String(ch.scanlator) : null,
-      });
-    }
-    return chapters;
-  }
-
-  static parsePagesResponse(bundle, { chapterId = "", body, requestUrl = "", status = 200 }) {
-    validateJsSandboxBundle(bundle);
-    const out = invokeSandboxedJs(bundle.script, "parsePages", {
-      body: String(body || ""),
-      url: requestUrl,
-      baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
-      chapterId: String(chapterId || ""),
-      status: Number(status) || 200,
-    });
-    const rawUrls = Array.isArray(out) ? out : Array.isArray(out?.pageUrls) ? out.pageUrls : [];
-    const base = /^https:\/\//i.test(requestUrl) ? requestUrl : bundle.baseUrl;
-    const pageUrls = [];
-    for (const raw of rawUrls) {
-      if (!raw) continue;
-      const resolved = resolveTemplateUrl(base, raw);
-      validateSandboxedHttpsUrl(resolved, bundle.manifest.allowedHosts);
-      if (!pageUrls.includes(resolved)) pageUrls.push(resolved);
-    }
-    return { chapterId: String(chapterId || ""), pageUrls };
-  }
-
-  static async executeAction({ bundle, action, allowNsfw = false, httpFetch = globalThis.fetch?.bind(globalThis) }) {
-    const reqSpec = JsSandboxPluginRunner.buildRequest(bundle, action, allowNsfw);
+    const reqSpec = finalizeBuiltRequest(
+      bundle,
+      await invokeSandboxedJsAsync(bundle.script, "buildRequest", reqCtx, timeoutMs),
+    );
     const res = await httpFetch(reqSpec.url, {
       method: reqSpec.method,
       headers: reqSpec.headers,
@@ -1225,33 +1588,48 @@ export class JsSandboxPluginRunner {
     });
     const body = await res.text();
     if (action?.action === "chapters") {
-      return {
-        chapters: JsSandboxPluginRunner.parseChaptersResponse(bundle, {
-          body,
-          requestUrl: reqSpec.url,
-          mangaId: action.mangaId || "",
-          status: res.status,
-        }),
-      };
+      const parsed = await invokeSandboxedJsAsync(
+        bundle.script,
+        "parseChapters",
+        {
+          body: String(body || ""),
+          url: reqSpec.url,
+          baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+          mangaId: String(action.mangaId || ""),
+          status: Number(res.status) || 200,
+        },
+        timeoutMs,
+      );
+      return { chapters: finalizeParsedChapters(bundle, parsed) };
     }
     if (action?.action === "pages") {
-      return {
-        pages: JsSandboxPluginRunner.parsePagesResponse(bundle, {
-          chapterId: action.chapterId || "",
-          body,
-          requestUrl: reqSpec.url,
-          status: res.status,
-        }),
-      };
+      const parsed = await invokeSandboxedJsAsync(
+        bundle.script,
+        "parsePages",
+        {
+          body: String(body || ""),
+          url: reqSpec.url,
+          baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+          chapterId: String(action.chapterId || ""),
+          status: Number(res.status) || 200,
+        },
+        timeoutMs,
+      );
+      return { pages: finalizeParsedPages(bundle, action.chapterId || "", reqSpec.url, parsed) };
     }
-    return {
-      page: JsSandboxPluginRunner.parseSearchResponse(bundle, {
-        body,
-        requestUrl: reqSpec.url,
-        query: action?.query || "",
-        page: action?.page || 1,
-        status: res.status,
-      }),
-    };
+    const parsed = await invokeSandboxedJsAsync(
+      bundle.script,
+      "parseSearch",
+      {
+        body: String(body || ""),
+        url: reqSpec.url,
+        baseUrl: String(bundle.baseUrl).replace(/\/+$/, ""),
+        query: String(action?.query || ""),
+        page: Math.max(1, Number(action?.page) || 1),
+        status: Number(res.status) || 200,
+      },
+      timeoutMs,
+    );
+    return { page: finalizeParsedSearch(bundle, parsed) };
   }
 }
