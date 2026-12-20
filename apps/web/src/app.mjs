@@ -43,6 +43,7 @@ import {
   bytesToBase64,
   detectDeviceDownloadRecommendation,
   escapeHtml,
+  extractClipboardSourceUrl,
   getAndroidDistributionFlavor,
   getOnlineProviderBinding,
   isAndroidBiometricAvailable,
@@ -1198,6 +1199,9 @@ function bindEvents() {
   $("select-language")?.addEventListener("change", (ev) => {
     onPickLanguage(ev.target.value);
   });
+  $("select-onboarding-language")?.addEventListener("change", (ev) => {
+    onPickLanguage(ev.target.value);
+  });
   document.querySelectorAll("[data-lang-pick]").forEach((btn) => {
     btn.addEventListener("click", () => {
       onPickLanguage(btn.dataset.langPick);
@@ -1233,10 +1237,25 @@ function bindEvents() {
     switchView("browse");
     openAddSourceDrawer();
   };
+  const navigateToCreatorsShelf = () => {
+    state.browseTab = "online";
+    document.querySelectorAll("[data-browse-tab]").forEach((b) => {
+      b.setAttribute("aria-selected", String(b.dataset.browseTab === "online"));
+    });
+    if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
+    switchView("browse");
+    const shelf = $("creators-shelf-panel");
+    if (shelf) {
+      shelf.scrollIntoView?.({ behavior: "smooth", block: "start" });
+      shelf.classList.add("creators-highlight");
+      setTimeout(() => shelf.classList.remove("creators-highlight"), 1400);
+    }
+  };
 
   // Home Hub controls (Onboarding, Updates | History switcher, Clear history)
   $("btn-home-setup-sync")?.addEventListener("click", () => openAccountSheet("sync"));
   $("btn-home-import-tachibk")?.addEventListener("click", () => openAccountSheet("backup"));
+  $("btn-home-try-creators")?.addEventListener("click", navigateToCreatorsShelf);
   $("btn-home-open-browse")?.addEventListener("click", () => {
     const srcState = getZeroSourceState();
     if (srcState.pluginCount === 0 && srcState.apkCount === 0 && !srcState.hasServerProvider) {
@@ -1300,6 +1319,32 @@ function bindEvents() {
     if (el) el.hidden = !el.hidden;
   });
   $("btn-browse-empty-add")?.addEventListener("click", openAddSourceDrawer);
+  $("btn-browse-try-creators")?.addEventListener("click", navigateToCreatorsShelf);
+  $("btn-plugin-paste-url")?.addEventListener("click", async () => {
+    const inputEl = $("plugin-repo-url");
+    try {
+      if (!navigator.clipboard?.readText) {
+        inputEl?.focus();
+        showToast("Long-press or press Ctrl+V to paste your source link");
+        return;
+      }
+      const raw = await navigator.clipboard.readText();
+      const extracted = extractClipboardSourceUrl(raw);
+      if (!extracted) {
+        inputEl?.focus();
+        showToast("No valid source link found in clipboard");
+        return;
+      }
+      if (inputEl) {
+        inputEl.value = extracted;
+        inputEl.focus();
+      }
+      showToast("Pasted source link — tap Add Source to continue");
+    } catch {
+      inputEl?.focus();
+      showToast("Long-press or press Ctrl+V to paste your source link");
+    }
+  });
   $("btn-close-plugin-setup")?.addEventListener("click", () => {
     if ($("drawer-plugin-setup")) $("drawer-plugin-setup").hidden = true;
   });
@@ -2782,6 +2827,10 @@ function bindEvents() {
   $("btn-onboard-add-source")?.addEventListener("click", () => {
     dismissOnboarding();
     navigateToAddFirstSource();
+  });
+  $("btn-onboard-try-creators")?.addEventListener("click", () => {
+    dismissOnboarding();
+    navigateToCreatorsShelf();
   });
   $("btn-onboard-glc-signup")?.addEventListener("click", () => {
     saveOnboardingSeen(true);

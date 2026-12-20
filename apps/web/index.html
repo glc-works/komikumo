@@ -154,12 +154,17 @@
                 <button class="onboard-card onboard-card-primary" id="btn-home-open-browse" type="button">
                   <div class="onboard-icon">◎</div>
                   <strong data-i18n="homeCardBrowseTitle">Add Your First Source</strong>
-                  <span data-i18n="homeCardBrowseSub">Paste a repo, OPDS, WebDAV, or RSS URL — or open local .cbz &amp; .pdf files.</span>
+                  <span data-i18n="homeCardBrowseSub">Paste a source link to browse and read — or open local .cbz &amp; .pdf files.</span>
+                </button>
+                <button class="onboard-card" id="btn-home-try-creators" type="button">
+                  <div class="onboard-icon">✦</div>
+                  <strong data-i18n="homeCardOriginalsTitle">Read Free Originals</strong>
+                  <span data-i18n="homeCardOriginalsSub">Try comics from MSync Creators with 1 tap — zero setup needed.</span>
                 </button>
                 <button class="onboard-card" id="btn-home-setup-sync" type="button">
                   <div class="onboard-icon">↻</div>
                   <strong data-i18n="homeCardSyncTitle">Sign in &amp; Sync Library</strong>
-                  <span data-i18n="homeCardSyncSub">Keep your comics, chapters, and reading history in sync across devices.</span>
+                  <span data-i18n="homeCardSyncSub">Already use MSync? Sign in so your comics and sources sync automatically.</span>
                 </button>
                 <button class="onboard-card" id="btn-home-import-tachibk" type="button">
                   <div class="onboard-icon">↑</div>
@@ -338,22 +343,31 @@
                 <button class="btn btn-sm btn-ghost" id="btn-plugin-refresh-repos" type="button" data-i18n="browseRefresh">Refresh</button>
               </div>
 
-              <!-- Collapsible: Add Comic Source (clean 1-field UX, Ed25519 & local JSON folded) -->
+              <!-- Collapsible: Add Reading Source (casual-first 1-field + Paste + 3-step guide) -->
               <div class="panel stack" id="drawer-plugin-setup" hidden>
                 <div class="row-between">
                   <div>
-                    <h2 style="font-size:17px;" data-i18n="browseSetupTitle">Add Comic Source</h2>
-                    <p class="muted" style="margin-bottom:0;" data-i18n="browseSetupSub">Paste any source URL — supports signed repos (index.json), Sandboxed JS, OPDS 1.2/2.0, RSS/Atom feeds, and WebDAV archives.</p>
+                    <h2 style="font-size:17px;" data-i18n="browseSetupTitle">Add a Reading Source</h2>
+                    <p class="muted" style="margin-bottom:0;" data-i18n="browseSetupSub">Paste any reading source link below and tap Add Source.</p>
                   </div>
                   <button class="btn btn-ghost btn-sm" id="btn-close-plugin-setup" type="button">Close</button>
                 </div>
-                <div class="row" style="gap:8px;">
-                  <input class="input" id="plugin-repo-url" placeholder="https://…/index.json · OPDS · RSS · WebDAV" style="flex:1 1 260px;" />
+                <div class="row" style="gap:8px; flex-wrap:wrap;">
+                  <input class="input" id="plugin-repo-url" placeholder="https://… (paste a source link)" data-i18n-placeholder="browseSetupPlaceholder" style="flex:1 1 220px;" />
+                  <button class="btn btn-sm" id="btn-plugin-paste-url" type="button" data-i18n="browsePasteBtn">Paste</button>
                   <button class="btn btn-primary btn-sm" id="btn-plugin-add-repo" type="button" data-i18n="browseSetupVerify">Add Source</button>
                 </div>
+                <ol class="source-steps">
+                  <li data-i18n="browseStep1">Copy a reading source link (community repo, catalog, or feed).</li>
+                  <li data-i18n="browseStep2">Tap Paste above, then tap Add Source.</li>
+                  <li data-i18n="browseStep3">Pick a source below to browse chapters and start reading.</li>
+                </ol>
                 <details class="advanced-tools" style="margin-top:2px;">
-                  <summary>Advanced options (signing key / local file)</summary>
+                  <summary data-i18n="browseFormatsSummary">Supported formats &amp; advanced options</summary>
                   <div class="stack" style="margin-top:10px; gap:10px;">
+                    <p class="muted" style="margin:0; font-size:12px;">
+                      Supports signed repos (<code>index.json</code>), Sandboxed JS, OPDS 1.2/2.0, RSS/Atom feeds, and WebDAV archives.
+                    </p>
                     <div class="field">
                       <label for="plugin-repo-key">Pinned Ed25519 Public Key Hex (Optional)</label>
                       <input class="input mono" id="plugin-repo-key" placeholder="Auto-pinned on first verify" />
@@ -369,11 +383,12 @@
 
               <!-- Friendly Empty Guide (shown at top when 0 sources installed) -->
               <div class="panel stack" id="browse-empty-guide" style="text-align:center; padding:26px 20px; gap:10px;" hidden>
-                <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">Add your first reading source</h2>
-                <p class="muted" style="margin:0 auto; max-width:460px; font-size:13.5px;" data-i18n="browseEmptyGuideSub">MSync doesn't bundle comic websites. Paste a plugin repo, OPDS catalog, WebDAV folder, or RSS feed once, and it syncs across your devices.</p>
+                <h2 style="font-size:18px; margin:0;" data-i18n="browseEmptyGuideTitle">No reading sources added yet</h2>
+                <p class="muted" style="margin:0 auto; max-width:460px; font-size:13.5px;" data-i18n="browseEmptyGuideSub">MSync doesn't bundle third-party comic sites. Paste a source link once — and it syncs across all your devices.</p>
                 <div class="row" style="justify-content:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
                   <button class="btn btn-primary btn-sm" id="btn-browse-empty-add" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
-                  <a class="btn btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
+                  <button class="btn btn-sm" id="btn-browse-try-creators" type="button" data-i18n="browseTryOriginals">Try Free Originals (No Setup) ↓</button>
+                  <a class="btn btn-ghost btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
                 </div>
               </div>
 
@@ -1597,27 +1612,39 @@
     </div>
   </div>
 
-  <!-- First-Run Welcome Onboarding Sheet -->
+  <!-- First-Run Welcome Onboarding Sheet (Casual-First 3-Intent Flow + Language Picker) -->
   <div class="backdrop backdrop-sheet" id="modal-onboarding" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
     <div class="modal onboarding-modal stack">
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="onboarding-body stack">
+        <div class="onboarding-top-row">
+          <select class="select onboarding-lang-select" id="select-onboarding-language" aria-label="Language">
+            <option value="en">EN · English</option>
+            <option value="id">ID · Indonesia</option>
+            <option value="zh-CN">简体 · 简体中文</option>
+            <option value="zh-TW">繁體 · 繁體中文</option>
+            <option value="ja">日本語</option>
+            <option value="ko">한국어</option>
+            <option value="ar">العربية</option>
+          </select>
+        </div>
+
         <div class="onboarding-hero">
           <img class="onboarding-brand" src="./icon.svg" alt="MSync" width="52" height="52" />
           <span class="tag-badge accent" data-i18n="onboardBadge">Read Anywhere · Auto-Sync</span>
           <h3 id="onboarding-title" data-i18n="onboardTitle">Welcome to MSync</h3>
-          <p class="onboarding-sub" data-i18n="onboardSub">Sign in to sync across Android, Web, and Desktop — or add your first reading source (repo, OPDS, WebDAV, RSS) to start reading right away.</p>
+          <p class="onboarding-sub" data-i18n="onboardSub">Choose how you'd like to start — you can change everything anytime.</p>
         </div>
 
         <div class="onboarding-actions stack">
-          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
-            Sign in with GLC Account
-          </button>
-          <button class="btn onboarding-btn-lg" id="btn-onboard-add-source" type="button" data-i18n="onboardAddSource">
+          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-add-source" type="button" data-i18n="onboardAddSource">
             + Add Your First Source
           </button>
-          <button class="btn btn-ghost onboarding-btn-lg" id="btn-onboard-skip" type="button" data-i18n="onboardSkip">
-            Continue without account
+          <button class="btn onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
+            Sign in with GLC Account
+          </button>
+          <button class="btn onboarding-btn-lg" id="btn-onboard-try-creators" type="button" data-i18n="onboardTryOriginals">
+            Read Free Originals (No Setup)
           </button>
         </div>
 
@@ -1626,7 +1653,8 @@
             Create free GLC Account ↗
           </a>
           <button class="link-btn" id="btn-onboard-tachibk" type="button" data-i18n="onboardMigrating">Moving from Mihon? Import backup</button>
-          <button class="link-btn" id="btn-onboard-byos" type="button" style="color:var(--ink-faint);" data-i18n="onboardCustomSync">Custom WebDAV / S3</button>
+          <button class="link-btn" id="btn-onboard-skip" type="button" style="color:var(--ink-muted);" data-i18n="onboardSkip">Skip for now</button>
+          <button class="link-btn" id="btn-onboard-byos" type="button" style="color:var(--ink-faint);" data-i18n="onboardCustomSync">Advanced: WebDAV / S3</button>
         </div>
       </div>
     </div>

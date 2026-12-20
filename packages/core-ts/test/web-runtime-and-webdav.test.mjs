@@ -887,6 +887,30 @@ test("i18n supports EN, ID, zh-CN, zh-TW, ja, ko, and ar with complete keys", as
   }
 });
 
+test("extractClipboardSourceUrl extracts clean HTTPS, OPDS, WebDAV, and deep-link source URLs", async () => {
+  const { extractClipboardSourceUrl } = await import("../../../apps/web/src/modules/runtime.mjs");
+  assert.equal(
+    extractClipboardSourceUrl("  https://example.org/repo/index.json  "),
+    "https://example.org/repo/index.json",
+  );
+  assert.equal(
+    extractClipboardSourceUrl("Try this feed: https://comics.example/opds/root.xml!"),
+    "https://comics.example/opds/root.xml",
+  );
+  assert.equal(
+    extractClipboardSourceUrl("tachiyomi://add-repo?url=https%3A%2F%2Fexample.org%2Findex.min.json"),
+    "https://example.org/index.min.json",
+  );
+  assert.equal(
+    extractClipboardSourceUrl("msync://add-repo?url=https%3A%2F%2Fexample.org%2Ffeed.xml"),
+    "https://example.org/feed.xml",
+  );
+  assert.equal(extractClipboardSourceUrl("javascript:alert(1)"), "");
+  assert.equal(extractClipboardSourceUrl("not a url at all"), "");
+  assert.equal(extractClipboardSourceUrl(""), "");
+});
+
+
 
 
 

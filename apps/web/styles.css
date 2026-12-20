@@ -3270,6 +3270,41 @@ body.reader-chrome-hidden .view-container {
   gap: 9px;
 }
 
+.onboarding-top-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin-bottom: -4px;
+}
+
+.onboarding-lang-select {
+  width: auto;
+  min-width: 128px;
+  height: 30px;
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.source-steps {
+  margin: 2px 0 0;
+  padding: 10px 14px 10px 30px;
+  border-radius: 10px;
+  background: var(--bg-soft, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.creators-highlight {
+  box-shadow: 0 0 0 2px var(--accent);
+  transition: box-shadow 0.35s ease;
+}
+
 .onboarding-btn-lg {
   width: 100%;
   padding: 12px 16px;

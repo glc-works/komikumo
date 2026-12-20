@@ -93,6 +93,34 @@ export function shouldGuideToAddSource({
   );
 }
 
+/**
+ * Extracts a safe reading-source URL from clipboard text (plain URL, URL embedded in a shared
+ * message, or a tachiyomi:// / msync:// add-repo deep link). Returns "" if no valid URL is found.
+ */
+export function extractClipboardSourceUrl(rawText) {
+  const text = String(rawText || "").trim();
+  if (!text) return "";
+  const match = text.match(/\b(?:https?|opds|webdav|tachiyomi|msync):\/\/[^\s<>"'`]+/i);
+  if (!match) return "";
+  const candidate = match[0].replace(/[),.;!?]+$/, "");
+  if (/^(?:tachiyomi|msync):\/\//i.test(candidate)) {
+    try {
+      const parsed = new URL(candidate);
+      const inner = parsed.searchParams.get("url");
+      if (inner && /^https?:\/\//i.test(inner.trim())) {
+        return inner.trim();
+      }
+    } catch {
+      return "";
+    }
+    return "";
+  }
+  if (/^(?:https?|opds|webdav):\/\//i.test(candidate)) {
+    return candidate;
+  }
+  return "";
+}
+
 export const APK_EXT_OPT_IN_KEY = "msync_apk_ext_opt_in_v1";
 
 export function isApkExtensionsSupported() {
