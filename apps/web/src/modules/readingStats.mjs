@@ -522,6 +522,6 @@ export function formatReadingWrappedText(stats, profileName = "") {
   if (Array.isArray(s.topAuthors) && s.topAuthors.length) {
     lines.push(`• Favorite authors: ${s.topAuthors.slice(0, 3).map((x) => x.author).join(", ")}`);
   }
-  lines.push("msync.glcode.id");
+  lines.push("komikumo.com");
   return lines.join("\n");
 }

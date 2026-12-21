@@ -56,6 +56,13 @@ import {
 } from "./modules/runtime.mjs";
 import { observeLazyCovers } from "./modules/coverLoader.mjs";
 import {
+  MIGRATION_DISMISS_KEY,
+  PRIMARY_WEB_ORIGIN,
+  buildMigrationSnapshot,
+  getOriginMigrationState,
+  restoreMigrationSnapshot,
+} from "./modules/domainMigration.mjs";
+import {
   createCanonicalLibraryController,
   getWorkProgressSummary,
   mergeWorksIntoPrimary,
@@ -803,6 +810,152 @@ function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
   banner.querySelector("[data-app-upd-skip]")?.addEventListener("click", () => {
     triggerHaptic("tick");
     setSkippedUpdateTag(info.latestTag);
+    banner.hidden = true;
+    banner.innerHTML = "";
+  });
+}
+
+function renderDomainMigrationBanner() {
+  const banner = $("home-domain-migration-banner");
+  if (!banner) return;
+  const dismissed = (() => {
+    try {
+      return window.sessionStorage?.getItem(MIGRATION_DISMISS_KEY) === "1";
+    } catch {
+      return false;
+    }
+  })();
+  const migration = getOriginMigrationState({
+    hostname: window.location?.hostname || "",
+    search: window.location?.search || "",
+    isNativeAndroid: isNativeAndroidRuntime(),
+    isNativeTauri: Boolean(window.__TAURI_INTERNALS__ || window.__TAURI__),
+    storage: window.localStorage,
+    dismissed,
+  });
+
+  if (migration.mode === "none") {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+
+  const isId = loadLanguage() === "id";
+  banner.hidden = false;
+
+  if (migration.mode === "import") {
+    banner.innerHTML = `
+      <div style="min-width:0; flex:1 1 220px;">
+        <div style="font-weight:700; font-size:13.5px;">${isId ? "Pulihkan data dari msync-app.glcode.id" : "Restore data from msync-app.glcode.id"}</div>
+        <div class="muted" style="font-size:12px; margin-top:2px;">${
+          isId
+            ? "Pilih file komikumo-migration-backup.json yang baru diunduh untuk memulihkan pustaka, progres baca, kategori, dan plugin lokalmu."
+            : "Select your downloaded komikumo-migration-backup.json file to restore your local library, progress, categories, and portable plugins."
+        }</div>
+      </div>
+      <div class="row" style="gap:6px; flex-shrink:0; flex-wrap:wrap;">
+        <input type="file" accept="application/json,.json" data-mig-file="1" hidden />
+        <button class="btn btn-primary btn-sm" type="button" data-mig-import-btn="1">${isId ? "Pilih File Migrasi" : "Choose Migration File"}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-mig-dismiss="1" aria-label="Dismiss">×</button>
+      </div>
+    `;
+    const fileInput = banner.querySelector("[data-mig-file]");
+    banner.querySelector("[data-mig-import-btn]")?.addEventListener("click", () => fileInput?.click());
+    fileInput?.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const { restoredKeys } = restoreMigrationSnapshot(text, window.localStorage);
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.searchParams.delete("migrate");
+        window.history.replaceState({}, "", cleanUrl.toString());
+        showToast(
+          isId
+            ? `Berhasil memulihkan ${restoredKeys} data lokal. Memuat ulang Komikumo…`
+            : `Restored ${restoredKeys} local items. Reloading Komikumo…`,
+        );
+        window.setTimeout(() => window.location.reload(), 650);
+      } catch (err) {
+        showToast(err?.message || "Failed to import migration snapshot.");
+      }
+    });
+    banner.querySelector("[data-mig-dismiss]")?.addEventListener("click", () => {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("migrate");
+      window.history.replaceState({}, "", cleanUrl.toString());
+      banner.hidden = true;
+      banner.innerHTML = "";
+    });
+    return;
+  }
+
+  const title = isId ? "Komikumo kini hadir di app.komikumo.com" : "Komikumo moved to app.komikumo.com";
+  const subtitle = migration.hasLocalData
+    ? isId
+      ? "Domain lama tetap aktif selama transisi. Ekspor snapshot lokalmu dulu (tanpa kehilangan data) atau sinkronkan via Cloud Sync lalu buka domain baru."
+      : "This legacy domain stays active during transition. Export your local snapshot (zero data loss) or sync via Cloud Sync before opening the new domain."
+    : isId
+      ? "Buka domain resmi baru app.komikumo.com untuk pengalaman Komikumo terbaru."
+      : "Switch to the new official domain app.komikumo.com for the latest Komikumo experience.";
+
+  banner.innerHTML = `
+    <div style="min-width:0; flex:1 1 220px;">
+      <div style="font-weight:700; font-size:13.5px;">${escapeHtml(title)}</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">${escapeHtml(subtitle)}</div>
+    </div>
+    <div class="row" style="gap:6px; flex-shrink:0; flex-wrap:wrap;">
+      ${
+        migration.hasLocalData
+          ? `<button class="btn btn-primary btn-sm" type="button" data-mig-export="1">${
+              isId ? "Ekspor & Buka app.komikumo.com" : "Export & Open app.komikumo.com"
+            }</button>`
+          : `<a class="btn btn-primary btn-sm" href="${PRIMARY_WEB_ORIGIN}/" rel="noopener">${
+              isId ? "Buka app.komikumo.com ↗" : "Open app.komikumo.com ↗"
+            }</a>`
+      }
+      ${
+        migration.hasCloudSync
+          ? `<a class="btn btn-sm" href="${PRIMARY_WEB_ORIGIN}/" rel="noopener">${
+              isId ? "Sudah Sync? Buka Domain Baru ↗" : "Synced? Open New Domain ↗"
+            }</a>`
+          : ""
+      }
+      <button class="btn btn-ghost btn-sm" type="button" data-mig-dismiss="1" aria-label="Dismiss">×</button>
+    </div>
+  `;
+
+  banner.querySelector("[data-mig-export]")?.addEventListener("click", () => {
+    try {
+      const snap = buildMigrationSnapshot(window.localStorage, window.location.origin);
+      const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "komikumo-migration-backup.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(
+        isId
+          ? "Snapshot lokal diunduh. Membuka app.komikumo.com…"
+          : "Local snapshot downloaded. Opening app.komikumo.com…",
+      );
+      window.setTimeout(() => {
+        window.open(`${PRIMARY_WEB_ORIGIN}/?migrate=1`, "_blank", "noopener");
+      }, 400);
+    } catch (err) {
+      showToast(err?.message || "Could not export migration snapshot.");
+    }
+  });
+
+  banner.querySelector("[data-mig-dismiss]")?.addEventListener("click", () => {
+    try {
+      window.sessionStorage?.setItem(MIGRATION_DISMISS_KEY, "1");
+    } catch {
+      // ignore storage restrictions
+    }
     banner.hidden = true;
     banner.innerHTML = "";
   });
@@ -3111,6 +3264,7 @@ async function boot() {
       void handleAppDeepLinkUrl(url);
     };
     await handleAppDeepLinkUrl(window.location.href);
+    renderDomainMigrationBanner();
 
     maybeShowFirstRunOnboarding();
     startLiveSyncPolling();

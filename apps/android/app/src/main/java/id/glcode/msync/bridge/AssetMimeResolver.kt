@@ -18,7 +18,8 @@ data class ResolvedAsset(
 object AssetMimeResolver {
     const val APP_HOST = "msync-app.glcode.id"
     const val APP_ORIGIN = "https://$APP_HOST/"
-    const val HUB_HOST = "msync.glcode.id"
+    const val HUB_HOST = "komikumo.com"
+    val HUB_HOSTS = setOf("komikumo.com", "msync.glcode.id")
 
     private val IN_APP_HOSTS = setOf(
         APP_HOST,
@@ -112,12 +113,12 @@ object AssetMimeResolver {
             }
         }
 
-        if (scheme == "https" && (host == HUB_HOST || host == APP_HOST)) {
+        if (scheme == "https" && (host in HUB_HOSTS || host == APP_HOST)) {
             if (host == APP_HOST) return trimmed
             val segments = path.split('/').filter { it.isNotBlank() }
             val first = segments.firstOrNull()?.lowercase().orEmpty()
             return when (first) {
-                "title", "titles", "series", "manga" -> {
+                "work", "works", "title", "titles", "series", "manga" -> {
                     val slug = segments.getOrNull(1)?.let {
                         runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it)
                     }.orEmpty().trim()

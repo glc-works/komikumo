@@ -225,6 +225,14 @@ class MsyncAndroidBridgeTest {
         ) shouldBe "https://msync-app.glcode.id/?openTitle=solo-leveling&q=solo+leveling"
 
         AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "https://komikumo.com/work/solo-leveling",
+        ) shouldBe "https://msync-app.glcode.id/?openTitle=solo-leveling&q=solo+leveling"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "https://komikumo.com/l/top-manhwa",
+        ) shouldBe "https://msync-app.glcode.id/?importList=top-manhwa"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
             "msync://sync",
         ) shouldBe "https://msync-app.glcode.id/?open=sync"
 

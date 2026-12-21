@@ -239,7 +239,7 @@ export function createLibraryView(ctx) {
         importBtn.textContent = "+ Follow / Import List…";
         importBtn.addEventListener("click", () => {
           const input = window.prompt(
-            "Paste a Komikumo List link (https://msync.glcode.id/l/...) or slug to follow & load:",
+            "Paste a Komikumo List link (https://komikumo.com/l/...) or slug to follow & load:",
             "",
           );
           if (input && input.trim()) {

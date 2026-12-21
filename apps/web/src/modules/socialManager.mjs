@@ -22,7 +22,7 @@ import {
   upsertFollowedListRecord,
 } from "./sharedLists.mjs";
 
-export const DEFAULT_MSYNC_CLOUD_API_URL = "https://msync-api.glcode.id";
+export const DEFAULT_MSYNC_CLOUD_API_URL = "https://api.komikumo.com";
 const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
 const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
 const FOLLOWED_LISTS_KEY = "msync.v1.followedLists";

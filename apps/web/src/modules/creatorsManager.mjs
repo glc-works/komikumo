@@ -5,8 +5,8 @@ import {
 } from "./runtime.mjs";
 import { buildCoverInnerHtml, observeLazyCovers } from "./coverLoader.mjs";
 
-export const DEFAULT_CREATORS_API_URL = "https://msync-api.glcode.id";
-export const CREATOR_STUDIO_URL = "https://msync.glcode.id/creators";
+export const DEFAULT_CREATORS_API_URL = "https://api.komikumo.com";
+export const CREATOR_STUDIO_URL = "https://komikumo.com/creators";
 
 export function resolveCreatorAssetUrl(rawUrl, apiBase = DEFAULT_CREATORS_API_URL) {
   const s = String(rawUrl || "").trim();

@@ -469,7 +469,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo Exp",
       ctaLabel: "Running Native App",
-      downloadUrl: "https://msync.glcode.id/download",
+      downloadUrl: "https://komikumo.com/download",
       note: "Native Android HTTP is active — no browser CORS limits apply.",
     };
   }
@@ -497,7 +497,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo & Komikumo Exp",
       ctaLabel: "Download for Android",
-      downloadUrl: "https://msync.glcode.id/download",
+      downloadUrl: "https://komikumo.com/download",
       note: "Choose Komikumo (full Mihon + APK extensions) or Komikumo Exp (CORS-free casual UI).",
     };
   }
@@ -509,7 +509,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: false,
       appName: "Komikumo for Desktop & Android",
       ctaLabel: "See Apps for Desktop & Android",
-      downloadUrl: "https://msync.glcode.id/download",
+      downloadUrl: "https://komikumo.com/download",
       note: "Safari on iOS blocks some third-party manga sites. Add Komikumo to Home Screen for offline CBZ & synced tracking, or read unrestricted on Desktop / Android.",
     };
   }
@@ -556,7 +556,7 @@ export function detectDeviceDownloadRecommendation({
     hasNativeApp: true,
     appName: "Komikumo App",
     ctaLabel: "Download Komikumo App",
-    downloadUrl: "https://msync.glcode.id/download",
+    downloadUrl: "https://komikumo.com/download",
     note: "Install the native Komikumo app for Android, Windows, macOS, or Linux to bypass browser CORS limits.",
   };
 }

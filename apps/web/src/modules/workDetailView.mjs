@@ -185,7 +185,7 @@ export function createWorkDetailView(ctx) {
           const needsMihonSync = rec.os === "android" || rec.isNativeApp;
           nativeCta.hidden = supportsApk;
           nativeCta.textContent = needsMihonSync ? "Get Komikumo" : rec.ctaLabel;
-          nativeCta.href = needsMihonSync ? "https://msync.glcode.id/download" : rec.downloadUrl;
+          nativeCta.href = needsMihonSync ? "https://komikumo.com/download" : rec.downloadUrl;
         }
         const findWebBtn = $("btn-detail-find-web");
         if (findWebBtn) {

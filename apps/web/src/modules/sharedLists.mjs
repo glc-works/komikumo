@@ -8,7 +8,7 @@
  *   works without touching their installed source bindings or reading progress).
  */
 
-export const DEFAULT_HUB_ORIGIN = "https://msync.glcode.id";
+export const DEFAULT_HUB_ORIGIN = "https://komikumo.com";
 
 export function isPrivateOrNsfwProfile(profile) {
   return Boolean(

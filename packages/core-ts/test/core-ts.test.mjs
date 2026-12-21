@@ -1271,7 +1271,7 @@ test("creatorsManager builds msync_creator work bindings and resolves media URLs
   });
   assert.equal(work.workId, "wrk_999");
   assert.equal(work.author, "@komikus_id");
-  assert.equal(work.coverUrl, "https://msync-api.glcode.id/v1/creators/media/ast_123");
+  assert.equal(work.coverUrl, "https://api.komikumo.com/v1/creators/media/ast_123");
   const binding = getOnlineProviderBinding(work);
   assert.equal(binding?.provider, "msync_creator");
   assert.equal(binding?.slug, "pendekar-langit-12ab");
