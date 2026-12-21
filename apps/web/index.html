@@ -396,18 +396,18 @@
               <div class="panel stack" id="creators-shelf-panel" style="gap:12px;">
                 <div class="row-between" style="gap:10px; flex-wrap:wrap;">
                   <div>
-                    <h2 style="font-size:17px; margin:0;">MSync Creators (Originals)</h2>
-                    <p class="muted" style="margin:2px 0 0; font-size:12.5px;">Original comics published directly by creators with GLC ID — read instantly with 1 tap, zero plugins required.</p>
+                    <h2 style="font-size:17px; margin:0;" data-i18n="creatorsTitle">MSync Creators (Originals)</h2>
+                    <p class="muted" style="margin:2px 0 0; font-size:12.5px;" data-i18n="creatorsSub">Original comics published directly by creators with GLC ID — read instantly with 1 tap, zero plugins required.</p>
                   </div>
-                  <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/creators" target="_blank" rel="noopener">+ Publish Your Comic ↗</a>
+                  <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/creators" target="_blank" rel="noopener" data-i18n="creatorsPublishBtn">+ Publish Your Comic ↗</a>
                 </div>
                 <div class="row" style="gap:8px; flex-wrap:wrap;">
                   <div class="mini-seg" role="group" aria-label="Creators sort">
-                    <button class="mini-seg-btn" type="button" data-creators-sort="latest" aria-pressed="true">Latest</button>
-                    <button class="mini-seg-btn" type="button" data-creators-sort="popular" aria-pressed="false">Popular</button>
+                    <button class="mini-seg-btn" type="button" data-creators-sort="latest" aria-pressed="true" data-i18n="browseLatest">Latest</button>
+                    <button class="mini-seg-btn" type="button" data-creators-sort="popular" aria-pressed="false" data-i18n="browsePopular">Popular</button>
                   </div>
-                  <input class="input" id="creators-search-input" placeholder="Search original comics or @creator…" style="flex:1 1 180px;" />
-                  <button class="btn btn-sm" id="btn-creators-search" type="button">Search</button>
+                  <input class="input" id="creators-search-input" placeholder="Search original comics or @creator…" data-i18n-placeholder="creatorsSearchPlaceholder" style="flex:1 1 180px;" />
+                  <button class="btn btn-sm" id="btn-creators-search" type="button" data-i18n="browseSearchBtn">Search</button>
                   <button class="btn btn-sm btn-ghost" id="btn-creators-refresh" type="button">↻</button>
                 </div>
                 <div id="creators-feed-status" class="muted" style="font-size:12.5px;" hidden></div>
@@ -430,7 +430,7 @@
                     <button class="mini-seg-btn" type="button" data-plugin-feed="popular" aria-pressed="true" data-i18n="browsePopular">Popular</button>
                     <button class="mini-seg-btn" type="button" data-plugin-feed="latest" aria-pressed="false" data-i18n="browseLatest">Latest</button>
                   </div>
-                  <input class="input" id="plugin-search-query" placeholder="Search in this source…" style="flex:1 1 180px;" />
+                  <input class="input" id="plugin-search-query" placeholder="Search in this source…" data-i18n-placeholder="browseSearchSourcePlaceholder" style="flex:1 1 180px;" />
                   <button class="btn btn-primary btn-sm" id="btn-plugin-search" type="button" data-i18n="browseSearchBtn">Search</button>
                 </div>
                 <div id="plugin-error" style="color:var(--accent); font-size:13px;" hidden></div>
@@ -499,20 +499,20 @@
 
               <!-- Advanced Power-User Settings (folded by default so normal users never see server/relay complexity) -->
               <details class="advanced-tools" id="browse-advanced-details">
-                <summary>Advanced: Self-Hosted Server (Suwayomi / Komga) &amp; Browser CORS Relay</summary>
+                <summary data-i18n="browseAdvancedServerSummary">Advanced: Self-Hosted Server (Suwayomi / Komga) &amp; Browser CORS Relay</summary>
                 <div class="stack" style="margin-top:12px; gap:14px;">
                   <!-- Self-Hosted Server Quick Browse -->
                   <div class="panel stack">
                     <div class="row-between">
                       <div>
-                        <h2 style="font-size:16px; margin:0;">Self-Hosted Server &amp; Feeds</h2>
+                        <h2 style="font-size:16px; margin:0;" data-i18n="browseServerTitle">Self-Hosted Server &amp; Feeds</h2>
                         <span class="muted" id="browse-server-status" style="font-size:12.5px;">Suwayomi / Komga / OPDS / RSS / WebDAV</span>
                       </div>
-                      <button class="btn btn-ghost btn-sm" id="btn-browse-edit-server" type="button">Configure</button>
+                      <button class="btn btn-ghost btn-sm" id="btn-browse-edit-server" type="button" data-i18n="browseServerConfigure">Configure</button>
                     </div>
                     <div class="row">
-                      <input class="input" id="prov-query" placeholder="Browse connected server, OPDS, RSS, or WebDAV…" style="flex:1 1 220px;" />
-                      <button class="btn btn-sm" id="btn-prov-search" type="button">Browse</button>
+                      <input class="input" id="prov-query" placeholder="Browse connected server, OPDS, RSS, or WebDAV…" data-i18n-placeholder="browseServerPlaceholder" style="flex:1 1 220px;" />
+                      <button class="btn btn-sm" id="btn-prov-search" type="button" data-i18n="browseServerBrowseBtn">Browse</button>
                     </div>
                     <div id="prov-error" style="color:var(--accent); font-size:13px;" hidden></div>
                   </div>
@@ -521,8 +521,8 @@
                   <div class="panel stack" id="drawer-server-setup">
                     <div class="row-between">
                       <div>
-                        <h2 style="font-size:16px;">Server &amp; Relay Configuration</h2>
-                        <p class="muted" style="margin-bottom:0; font-size:12.5px;">Optional for power users. Desktop &amp; Android apps connect natively without any server or relay.</p>
+                        <h2 style="font-size:16px;" data-i18n="browseServerConfigTitle">Server &amp; Relay Configuration</h2>
+                        <p class="muted" style="margin-bottom:0; font-size:12.5px;" data-i18n="browseServerConfigSub">Optional for power users. Desktop &amp; Android apps connect natively without any server or relay.</p>
                       </div>
                       <button class="btn btn-ghost btn-sm" id="btn-close-server-setup" type="button">Hide</button>
                     </div>
