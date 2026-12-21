@@ -1,17 +1,41 @@
 {
-  "name": "MSync — Manga, Manhwa & Manhua Reader & Sync",
-  "short_name": "MSync",
+  "name": "Komikumo",
+  "short_name": "Komikumo",
   "description": "Local-first multi-profile Manga, Manhwa & Manhua reader (CBZ, PDF, OPDS, WebDAV, RSS) with zero-server Sync v1 powered by Rust WebAssembly.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0f1116",
-  "theme_color": "#0f1116",
+  "background_color": "#202124",
+  "theme_color": "#202124",
   "icons": [
     {
-      "src": "./icon.svg",
+      "src": "./favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

@@ -83,9 +83,9 @@ import { saveSavedSearch, saveSourceGroup } from "./modules/searchGroups.mjs";
 const initialStartTab = loadStartTab();
 
 const VALID_THEMES = {
-  charcoal: { meta: "#0f1116", light: false },
+  charcoal: { meta: "#202124", light: false },
   amoled: { meta: "#000000", light: false },
-  paper: { meta: "#f5f6f8", light: true },
+  paper: { meta: "#FFF8E8", light: true },
   catppuccin: { meta: "#1e1e2e", light: false },
   nord: { meta: "#2e3440", light: false },
   tokyonight: { meta: "#1a1b26", light: false },
@@ -268,7 +268,7 @@ function getLocalizedViewTitle(viewId) {
     browse: "navBrowse",
     search: "navSearch",
   };
-  return keyMap[viewId] ? t(keyMap[viewId], lang) : VIEW_TITLES[viewId] || "MSync";
+  return keyMap[viewId] ? t(keyMap[viewId], lang) : VIEW_TITLES[viewId] || "Komikumo";
 }
 
 function applyLanguage(lang) {
@@ -688,7 +688,7 @@ function showNativeNotification(channel, id, title, body) {
       window.__MSYNC_ANDROID_BRIDGE__.showNotification(
         String(channel || "updates"),
         Number(id) || 2001,
-        String(title || "MSync"),
+        String(title || "Komikumo"),
         String(body || ""),
       );
       return true;
@@ -788,7 +788,7 @@ function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
   banner.hidden = false;
   banner.innerHTML = `
     <div style="min-width:0; flex:1 1 200px;">
-      <div style="font-weight:700; font-size:13.5px;">MSync ${escapeHtml(info.latestVersion ? `v${info.latestVersion}` : info.latestTag)} is available</div>
+      <div style="font-weight:700; font-size:13.5px;">Komikumo ${escapeHtml(info.latestVersion ? `v${info.latestVersion}` : info.latestTag)} is available</div>
       <div class="muted" style="font-size:12px; margin-top:2px;">Installed v${escapeHtml(info.currentVersion || "")}${sizeHint ? ` · ${escapeHtml(sizeHint)}` : ""} · Tap to see what's new &amp; update</div>
     </div>
     <div class="row" style="gap:6px; flex-shrink:0;">
@@ -813,7 +813,7 @@ function openAppUpdateSheet(info = pendingUpdateInfo) {
   if (!modal || !info) return;
   const verLabel = info.latestVersion ? `v${info.latestVersion}` : info.latestTag || "New Version";
   const sizeHint = formatBytesMb(info.assetSizeBytes);
-  if ($("app-update-title")) $("app-update-title").textContent = `MSync ${verLabel} Available`;
+  if ($("app-update-title")) $("app-update-title").textContent = `Komikumo ${verLabel} Available`;
   if ($("app-update-subtitle")) {
     $("app-update-subtitle").textContent = `Current: v${info.currentVersion || ""}${sizeHint ? ` · Download size: ${sizeHint}` : ""}`;
   }
@@ -877,7 +877,7 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
         } else if (phase === "permission_required") {
           appUpdateDownloading = false;
           triggerHaptic("threshold");
-          showToast(msg || "Allow MSync to install updates in Settings, then tap Download & Install again.");
+          showToast(msg || "Allow Komikumo to install updates in Settings, then tap Download & Install again.");
           if (installBtn) {
             installBtn.disabled = false;
             installBtn.textContent = "Download & Install";
@@ -904,10 +904,10 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
 function checkNativeAppUpdate({ silent = false } = {}) {
   try {
     if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
-      if (!silent) showToast("App update checker is available in MSync Exp.");
+      if (!silent) showToast("App update checker is available in Komikumo Exp.");
       return;
     }
-    if (!silent) showToast("Checking for MSync Exp updates…");
+    if (!silent) showToast("Checking for Komikumo Exp updates…");
     window.__MSYNC_ANDROID_UPDATE_RESULT__ = (jsonStr) => {
       try {
         const res = JSON.parse(jsonStr);
@@ -933,7 +933,7 @@ function checkNativeAppUpdate({ silent = false } = {}) {
             badge.className = "tag-badge";
             badge.hidden = false;
           }
-          if (!silent) showToast(`MSync Exp v${res?.currentVersion || ""} is up to date`);
+          if (!silent) showToast(`Komikumo Exp v${res?.currentVersion || ""} is up to date`);
         }
       } catch {
         if (!silent) showToast("Could not check for app updates right now.");
@@ -1165,7 +1165,7 @@ function bindEvents() {
   $("biometric-lock-toggle")?.addEventListener("change", async (ev) => {
     const wantsEnable = Boolean(ev.target.checked);
     if (wantsEnable) {
-      const res = await requestAndroidBiometricAuth("Enable Biometric Lock", "Verify to lock MSync with biometrics");
+      const res = await requestAndroidBiometricAuth("Enable Biometric Lock", "Verify to lock Komikumo with biometrics");
       if (!res.ok) {
         ev.target.checked = false;
         showToast(res.message || "Biometric verification cancelled");
@@ -1177,7 +1177,7 @@ function bindEvents() {
   });
 
   $("btn-pin-biometric")?.addEventListener("click", async () => {
-    const res = await requestAndroidBiometricAuth("Unlock MSync Exp", "Use fingerprint, face, or device PIN");
+    const res = await requestAndroidBiometricAuth("Unlock Komikumo Exp", "Use fingerprint, face, or device PIN");
     if (res.ok) {
       $("modal-pin")?.classList.remove("open");
       document.body.classList.remove("privacy-shield");
@@ -2099,7 +2099,7 @@ function bindEvents() {
   });
   $("btn-dismiss-curtain")?.addEventListener("click", async () => {
     if (loadBiometricLockEnabled() && isAndroidBiometricAvailable()) {
-      const res = await requestAndroidBiometricAuth("Unlock MSync Exp", "Verify your identity to resume");
+      const res = await requestAndroidBiometricAuth("Unlock Komikumo Exp", "Verify your identity to resume");
       if (!res.ok) {
         showToast(res.message || "Authentication required");
         return;
@@ -3008,7 +3008,7 @@ async function boot() {
     if ($("btn-pin-biometric")) $("btn-pin-biometric").hidden = false;
     if (loadBiometricLockEnabled()) {
       document.body.classList.add("privacy-shield");
-      requestAndroidBiometricAuth("Unlock MSync Exp", "Use fingerprint, face, or device PIN").then((res) => {
+      requestAndroidBiometricAuth("Unlock Komikumo Exp", "Use fingerprint, face, or device PIN").then((res) => {
         if (res.ok) document.body.classList.remove("privacy-shield");
       });
     }

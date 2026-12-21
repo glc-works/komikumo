@@ -165,7 +165,7 @@ export function createWorkDetailView(ctx) {
           if (supportsApk) {
             noticeText.textContent = `This title uses Mihon source #${androidApkBinding.sourceId}. Install the matching APK extension in 1 click, or migrate it to a Non-APK Portable Plugin.`;
           } else if (rec.os === "android") {
-            noticeText.textContent = `This title uses Mihon source #${androidApkBinding.sourceId}. Migrate to a Non-APK Portable Plugin right here, or read in MSync Exp Full.`;
+            noticeText.textContent = `This title uses Mihon source #${androidApkBinding.sourceId}. Migrate to a Non-APK Portable Plugin right here, or read in Komikumo Exp Full.`;
           } else if (rec.os === "ios") {
             noticeText.textContent = `This title uses Android extension #${androidApkBinding.sourceId}, which Safari on iOS cannot run directly. Migrate to a Non-APK Portable Plugin or read on Android.`;
           } else {
@@ -184,7 +184,7 @@ export function createWorkDetailView(ctx) {
         if (nativeCta) {
           const needsMihonSync = rec.os === "android" || rec.isNativeApp;
           nativeCta.hidden = supportsApk;
-          nativeCta.textContent = needsMihonSync ? "Get MSync" : rec.ctaLabel;
+          nativeCta.textContent = needsMihonSync ? "Get Komikumo" : rec.ctaLabel;
           nativeCta.href = needsMihonSync ? "https://msync.glcode.id/download" : rec.downloadUrl;
         }
         const findWebBtn = $("btn-detail-find-web");

@@ -1030,12 +1030,16 @@ test("detectDeviceDownloadRecommendation recognizes native Android runtime and a
   });
   assert.equal(nativeAndroid.os, "android");
   assert.equal(nativeAndroid.isNativeApp, true);
-  assert.equal(nativeAndroid.appName, "MSync Exp");
+  assert.equal(nativeAndroid.appName, "Komikumo Exp");
 
   const outDir = join(tmpdir(), `msync-android-assets-test-${Date.now()}`);
   try {
     assembleAndroidAssets(outDir);
     assert.equal(existsSync(join(outDir, "index.html")), true);
+    assert.equal(existsSync(join(outDir, "favicon.svg")), true);
+    assert.equal(existsSync(join(outDir, "brand/komikumo-latin-horizontal-reverse.svg")), true);
+    assert.equal(existsSync(join(outDir, "brand/kumo-wave.svg")), true);
+    assert.equal(existsSync(join(outDir, "brand/kumo-reading.svg")), true);
     assert.equal(existsSync(join(outDir, "src/app.mjs")), true);
     assert.equal(existsSync(join(outDir, "wasm/msync_wasm_bg.wasm")), true);
     assert.equal(existsSync(join(outDir, "packages/core-ts/src/index.mjs")), true);

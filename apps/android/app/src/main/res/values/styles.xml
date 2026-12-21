@@ -2,7 +2,7 @@
 <resources>
     <style name="Theme.MSync.Splash" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_msync_fg</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/komikumo_adaptive_foreground</item>
         <item name="postSplashScreenTheme">@android:style/Theme.Material.NoActionBar</item>
     </style>
 </resources>

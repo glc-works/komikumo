@@ -490,8 +490,8 @@ export function computeReadingStats(works = [], progressMap = {}, nowMs = Date.n
 export function formatReadingWrappedText(stats, profileName = "") {
   const s = stats || computeReadingStats([], {});
   const header = profileName
-    ? `📚 Reading Wrapped · MSync (${profileName})`
-    : "📚 Reading Wrapped · MSync";
+    ? `📚 Reading Wrapped · Komikumo (${profileName})`
+    : "📚 Reading Wrapped · Komikumo";
   const lines = [
     header,
     `• Library: ${s.totalWorks} titles (${s.readingCount} reading · ${s.completedCount} completed · ${s.unreadCount} unread)`,

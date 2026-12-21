@@ -722,7 +722,7 @@ export function createPluginsManager(ctx) {
     loadBtn.disabled = true;
     statusEl.textContent =
       type === "msync_creator"
-        ? `Fetching chapters from MSync Creators…`
+        ? `Fetching chapters from Komikumo Creators…`
         : type === "android_apk"
           ? `Fetching chapters via APK extension ${binding.sourceName || `#${binding.sourceId}`}…`
           : type === "msync_plugin"
@@ -735,7 +735,7 @@ export function createPluginsManager(ctx) {
       let chapters = [];
       if (type === "msync_creator") {
         const slugOrId = binding.slug || binding.seriesId || binding.mangaId || binding.url;
-        if (!slugOrId) throw new Error("Missing series slug/id on MSync Creator binding.");
+        if (!slugOrId) throw new Error("Missing series slug/id on Komikumo Creator binding.");
         chapters = await ctx.creators.fetchCreatorChapters(slugOrId, binding.baseUrl || baseUrl);
       } else if (type === "android_apk") {
         const mangaUrl = binding.mangaId || binding.url;
@@ -805,7 +805,7 @@ export function createPluginsManager(ctx) {
         statusEl.textContent = "Source returned 0 chapters.";
         return;
       }
-      statusEl.textContent = `${chapters.length} chapter(s) available — click Read to stream directly in MSync Reader.`;
+      statusEl.textContent = `${chapters.length} chapter(s) available — click Read to stream directly in Komikumo Reader.`;
       if (type !== "msync_creator") {
         ctx.social?.syncCloudChapters?.(work, chapters).catch(() => {});
       }
@@ -2460,7 +2460,7 @@ export function createPluginsManager(ctx) {
         const sentNative = ctx.showNativeNotification?.(
           "updates",
           2001,
-          "MSync · New Chapters Available",
+          "Komikumo · New Chapters Available",
           body,
         );
         if (
@@ -2469,7 +2469,7 @@ export function createPluginsManager(ctx) {
           Notification.permission === "granted"
         ) {
           try {
-            new Notification("MSync · New Chapters Available", {
+            new Notification("Komikumo · New Chapters Available", {
               body,
               icon: "./icon.svg",
             });

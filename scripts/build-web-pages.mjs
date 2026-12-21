@@ -55,6 +55,13 @@ export function buildWebPages(outDir = DIST_DIR) {
     "manifest.webmanifest",
     "sw.js",
     "privacy.html",
+    "favicon.svg",
+    "icon-192.png",
+    "brand/komikumo-latin-horizontal-primary.svg",
+    "brand/komikumo-latin-horizontal-reverse.svg",
+    "brand/komikumo-mark-primary.svg",
+    "brand/kumo-wave.svg",
+    "brand/kumo-reading.svg",
     "src/app.mjs",
     "wasm/msync_wasm.js",
     "wasm/msync_wasm_bg.wasm",
@@ -70,5 +77,5 @@ export function buildWebPages(outDir = DIST_DIR) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = buildWebPages();
-  console.log(`Assembled MSync Web PWA bundle at ${out}`);
+  console.log(`Assembled Komikumo Web PWA bundle at ${out}`);
 }

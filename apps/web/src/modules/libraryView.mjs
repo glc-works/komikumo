@@ -239,7 +239,7 @@ export function createLibraryView(ctx) {
         importBtn.textContent = "+ Follow / Import List…";
         importBtn.addEventListener("click", () => {
           const input = window.prompt(
-            "Paste an MSync List link (https://msync.glcode.id/l/...) or slug to follow & load:",
+            "Paste a Komikumo List link (https://msync.glcode.id/l/...) or slug to follow & load:",
             "",
           );
           if (input && input.trim()) {
@@ -453,7 +453,7 @@ export function createLibraryView(ctx) {
       const coverHtml = buildCoverInnerHtml({
         coverUrl: safeCoverUrl,
         title: work.canonicalTitle,
-        kicker: (work.canonicalTags || [])[0] || "MSync",
+        kicker: (work.canonicalTags || [])[0] || "Komikumo",
         footer: `${bindingsCount} ${bindingsCount === 1 ? "source" : "sources"}`,
       });
       const topBadge =

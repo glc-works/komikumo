@@ -1366,7 +1366,7 @@ export function createSocialManager(ctx) {
     const visibility =
       normVis === "public" || normVis === "private" || normVis === "unlisted" ? normVis : "unlisted";
 
-    showToast(`Syncing "${cleanName}" to MSync Lists…`);
+    showToast(`Syncing "${cleanName}" to Komikumo Lists…`);
 
     // Resolve any titles in this category that do not yet have a canonical cloudWorkId
     const currentWorks = peekProfileLibrary(profile.profileId);
@@ -1420,7 +1420,7 @@ export function createSocialManager(ctx) {
   async function importSharedList(rawSlugOrUrl, { follow = true } = {}) {
     const slug = parseSharedListSlug(rawSlugOrUrl);
     if (!slug) {
-      showToast("Invalid MSync List link or slug.");
+      showToast("Invalid Komikumo List link or slug.");
       return null;
     }
     const profile = getActiveProfile?.();

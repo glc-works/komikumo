@@ -95,15 +95,15 @@ export function shouldGuideToAddSource({
 
 /**
  * Extracts a safe reading-source URL from clipboard text (plain URL, URL embedded in a shared
- * message, or a tachiyomi:// / msync:// add-repo deep link). Returns "" if no valid URL is found.
+ * message, or a tachiyomi:// / msync:// / komikumo:// add-repo deep link). Returns "" if no valid URL is found.
  */
 export function extractClipboardSourceUrl(rawText) {
   const text = String(rawText || "").trim();
   if (!text) return "";
-  const match = text.match(/\b(?:https?|opds|webdav|tachiyomi|msync):\/\/[^\s<>"'`]+/i);
+  const match = text.match(/\b(?:https?|opds|webdav|tachiyomi|msync|komikumo):\/\/[^\s<>"'`]+/i);
   if (!match) return "";
   const candidate = match[0].replace(/[),.;!?]+$/, "");
-  if (/^(?:tachiyomi|msync):\/\//i.test(candidate)) {
+  if (/^(?:tachiyomi|msync|komikumo):\/\//i.test(candidate)) {
     try {
       const parsed = new URL(candidate);
       const inner = parsed.searchParams.get("url");
@@ -231,7 +231,7 @@ function ensureAndroidExtCallback() {
 
 export function invokeAndroidApkExt(action, payload = {}, timeoutMs = 60000) {
   if (!isApkExtensionsSupported()) {
-    return Promise.reject(new Error("APK extensions are only available in MSync Exp Full APK."));
+    return Promise.reject(new Error("APK extensions are only available in Komikumo Exp Full APK."));
   }
   ensureAndroidExtCallback();
   const reqId = `ax_${++androidExtSeq}_${Date.now().toString(36)}`;
@@ -265,7 +265,7 @@ export function isAndroidCloudflareSolverSupported() {
 
 export function openAndroidCloudflareSolver(url) {
   if (!isAndroidCloudflareSolverSupported()) {
-    return Promise.reject(new Error("Interactive Cloudflare WebView solver is available in MSync Exp."));
+    return Promise.reject(new Error("Interactive Cloudflare WebView solver is available in Komikumo Exp."));
   }
   if (typeof window.__MSYNC_ANDROID_CF_RESOLVE__ !== "function") {
     window.__MSYNC_ANDROID_CF_RESOLVE__ = (reqId, ok, message) => {
@@ -467,7 +467,7 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Android",
       isNativeApp: true,
       hasNativeApp: true,
-      appName: "MSync Exp",
+      appName: "Komikumo Exp",
       ctaLabel: "Running Native App",
       downloadUrl: "https://msync.glcode.id/download",
       note: "Native Android HTTP is active — no browser CORS limits apply.",
@@ -479,7 +479,7 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Desktop",
       isNativeApp: true,
       hasNativeApp: true,
-      appName: "MSync Desktop",
+      appName: "Komikumo Desktop",
       ctaLabel: "Running Native App",
       downloadUrl: "https://github.com/glc-works/msync/releases/latest",
       note: "Native HTTP is active — no browser CORS limits apply.",
@@ -495,10 +495,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Android",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "MSync & MSync Exp",
+      appName: "Komikumo & Komikumo Exp",
       ctaLabel: "Download for Android",
       downloadUrl: "https://msync.glcode.id/download",
-      note: "Choose MSync (full Mihon + APK extensions) or MSync Exp (CORS-free casual UI).",
+      note: "Choose Komikumo (full Mihon + APK extensions) or Komikumo Exp (CORS-free casual UI).",
     };
   }
   if (ua.includes("iphone") || ua.includes("ipad") || ua.includes("ipod") || isIpadDesktopUa) {
@@ -507,10 +507,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "iOS / iPadOS",
       isNativeApp: false,
       hasNativeApp: false,
-      appName: "MSync for Desktop & Android",
+      appName: "Komikumo for Desktop & Android",
       ctaLabel: "See Apps for Desktop & Android",
       downloadUrl: "https://msync.glcode.id/download",
-      note: "Safari on iOS blocks some third-party manga sites. Add MSync to Home Screen for offline CBZ & synced tracking, or read unrestricted on Desktop / Android.",
+      note: "Safari on iOS blocks some third-party manga sites. Add Komikumo to Home Screen for offline CBZ & synced tracking, or read unrestricted on Desktop / Android.",
     };
   }
   if (ua.includes("windows") || plat.includes("win")) {
@@ -519,10 +519,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Windows",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "MSync Desktop for Windows",
+      appName: "Komikumo Desktop for Windows",
       ctaLabel: "Download for Windows",
       downloadUrl: "https://github.com/glc-works/msync/releases/latest",
-      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+      note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
   if (ua.includes("mac os") || ua.includes("macintosh") || plat.includes("mac")) {
@@ -531,10 +531,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "macOS",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "MSync Desktop for macOS",
+      appName: "Komikumo Desktop for macOS",
       ctaLabel: "Download for macOS",
       downloadUrl: "https://github.com/glc-works/msync/releases/latest",
-      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+      note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
   if (ua.includes("linux") || plat.includes("linux") || ua.includes("x11")) {
@@ -543,10 +543,10 @@ export function detectDeviceDownloadRecommendation({
       osLabel: "Linux",
       isNativeApp: false,
       hasNativeApp: true,
-      appName: "MSync Desktop for Linux",
+      appName: "Komikumo Desktop for Linux",
       ctaLabel: "Download for Linux",
       downloadUrl: "https://github.com/glc-works/msync/releases/latest",
-      note: "MSync Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
+      note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
   return {
@@ -554,10 +554,10 @@ export function detectDeviceDownloadRecommendation({
     osLabel: "your device",
     isNativeApp: false,
     hasNativeApp: true,
-    appName: "MSync App",
-    ctaLabel: "Download MSync App",
+    appName: "Komikumo App",
+    ctaLabel: "Download Komikumo App",
     downloadUrl: "https://msync.glcode.id/download",
-    note: "Install the native MSync app for Android, Windows, macOS, or Linux to bypass browser CORS limits.",
+    note: "Install the native Komikumo app for Android, Windows, macOS, or Linux to bypass browser CORS limits.",
   };
 }
 
@@ -606,10 +606,10 @@ if (typeof window !== "undefined") {
   };
 }
 
-export function requestAndroidBiometricAuth(title = "Unlock MSync Exp", subtitle = "Confirm your identity to continue") {
+export function requestAndroidBiometricAuth(title = "Unlock Komikumo Exp", subtitle = "Confirm your identity to continue") {
   const b = getAndroidBridge();
   if (!b || typeof b.authenticateBiometric !== "function") {
-    return Promise.resolve({ ok: false, message: "Biometric lock is only available on MSync Exp." });
+    return Promise.resolve({ ok: false, message: "Biometric lock is only available on Komikumo Exp." });
   }
   return new Promise((resolve) => {
     const reqId = `bio_${++biometricReqSeq}_${Date.now().toString(36)}`;

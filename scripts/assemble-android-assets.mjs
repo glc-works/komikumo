@@ -22,5 +22,5 @@ export function assembleAndroidAssets(outDir = ANDROID_ASSETS_DIR) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = assembleAndroidAssets();
-  console.log(`Assembled MSync Exp assets at ${out}`);
+  console.log(`Assembled Komikumo Exp assets at ${out}`);
 }

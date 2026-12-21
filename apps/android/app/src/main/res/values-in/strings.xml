@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MSync Exp</string>
+    <string name="app_name">Komikumo Exp</string>
     <string name="export_saved_toast">File backup tersimpan</string>
     <string name="notif_channel_updates">Update Chapter</string>
     <string name="notif_channel_downloads">Unduhan Chapter</string>
     <string name="notif_channel_sync">Sinkronisasi &amp; Update Aplikasi</string>
     <string name="notif_downloading_fallback">Mengunduh chapter…</string>
-    <string name="notif_app_update_title">MSync Exp %1$s tersedia</string>
+    <string name="notif_app_update_title">Komikumo Exp %1$s tersedia</string>
     <string name="notif_app_update_body">Buka Akun → Cek Update Aplikasi untuk upgrade dari v%1$s.</string>
 </resources>

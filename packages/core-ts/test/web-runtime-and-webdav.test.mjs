@@ -905,6 +905,10 @@ test("extractClipboardSourceUrl extracts clean HTTPS, OPDS, WebDAV, and deep-lin
     extractClipboardSourceUrl("msync://add-repo?url=https%3A%2F%2Fexample.org%2Ffeed.xml"),
     "https://example.org/feed.xml",
   );
+  assert.equal(
+    extractClipboardSourceUrl("komikumo://add-repo?url=https%3A%2F%2Fexample.org%2Fkomikumo.json"),
+    "https://example.org/komikumo.json",
+  );
   assert.equal(extractClipboardSourceUrl("javascript:alert(1)"), "");
   assert.equal(extractClipboardSourceUrl("not a url at all"), "");
   assert.equal(extractClipboardSourceUrl(""), "");

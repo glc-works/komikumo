@@ -835,7 +835,7 @@ class MainActivity : ComponentActivity() {
                 if (isDestroyed || isFinishing) return@runOnUiThread
                 showBiometricPrompt(
                     reqId = reqId,
-                    title = title.ifBlank { "Unlock MSync Exp" },
+                    title = title.ifBlank { "Unlock Komikumo Exp" },
                     subtitle = subtitle.ifBlank { "Confirm your identity to continue" },
                 )
             }

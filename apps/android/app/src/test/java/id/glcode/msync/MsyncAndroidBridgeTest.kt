@@ -210,9 +210,13 @@ class MsyncAndroidBridgeTest {
     }
 
     @Test
-    fun `AssetMimeResolver resolves msync custom scheme and msync glcode id App Links safely`() {
+    fun `AssetMimeResolver resolves msync and komikumo custom schemes and msync glcode id App Links safely`() {
         AssetMimeResolver.resolveDeepLinkToAppUrl(
             "msync://add-repo?url=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef",
+        ) shouldBe "https://msync-app.glcode.id/?addRepo=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "komikumo://add-repo?url=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef",
         ) shouldBe "https://msync-app.glcode.id/?addRepo=https%3A%2F%2Fplugins.example.com%2Findex.json&key=deadbeef"
 
         AssetMimeResolver.resolveDeepLinkToAppUrl(
@@ -221,6 +225,10 @@ class MsyncAndroidBridgeTest {
 
         AssetMimeResolver.resolveDeepLinkToAppUrl(
             "msync://sync",
+        ) shouldBe "https://msync-app.glcode.id/?open=sync"
+
+        AssetMimeResolver.resolveDeepLinkToAppUrl(
+            "komikumo://sync",
         ) shouldBe "https://msync-app.glcode.id/?open=sync"
 
         AssetMimeResolver.resolveDeepLinkToAppUrl(

@@ -47,16 +47,16 @@ export function parseSharedListSlug(rawInput) {
   const trimmed = String(rawInput || "").trim();
   if (!trimmed) return null;
 
-  // Match https://msync.glcode.id/l/<slug>, /lists/<slug>, msync://list/<slug>, or ?importList=<slug>
+  // Match https://msync.glcode.id/l/<slug>, /lists/<slug>, komikumo://list/<slug>, msync://list/<slug>, or ?importList=<slug>
   try {
-    if (/^https?:\/\//i.test(trimmed) || /^msync:\/\//i.test(trimmed)) {
+    if (/^https?:\/\//i.test(trimmed) || /^(?:msync|komikumo):\/\//i.test(trimmed)) {
       const parsed = new URL(trimmed);
       const qSlug = parsed.searchParams.get("importList")?.trim();
       if (qSlug) return qSlug;
       const path = parsed.pathname.replace(/\/+$/, "");
       const m = path.match(/^\/(?:l|lists|list)\/([^/]+)$/);
       if (m) return decodeURIComponent(m[1]);
-      if (parsed.protocol === "msync:" && parsed.hostname === "list" && path.length > 1) {
+      if ((parsed.protocol === "msync:" || parsed.protocol === "komikumo:") && parsed.hostname === "list" && path.length > 1) {
         return decodeURIComponent(path.slice(1));
       }
       return null;

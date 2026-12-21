@@ -15,6 +15,7 @@ test("parseSharedListSlug handles hub URLs, query params, custom scheme, and bar
   assert.equal(parseSharedListSlug("https://msync.glcode.id/l/sports-terbaik-a1b2c3"), "sports-terbaik-a1b2c3");
   assert.equal(parseSharedListSlug("https://msync.glcode.id/reader/?importList=top-manhwa-99"), "top-manhwa-99");
   assert.equal(parseSharedListSlug("msync://list/peak-fiction-42"), "peak-fiction-42");
+  assert.equal(parseSharedListSlug("komikumo://list/peak-fiction-42"), "peak-fiction-42");
   assert.equal(parseSharedListSlug("/l/action-picks-123456"), "action-picks-123456");
   assert.equal(parseSharedListSlug("bare-slug-123"), "bare-slug-123");
   assert.equal(parseSharedListSlug("not a valid url with spaces"), null);

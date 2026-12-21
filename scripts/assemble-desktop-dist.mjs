@@ -35,10 +35,10 @@ export function assembleDesktopDist(outDir = DIST_DIR) {
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="refresh" content="0; url=./apps/web/index.html" />
-  <title>MSync Desktop</title>
+  <title>Komikumo Desktop</title>
 </head>
 <body>
-  <p>Loading <a href="./apps/web/index.html">MSync</a>…</p>
+  <p>Loading <a href="./apps/web/index.html">Komikumo</a>…</p>
 </body>
 </html>
 `,
@@ -49,6 +49,13 @@ export function assembleDesktopDist(outDir = DIST_DIR) {
   for (const rel of [
     "index.html",
     "apps/web/index.html",
+    "apps/web/favicon.svg",
+    "apps/web/icon-192.png",
+    "apps/web/brand/komikumo-latin-horizontal-primary.svg",
+    "apps/web/brand/komikumo-latin-horizontal-reverse.svg",
+    "apps/web/brand/komikumo-mark-primary.svg",
+    "apps/web/brand/kumo-wave.svg",
+    "apps/web/brand/kumo-reading.svg",
     "apps/web/src/app.mjs",
     "apps/web/wasm/msync_wasm.js",
     "apps/web/wasm/msync_wasm_bg.wasm",
@@ -64,5 +71,5 @@ export function assembleDesktopDist(outDir = DIST_DIR) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const out = assembleDesktopDist();
-  console.log(`Assembled MSync Desktop frontend dist at ${out}`);
+  console.log(`Assembled Komikumo Desktop frontend dist at ${out}`);
 }

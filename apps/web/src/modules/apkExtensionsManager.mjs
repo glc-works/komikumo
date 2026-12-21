@@ -197,7 +197,7 @@ export function createApkExtensionsManager(ctx) {
     if (!listEl) return;
     listEl.innerHTML = "";
     if (!visibleExts.length) {
-      listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">No APK extensions loaded yet. Install privately from a repo below, or MSync will auto-detect shared Mihon extensions already installed on this phone.</div>`;
+      listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">No APK extensions loaded yet. Install privately from a repo below, or Komikumo will auto-detect shared Mihon extensions already installed on this phone.</div>`;
       return;
     }
 
@@ -422,7 +422,7 @@ export function createApkExtensionsManager(ctx) {
           renderInstalledSources();
           renderApkUpdatesBanner();
           renderCatalog();
-          showToast(`Installed "${item.name}" privately inside MSync`);
+          showToast(`Installed "${item.name}" privately inside Komikumo`);
         } catch (err) {
           showToast(`Install failed: ${err.message}`);
           btn.disabled = false;

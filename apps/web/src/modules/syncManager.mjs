@@ -135,7 +135,7 @@ export function summarizePeerDevices({
     const updatedAtMs = Number(head?.updatedAtMs || head?.updatedAt || head?.pushedAtMs || 0);
     const headSeq = Number(head?.headSeq || head?.seq || 0);
     const rawName = String(head?.deviceName || head?.label || "").trim();
-    const label = rawName || (/^msync-/i.test(peerId) ? `MSync (${peerId.slice(-6)})` : `Mihon Sync (${peerId.slice(0, 8)})`);
+    const label = rawName || (/^msync-/i.test(peerId) ? `Komikumo (${peerId.slice(-6)})` : `Komikumo (${peerId.slice(0, 8)})`);
     entries.push({
       deviceId: peerId,
       name: label,
@@ -527,7 +527,7 @@ export function createSyncManager(ctx) {
 
       setSyncLoadingStage("Connecting to GLC Drive…");
       const platform = detectDriveDevicePlatform();
-      const deviceName = `MSync (${platform === "ios" ? "iPhone/iPad" : platform})`;
+      const deviceName = `Komikumo (${platform === "ios" ? "iPhone/iPad" : platform})`;
       let paired = await oauth.pairDriveDevice({
         accessToken: tokens.accessToken,
         name: deviceName,
@@ -1184,7 +1184,7 @@ export function createSyncManager(ctx) {
                 secretKey: activeCfg.password,
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
-                deviceName: "MSync Web PWA",
+                deviceName: "Komikumo Web PWA",
                 ops: deltaOps,
                 startSeq,
                 endSeq,
@@ -1199,7 +1199,7 @@ export function createSyncManager(ctx) {
                 authHeader: buildWebdavAuthHeader(activeCfg),
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
-                deviceName: "MSync Web PWA",
+                deviceName: "Komikumo Web PWA",
                 ops: deltaOps,
                 startSeq,
                 endSeq,
@@ -1222,7 +1222,7 @@ export function createSyncManager(ctx) {
                 secretKey: activeCfg.password,
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
-                deviceName: "MSync Web PWA",
+                deviceName: "Komikumo Web PWA",
                 ops,
                 headSeq: nextSeq,
                 e2eOptions,
@@ -1235,7 +1235,7 @@ export function createSyncManager(ctx) {
                 authHeader: buildWebdavAuthHeader(activeCfg),
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
-                deviceName: "MSync Web PWA",
+                deviceName: "Komikumo Web PWA",
                 ops,
                 headSeq: nextSeq,
                 e2eOptions,

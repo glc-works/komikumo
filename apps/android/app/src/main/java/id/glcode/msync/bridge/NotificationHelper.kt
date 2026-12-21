@@ -83,7 +83,7 @@ object NotificationHelper {
         ensureChannels(context)
         val safeTitle = title.ifBlank { context.getString(R.string.notif_downloading_fallback) }
         return NotificationCompat.Builder(context, CHANNEL_DOWNLOADS)
-            .setSmallIcon(R.drawable.ic_launcher_msync_fg)
+            .setSmallIcon(R.drawable.komikumo_adaptive_monochrome)
             .setContentTitle(safeTitle)
             .setContentText(body)
             .setOngoing(true)
@@ -105,7 +105,7 @@ object NotificationHelper {
         ensureChannels(context)
         val channelId = resolveChannelId(channelKey)
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_msync_fg)
+            .setSmallIcon(R.drawable.komikumo_adaptive_monochrome)
             .setContentTitle(title.ifBlank { context.getString(R.string.app_name) })
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

@@ -23,7 +23,7 @@ export function buildWorkFromCreatorSeries(series, apiBase = DEFAULT_CREATORS_AP
     baseUrl: apiBase,
     seriesId: series.seriesId,
     slug: series.slug,
-    sourceName: `MSync Creator (@${series.authorHandle || "creator"})`,
+    sourceName: `Komikumo Creator (@${series.authorHandle || "creator"})`,
     mangaId: series.slug || series.seriesId,
     url: series.slug || series.seriesId,
   };
@@ -98,7 +98,7 @@ export function createCreatorsManager(ctx) {
       name: ch.title || `Chapter ${ch.chapterNumber}`,
       chapterNumber: typeof ch.chapterNumber === "number" ? ch.chapterNumber : null,
       pageCount: Number(ch.pageCount) || 0,
-      scanlator: authorHandle ? `@${authorHandle}` : "MSync Original",
+      scanlator: authorHandle ? `@${authorHandle}` : "Komikumo Original",
     }));
   }
 
@@ -123,7 +123,7 @@ export function createCreatorsManager(ctx) {
     loadedOnce = true;
     const query = ($("creators-search-input")?.value || "").trim();
     if (statusEl) {
-      statusEl.textContent = "Loading MSync Creators…";
+      statusEl.textContent = "Loading Komikumo Creators…";
       statusEl.hidden = false;
     }
     try {

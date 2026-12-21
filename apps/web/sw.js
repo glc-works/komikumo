@@ -1,4 +1,4 @@
-const CACHE_NAME = "msync-pwa-v51";
+const CACHE_NAME = "msync-pwa-v52";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -6,6 +6,16 @@ const APP_SHELL = [
   "./styles.css",
   "./manifest.webmanifest",
   "./icon.svg",
+  "./favicon.svg",
+  "./favicon.ico",
+  "./apple-touch-icon.png",
+  "./icon-192.png",
+  "./icon-512.png",
+  "./brand/komikumo-latin-horizontal-primary.svg",
+  "./brand/komikumo-latin-horizontal-reverse.svg",
+  "./brand/komikumo-mark-primary.svg",
+  "./brand/kumo-wave.svg",
+  "./brand/kumo-reading.svg",
   "./catalog/anchor-snapshot.json",
   "./src/app.mjs",
   "./src/i18n.mjs",

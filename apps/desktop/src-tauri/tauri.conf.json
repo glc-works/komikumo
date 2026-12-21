@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "MSync",
+  "productName": "Komikumo",
   "version": "0.9.14",
   "identifier": "id.glcode.msync.desktop",
   "build": {
@@ -11,7 +11,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "MSync — Cross-Platform Manga Reader & Sync",
+        "title": "Komikumo — Cross-Platform Manga Reader & Sync",
         "width": 1240,
         "height": 840,
         "minWidth": 820,

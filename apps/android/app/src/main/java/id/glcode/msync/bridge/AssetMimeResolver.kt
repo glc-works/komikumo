@@ -62,7 +62,7 @@ object AssetMimeResolver {
         slug.trim().trim('/').replace('-', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
 
     /**
-     * Maps `msync://` custom scheme links and `https://msync.glcode.id/...` App Links
+     * Maps `komikumo://` and `msync://` custom scheme links and `https://msync.glcode.id/...` App Links
      * into safe canonical `https://msync-app.glcode.id/?...` URLs handled by the WebView app.
      */
     fun resolveDeepLinkToAppUrl(rawUri: String?): String? {
@@ -74,7 +74,7 @@ object AssetMimeResolver {
         val path = uri.rawPath.orEmpty().trim('/')
         val query = parseQueryMap(uri.rawQuery)
 
-        if (scheme == "msync") {
+        if (scheme == "msync" || scheme == "komikumo") {
             val route = host.ifEmpty { path.substringBefore('/') }.lowercase()
             val remainder = if (host.isNotEmpty()) path else path.substringAfter('/', "")
             return when (route) {

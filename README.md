@@ -1,18 +1,18 @@
-# MSync — Cross-Platform Manga, Manhwa & Manhua Reader & Sync Clients
+# Komikumo (コミクモ) — Cross-Platform Manga, Manhwa & Manhua Reader & Sync Clients
 
-Unified multi-platform client monorepo for **MSync Exp (experimental Android)**, iOS, HarmonyOS NEXT (5+), **MSync Desktop** (Windows/macOS/Linux), and **MSync Web Reader**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
+Unified multi-platform client monorepo for **Komikumo Exp (experimental Android)**, iOS, HarmonyOS NEXT (5+), **Komikumo Desktop** (Windows/macOS/Linux), and **Komikumo Web Reader**, all sharing the pure-Rust core in [`glc-works/msync-core`](https://github.com/glc-works/msync-core).
 
-> **Why MSync?** The name **MSync** comes from its origin as an independent fork of [Mihon](https://github.com/mihonapp/mihon) built around zero-server multi-device **Sync**, while **M** also stands for **Manga, Manhwa, Manhua**, and comics unified across every screen.
+> **Komikumo (コミクモ)** — formerly **MSync** — is a local-first cross-platform reader for **Manga, Manhwa, Manhua**, and comics with zero-server multi-device **Sync v1**, encrypted Private Vaults, and seamless `.tachibk` migration from [Mihon](https://github.com/mihonapp/mihon).
 
-> The main Android app is **MSync** ([`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync), `id.glcode.mihonsync`). The experimental Android client in this repo is labeled **MSync Exp** (`id.glcode.msync`) so both apps can sit side-by-side on one phone. Every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles).
+> The main Android app is **Komikumo** ([`glc-works/mihon-sync`](https://github.com/glc-works/mihon-sync), `id.glcode.mihonsync`). The experimental Android client in this repo is labeled **Komikumo Exp** (`id.glcode.msync`) so both apps can sit side-by-side on one phone. Every client in this repo shares the exact same Sync v1 wire protocol (`devices/` for `default` profile, `profiles/<profileId>/devices/` for additional profiles) and preserves full backwards compatibility with `msync://` alongside `komikumo://` deep links.
 
 ## Repository Layout
 
 | Path | Target Platforms | Core Bridge | Status |
 | :--- | :--- | :--- | :--- |
 | `packages/core-ts/` | Browser & HarmonyOS NEXT shared logic | `MsyncCoreBridge` (`msync-wasm` / `libmsync_napi`) | Implemented & unit-tested |
-| `apps/web/` | **MSync Web Reader** ([Live at msync-app.glcode.id](https://msync-app.glcode.id/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
-| `apps/android/` | **MSync Exp** — experimental Android (`id.glcode.msync`) | Pure Jetpack Compose + Material 3 + `msync-sources` v2 (Ed25519/SHA-256) + CBZ + MSE2 Sync v1 | 1.8 MB R8 APK · 2 permissions (`INTERNET`, `ACCESS_NETWORK_STATE`) |
+| `apps/web/` | **Komikumo Web Reader** ([Live at msync-app.glcode.id](https://msync-app.glcode.id/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
+| `apps/android/` | **Komikumo Exp** — experimental Android (`id.glcode.msync`) | WebView + OkHttp + `msync-sources` v2 (Ed25519/SHA-256) + CBZ + MSE2 Sync v1 | Universal APK · Minimal permissions |
 | `apps/harmony/` | **HarmonyOS NEXT (5+ / API 12+)** | NAPI C++ (`msync_napi.cpp` → `libmsync_ffi.so`) + HUKS + `userAuth` | Full C ABI NAPI parity + ArkUI shell |
 | `apps/mobile-desktop/` | **Android, iOS, Windows, macOS, Linux** | `msync-ffi` (`msync_ffi.h`) + `msync` native Desktop CLI (`glc-works/msync-core` releases) | C ABI & native Desktop CLI ready |
 
@@ -27,7 +27,7 @@ Unified multi-platform client monorepo for **MSync Exp (experimental Android)**,
 ## Verification
 
 ```bash
-npm test
+npm test && npm run check:web
 ```
 
 > Note: HarmonyOS NEXT `.hap` compilation and Huawei AGC signing require Huawei DevEco Studio / HarmonyOS SDK (`hvigorw`).
@@ -38,7 +38,7 @@ Copyright © 2026 **GLC Works**.
 
 This repository is dual-licensed:
 
-- **Open Source (`AGPL-3.0-only`):** Licensed under the [GNU Affero General Public License v3.0](./LICENSE). You are free to use, study, modify, and self-host MSync, provided that any distributed or network-hosted modifications are also made available under the AGPL-3.0 license.
-- **Commercial License:** If you wish to use, embed, white-label, or host MSync in a proprietary/closed-source commercial product or service without the obligations of AGPL-3.0, please contact **GLC Works** (<https://glcode.id>) to obtain a separate commercial license.
+- **Open Source (`AGPL-3.0-only`):** Licensed under the [GNU Affero General Public License v3.0](./LICENSE). You are free to use, study, modify, and self-host Komikumo, provided that any distributed or network-hosted modifications are also made available under the AGPL-3.0 license.
+- **Commercial License:** If you wish to use, embed, white-label, or host Komikumo in a proprietary/closed-source commercial product or service without the obligations of AGPL-3.0, please contact **GLC Works** (<https://glcode.id>) to obtain a separate commercial license.
 - **Third-Party Notices:** Files in `apps/android/app/src/full/java/` adapted from [Mihon](https://github.com/mihonapp/mihon) retain their original `Apache-2.0` copyright and license headers.
 

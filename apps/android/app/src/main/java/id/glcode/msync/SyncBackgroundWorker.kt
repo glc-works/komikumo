@@ -182,7 +182,7 @@ class SyncBackgroundWorker(
                     channelKey = "sync",
                     notifId = NOTIF_ID_REAUTH,
                     title = "Sync session expired",
-                    body = "Open MSync Exp and sign in again to resume automatic cloud sync.",
+                    body = "Open Komikumo Exp and sign in again to resume automatic cloud sync.",
                 )
             } else if (newestPeerMs > lastKnown) {
                 prefs.edit().putLong(KEY_LAST_NOTIFIED_MS, newestPeerMs).apply()
@@ -193,7 +193,7 @@ class SyncBackgroundWorker(
                     notifId = NOTIF_ID_BG_SYNC,
                     title = "New reading progress synced",
                     body = if (newestPeerName.isNotBlank()) {
-                        "Updated from $newestPeerName — tap to refresh your MSync Exp library."
+                        "Updated from $newestPeerName — tap to refresh your Komikumo Exp library."
                     } else {
                         "Another device updated your library — tap to sync now."
                     },
