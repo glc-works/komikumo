@@ -13,16 +13,16 @@
   <meta property="og:title" content="Komikumo — Manga, Manhwa &amp; Manhua Reader with Zero-Server Sync" />
   <meta property="og:description" content="Local-first multi-profile Manga, Manhwa &amp; Manhua reader (CBZ, PDF, OPDS, WebDAV, RSS) with .tachibk migration and E2E-encrypted Sync v1 powered by Rust WebAssembly." />
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://msync-app.glcode.id/" />
-  <meta property="og:image" content="https://msync.glcode.id/assets/og-card-en.png" />
+  <meta property="og:url" content="https://app.komikumo.com/" />
+  <meta property="og:image" content="https://komikumo.com/assets/og-card-en.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:image:alt" content="Komikumo — Manga, Manhwa &amp; Manhua Reader &amp; Sync Client" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Komikumo — Manga, Manhwa &amp; Manhua Reader with Zero-Server Sync" />
   <meta name="twitter:description" content="Local-first multi-profile Manga, Manhwa &amp; Manhua reader with .tachibk migration, CBZ/PDF/OPDS/WebDAV support, and zero-server Sync v1." />
-  <meta name="twitter:image" content="https://msync.glcode.id/assets/og-card-en.png" />
-  <link rel="canonical" href="https://msync-app.glcode.id/" />
+  <meta name="twitter:image" content="https://komikumo.com/assets/og-card-en.png" />
+  <link rel="canonical" href="https://app.komikumo.com/" />
   <link rel="icon" href="./favicon.ico" sizes="any" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
@@ -37,7 +37,7 @@
       "@type": "WebApplication",
       "name": "Komikumo",
       "alternateName": ["コミクモ", "Komikumo Web Reader"],
-      "url": "https://msync-app.glcode.id/",
+      "url": "https://app.komikumo.com/",
       "applicationCategory": "EntertainmentApplication",
       "operatingSystem": "Web, iOS (PWA), Android, Windows, macOS, Linux",
       "isAccessibleForFree": true,
@@ -49,12 +49,12 @@
       "isPartOf": {
         "@type": "WebSite",
         "name": "Komikumo",
-        "url": "https://msync.glcode.id/"
+        "url": "https://komikumo.com/"
       },
       "author": {
         "@type": "Organization",
         "name": "GLC Works",
-        "url": "https://msync.glcode.id/"
+        "url": "https://komikumo.com/"
       },
       "description": "Komikumo (コミクモ) — local-first cross-platform WebAssembly reader for Manga, Manhwa & Manhua with zero-server multi-device sync, encrypted Private Vaults, .tachibk migration, and OPDS/WebDAV/RSS/CBZ/PDF support."
     }
@@ -64,7 +64,7 @@
   <noscript>
     <div style="padding:24px;max-width:680px;margin:0 auto;font-family:sans-serif;color:#f4f1ea;">
       <h1>Komikumo — Manga, Manhwa &amp; Manhua Reader</h1>
-      <p>Komikumo (コミクモ) requires JavaScript and WebAssembly to run locally in your browser. Visit the <a href="https://msync.glcode.id/">Komikumo Hub</a> to browse the community catalog or download the Android and Desktop apps.</p>
+      <p>Komikumo (コミクモ) requires JavaScript and WebAssembly to run locally in your browser. Visit the <a href="https://komikumo.com/">Komikumo Hub</a> to browse the community catalog or download the Android and Desktop apps.</p>
     </div>
   </noscript>
   <div class="app-shell">
@@ -393,7 +393,7 @@
                 <div class="row" style="justify-content:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
                   <button class="btn btn-primary btn-sm" id="btn-browse-empty-add" type="button" data-i18n="browseEmptyGuideCta">+ Add Your First Source</button>
                   <button class="btn btn-sm" id="btn-browse-try-creators" type="button" data-i18n="browseTryOriginals">Try Free Originals (No Setup) ↓</button>
-                  <a class="btn btn-ghost btn-sm" href="https://msync.glcode.id/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
+                  <a class="btn btn-ghost btn-sm" href="https://komikumo.com/faq" target="_blank" rel="noopener" data-i18n="browseEmptyGuideFaq">How to add sources (1 min) ↗</a>
                 </div>
               </div>
 
@@ -404,7 +404,7 @@
                     <h2 style="font-size:17px; margin:0;" data-i18n="creatorsTitle">Komikumo Creators (Originals)</h2>
                     <p class="muted" style="margin:2px 0 0; font-size:12.5px;" data-i18n="creatorsSub">Original comics published directly by creators with GLC ID — read instantly with 1 tap, zero plugins required.</p>
                   </div>
-                  <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/creators" target="_blank" rel="noopener" data-i18n="creatorsPublishBtn">+ Publish Your Comic ↗</a>
+                  <a class="btn btn-primary btn-sm" href="https://komikumo.com/creators" target="_blank" rel="noopener" data-i18n="creatorsPublishBtn">+ Publish Your Comic ↗</a>
                 </div>
                 <div class="row" style="gap:8px; flex-wrap:wrap;">
                   <div class="mini-seg" role="group" aria-label="Creators sort">
@@ -445,7 +445,7 @@
                     <span class="muted" id="browser-limit-text">This source blocks web browsers directly. Use the native Komikumo app for unrestricted reading — your library &amp; progress sync automatically.</span>
                   </div>
                   <div class="row" style="gap:6px; flex-wrap:wrap;">
-                    <a class="btn btn-primary btn-sm" id="btn-browser-limit-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+                    <a class="btn btn-primary btn-sm" id="btn-browser-limit-cta" href="https://komikumo.com/download" target="_blank" rel="noopener">Download App</a>
                     <button class="btn btn-sm" id="btn-browser-limit-devices" type="button" data-i18n="detailAllDevices">All Devices</button>
                     <button class="btn btn-sm btn-ghost" id="btn-browser-limit-advanced" type="button">Advanced</button>
                   </div>
@@ -981,17 +981,17 @@
 
         <div class="account-group-label">COMMUNITY &amp; SUPPORT</div>
         <div class="account-group">
-          <a class="account-row" href="https://msync.glcode.id/" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
+          <a class="account-row" href="https://komikumo.com/" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
             <span class="account-row-icon">🌐</span>
             <span class="account-row-text">Komikumo Website &amp; Community Hub</span>
             <span class="account-chev">↗</span>
           </a>
-          <a class="account-row" href="https://msync.glcode.id/support" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
+          <a class="account-row" href="https://komikumo.com/support" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
             <span class="account-row-icon">♥</span>
             <span class="account-row-text" data-i18n="accountSupportUs">Support us</span>
             <span class="account-chev">↗</span>
           </a>
-          <a class="account-row" href="https://msync.glcode.id/faq" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
+          <a class="account-row" href="https://komikumo.com/faq" target="_blank" rel="noopener noreferrer" style="text-decoration:none; color:inherit;">
             <span class="account-row-icon">?</span>
             <span class="account-row-text">Help, Docs &amp; FAQ</span>
             <span class="account-chev">↗</span>
@@ -999,7 +999,7 @@
         </div>
 
         <div class="account-foot-note">
-          <span class="status-dot" id="wasm-dot" style="display:inline-block; vertical-align:middle; margin-right:4px;"></span><span id="wasm-label" class="mono">Engine ready</span> · <span class="mono" id="account-core-version">v0.5.1</span> · <a href="https://msync.glcode.id/" target="_blank" rel="noopener noreferrer">msync.glcode.id</a> · <a href="https://msync.glcode.id/support" target="_blank" rel="noopener noreferrer">Support</a> · <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
+          <span class="status-dot" id="wasm-dot" style="display:inline-block; vertical-align:middle; margin-right:4px;"></span><span id="wasm-label" class="mono">Engine ready</span> · <span class="mono" id="account-core-version">v0.5.1</span> · <a href="https://komikumo.com/" target="_blank" rel="noopener noreferrer">komikumo.com</a> · <a href="https://komikumo.com/support" target="_blank" rel="noopener noreferrer">Support</a> · <a href="./privacy.html" target="_blank" rel="noopener">Privacy</a>
         </div>
       </div>
 
@@ -1462,7 +1462,7 @@
               <button class="btn btn-primary btn-sm" id="btn-detail-restore-source" type="button" hidden>Install Original Source</button>
               <button class="btn btn-sm" id="btn-detail-migrate-nonapk" type="button" hidden>Migrate to Non-APK</button>
               <button class="btn btn-primary btn-sm" id="btn-detail-enable-apk" type="button" hidden>Enable APK Mode</button>
-              <a class="btn btn-primary btn-sm" id="btn-detail-native-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+              <a class="btn btn-primary btn-sm" id="btn-detail-native-cta" href="https://komikumo.com/download" target="_blank" rel="noopener">Download App</a>
               <button class="btn btn-sm" id="btn-detail-all-devices" type="button">All Devices</button>
               <button class="btn btn-sm btn-ghost" id="btn-detail-open-browse" type="button">Browse</button>
             </div>
@@ -1473,7 +1473,7 @@
               <span class="muted detail-callout-text" id="detail-cors-banner-text">This manga site blocks direct browser requests. Open it in the native Komikumo app for smooth, unrestricted reading.</span>
             </div>
             <div class="detail-callout-actions">
-              <a class="btn btn-primary btn-sm" id="btn-detail-cors-cta" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download App</a>
+              <a class="btn btn-primary btn-sm" id="btn-detail-cors-cta" href="https://komikumo.com/download" target="_blank" rel="noopener">Download App</a>
               <button class="btn btn-sm" id="btn-detail-cors-devices" type="button">All Devices</button>
             </div>
           </div>
@@ -1590,7 +1590,7 @@
             <div style="font-weight:600; font-size:14px;">Android — Komikumo <span class="tag-badge accent" data-rec-badge="android" hidden>Recommended</span></div>
             <div class="muted" style="font-size:12.5px;">Main Android app with familiar Mihon experience, 100% Android extension compatibility, portable sources, and automatic GLC Cloud Sync.</div>
           </div>
-          <a class="btn btn-primary btn-sm" href="https://msync.glcode.id/download" target="_blank" rel="noopener">Download APK</a>
+          <a class="btn btn-primary btn-sm" href="https://komikumo.com/download" target="_blank" rel="noopener">Download APK</a>
         </div>
         <div class="profile-item" data-download-platform="android-exp">
           <div style="min-width:0;">
