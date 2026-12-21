@@ -266,8 +266,8 @@ async function main() {
       if (modalWasOpen) {
         document.getElementById("btn-onboard-skip")?.click();
       }
-      const homeOnboard = document.getElementById("home-onboarding");
-      const homeVisible = Boolean(homeOnboard && !homeOnboard.hidden && homeOnboard.getBoundingClientRect().height > 40);
+      // Fresh empty profiles guide straight to Browse ("Add Your First Source") after onboarding.
+      const browseGuided = Boolean(document.getElementById("view-browse")?.classList.contains("active"));
 
       const navChecks = {};
       for (const view of ["library", "browse", "search", "home"]) {
@@ -278,6 +278,10 @@ async function main() {
           title: document.getElementById("topbar-title")?.textContent?.trim() || "",
         };
       }
+      const homeOnboard = document.getElementById("home-onboarding");
+      const homeVisible = Boolean(
+        browseGuided || (homeOnboard && !homeOnboard.hidden && homeOnboard.getBoundingClientRect().height > 40),
+      );
 
       document.getElementById("btn-topbar-account")?.click();
       const accountOpen = Boolean(document.getElementById("modal-account")?.classList.contains("open"));
