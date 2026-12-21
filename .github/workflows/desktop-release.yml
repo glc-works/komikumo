@@ -1,4 +1,4 @@
-name: Build MSync Desktop (Tauri v2)
+name: Build Komikumo Desktop (Tauri v2)
 
 on:
   push:
@@ -114,12 +114,12 @@ jobs:
             if [ "$LINE_COUNT" -gt 1 ]; then
               gh release create "$TAG" dist/* \
                 --target "${{ github.sha }}" \
-                --title "MSync Desktop ${TAG}" \
+                --title "Komikumo Desktop ${TAG}" \
                 --notes "$TAG_NOTES"
             else
               gh release create "$TAG" dist/* \
                 --target "${{ github.sha }}" \
-                --title "MSync Desktop ${TAG}" \
+                --title "Komikumo Desktop ${TAG}" \
                 --generate-notes
             fi
           fi

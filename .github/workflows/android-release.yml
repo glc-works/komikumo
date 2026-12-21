@@ -1,4 +1,4 @@
-name: Build MSync Exp (APK & AAB)
+name: Build Komikumo Exp (APK & AAB)
 
 on:
   push:
@@ -154,22 +154,22 @@ jobs:
         run: |
           TAG="${{ steps.pkg.outputs.tag }}"
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
-          NOTES="Experimental standalone **MSync Exp** (**id.glcode.msync**) — installs side-by-side safely alongside the main **MSync** Android app (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`). Launcher name: **MSync Exp**.
+          NOTES="Experimental standalone **Komikumo Exp** (**id.glcode.msync**) — installs side-by-side safely alongside the main **Komikumo** Android app (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`). Launcher name: **Komikumo Exp**.
 
           ### Choose Your Variant
-          - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes **opt-in Mihon / Keiyoushi \`.apk\` extension support** (1-tap private install inside app storage + auto-detects already-installed shared extensions on your phone), plus MSync Portable Plugins.
+          - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes **opt-in third-party \`.apk\` extension support** (1-tap private install inside app storage + auto-detects already-installed shared extensions on your phone), plus Komikumo Portable Plugins, OPDS, WebDAV, and RSS/Atom.
           - **\`msync-${TAG}-store.apk\` & \`.aab\` (Clean Store Edition ~2 MB)**: Portable Plugins + Offline CBZ only, zero \`QUERY_ALL_PACKAGES\` and zero dynamic DEX loader — Play Store & AppGallery policy clean.
 
           ### Highlights in ${TAG}
-          - **Opt-in Keiyoushi / Mihon \`.apk\` Extensions (Full APK)**: Toggle **APK Mode** in Browse, paste any Tachiyomi/Keiyoushi \`index.min.json\` repo URL, 1-tap private install (Android 14+ Safer DCL compliant), browse/search/read/download offline, and open synced Mihon titles directly!
-          - **Community Ratings & In-Reader Chapter Comments**: Rate titles 1–5 stars, sort New/Top comments, tap-to-reveal Spoiler tags, and open chapter-specific discussions right inside the Reader via GLC Account sign-in.
-          - **Offline Chapter Downloader, Foreground Service, Notifications, Immersive Reader & Volume Keys**
+          - **Komikumo Brand & 7-Language Casual Onboarding**: Brand Kit v2.2 icons, Kumo mascot, Ink/Gold/Cream theme, EN/ID/zh-CN/zh-TW/JA/KO/AR support, and 2-step onboarding with clipboard auto-detect.
+          - **Dual-Host \`komikumo.com\` & \`api.komikumo.com\`**: Seamless App Links on \`komikumo.com\` and \`msync.glcode.id\`, plus \`komikumo://\` & \`msync://\` deep links.
+          - **Community Ratings, In-Reader Chapter Comments & Offline Downloader**
           - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* \
               --prerelease \
-              --title "MSync Exp ${TAG}" \
+              --title "Komikumo Exp Android ${TAG}" \
               --notes "$NOTES"
           fi

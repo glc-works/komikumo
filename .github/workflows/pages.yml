@@ -36,21 +36,21 @@ jobs:
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
-            <title>Moved to msync-app.glcode.id — MSync Web Reader</title>
+            <title>Moved to app.komikumo.com — Komikumo Web Reader</title>
             <meta name="robots" content="noindex, follow" />
-            <link rel="canonical" href="https://msync-app.glcode.id/" />
-            <meta http-equiv="refresh" content="0; url=https://msync-app.glcode.id/" />
+            <link rel="canonical" href="https://app.komikumo.com/" />
+            <meta http-equiv="refresh" content="0; url=https://app.komikumo.com/" />
             <script>
               (function () {
                 var path = window.location.pathname
-                  .replace(/^\/msync(?=\/|$)/, "")
+                  .replace(/^\/(?:msync|komikumo)(?=\/|$)/, "")
                   .replace(/^\/apps\/web(?=\/|$)/, "") || "/";
-                window.location.replace("https://msync-app.glcode.id" + path + window.location.search + window.location.hash);
+                window.location.replace("https://app.komikumo.com" + path + window.location.search + window.location.hash);
               })();
             </script>
           </head>
           <body>
-            <p>MSync Web Reader has moved to <a href="https://msync-app.glcode.id/">https://msync-app.glcode.id/</a>…</p>
+            <p>Komikumo Web Reader has moved to <a href="https://app.komikumo.com/">https://app.komikumo.com/</a>…</p>
           </body>
           </html>
           EOF
@@ -61,7 +61,7 @@ jobs:
           <head>
             <meta charset="utf-8" />
             <meta name="viewport" content="width=device-width, initial-scale=1" />
-            <title>Moved to msync-app.glcode.id — MSync Web Reader</title>
+            <title>Moved to app.komikumo.com — Komikumo Web Reader</title>
             <meta name="robots" content="noindex, follow" />
             <link rel="canonical" href="${target}" />
             <meta http-equiv="refresh" content="0; url=${target}" />
@@ -72,22 +72,22 @@ jobs:
             </script>
           </head>
           <body>
-            <p>MSync Web Reader has moved to <a href="${target}">${target}</a>…</p>
+            <p>Komikumo Web Reader has moved to <a href="${target}">${target}</a>…</p>
           </body>
           </html>
           EOF
             fi
           }
 
-          write_redirect _site/index.html "https://msync-app.glcode.id/" "false"
-          write_redirect _site/apps/web/index.html "https://msync-app.glcode.id/" "false"
-          write_redirect _site/privacy.html "https://msync-app.glcode.id/privacy.html" "false"
-          write_redirect _site/404.html "https://msync-app.glcode.id/" "true"
+          write_redirect _site/index.html "https://app.komikumo.com/" "false"
+          write_redirect _site/apps/web/index.html "https://app.komikumo.com/" "false"
+          write_redirect _site/privacy.html "https://app.komikumo.com/privacy.html" "false"
+          write_redirect _site/404.html "https://app.komikumo.com/" "true"
 
           cat > _site/robots.txt <<'EOF'
           User-agent: *
           Allow: /
-          Sitemap: https://msync-app.glcode.id/sitemap.xml
+          Sitemap: https://komikumo.com/sitemap.xml
           EOF
 
       - uses: actions/upload-pages-artifact@v3
