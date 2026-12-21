@@ -35,12 +35,12 @@ private data class GitHubAssetDto(
 )
 
 /**
- * Checks GitHub Releases on `glc-works/msync` for newer `android-v*` builds.
+ * Checks GitHub Releases on `glc-works/komikumo` for newer `android-v*` builds.
  * Pure comparison & JSON parsing are decoupled from network I/O for fast JVM unit tests.
  */
 object AppUpdateChecker {
     const val RELEASES_API_URL =
-        "https://api.github.com/repos/glc-works/msync/releases?per_page=15"
+        "https://api.github.com/repos/glc-works/komikumo/releases?per_page=15"
 
     private const val MAX_RELEASE_NOTES_CHARS = 2400
 
@@ -55,7 +55,8 @@ object AppUpdateChecker {
     fun isTrustedUpdateUrl(rawUrl: String): Boolean {
         val trimmed = rawUrl.trim()
         if (!trimmed.startsWith("https://", ignoreCase = true)) return false
-        return trimmed.startsWith("https://github.com/glc-works/msync/releases/download/", ignoreCase = true) ||
+        return trimmed.startsWith("https://github.com/glc-works/komikumo/releases/download/", ignoreCase = true) ||
+            trimmed.startsWith("https://github.com/glc-works/msync/releases/download/", ignoreCase = true) ||
             trimmed.startsWith("https://objects.githubusercontent.com/", ignoreCase = true) ||
             trimmed.startsWith("https://release-assets.githubusercontent.com/", ignoreCase = true)
     }

@@ -199,10 +199,11 @@ class MsyncAndroidBridgeTest {
         val upToDate = AppUpdateChecker.findLatestAndroidRelease(releasesJson, currentVersion = "0.5.1")
         upToDate.hasUpdate shouldBe false
 
+        AppUpdateChecker.isTrustedUpdateUrl("https://github.com/glc-works/komikumo/releases/download/android-v0.9.7/msync-android-v0.9.7-full.apk") shouldBe true
         AppUpdateChecker.isTrustedUpdateUrl("https://github.com/glc-works/msync/releases/download/android-v0.9.7/msync-android-v0.9.7-full.apk") shouldBe true
         AppUpdateChecker.isTrustedUpdateUrl("https://objects.githubusercontent.com/github-production-release-asset-123/msync.apk") shouldBe true
         AppUpdateChecker.isTrustedUpdateUrl("https://evil.example.com/fake.apk") shouldBe false
-        AppUpdateChecker.isTrustedUpdateUrl("http://github.com/glc-works/msync/releases/download/a/b.apk") shouldBe false
+        AppUpdateChecker.isTrustedUpdateUrl("http://github.com/glc-works/komikumo/releases/download/a/b.apk") shouldBe false
 
         NotificationHelper.resolveChannelId("downloads") shouldBe NotificationHelper.CHANNEL_DOWNLOADS
         NotificationHelper.resolveChannelId("app_update") shouldBe NotificationHelper.CHANNEL_SYNC

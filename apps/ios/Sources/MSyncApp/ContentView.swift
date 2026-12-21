@@ -33,7 +33,7 @@ public struct MSyncRootView: View {
                     VStack(spacing: 12) {
                         Text("CBZ / Loose Dual-Read & Companion Reader")
                             .font(.headline)
-                        Text("Link `libmsync_uniffi.a` + `msync_uniffi.swift` from glc-works/msync-core Releases to inspect .cbz archives and .tachibk backups natively.")
+                        Text("Link `libmsync_uniffi.a` + `msync_uniffi.swift` from glc-works/komikumo-core Releases to inspect .cbz archives and .tachibk backups natively.")
                             .font(.footnote)
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)

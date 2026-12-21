@@ -1,7 +1,7 @@
 #include "napi/native_api.h"
 #include <string>
 
-// Symbols provided by `libmsync_ffi.so` compiled from `glc-works/msync-core` for `aarch64-unknown-linux-ohos`.
+// Symbols provided by `libmsync_ffi.so` compiled from `glc-works/komikumo-core` for `aarch64-unknown-linux-ohos`.
 extern "C" {
 char* msync_canonicalize_tag(const char* raw);
 char* msync_recommend_tags(const char* request_json);

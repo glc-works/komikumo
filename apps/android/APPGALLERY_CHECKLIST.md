@@ -12,7 +12,7 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 | **Package Name** | `id.glcode.msync` |
 | **App Category** | `Books & Reference` → `Comics` (atau `Tools` → `Document Reader`) |
 | **Default Language** | English (`en-US`) + Indonesian (`id-ID`) |
-| **APK / AAB File** | Download `msync-android-v0.3.0.aab` (atau `.apk`) dari [GitHub Releases](https://github.com/glc-works/msync/releases/tag/android-v0.3.0) |
+| **APK / AAB File** | Download `msync-android-v0.3.0.aab` (atau `.apk`) dari [GitHub Releases](https://github.com/glc-works/komikumo/releases/tag/android-v0.3.0) |
 | **Signing Key Alias** | `msync-release` (RSA 4096-bit, `SHA256withRSA`, valid s/d 2054) |
 | **SHA-256 Certificate Fingerprint** | `2F:21:9D:71:AA:ED:F1:C0:EA:CF:CF:F6:1F:B6:AB:AD:22:D1:5D:89:33:62:67:6A:F6:DF:FD:57:2B:68:A7:0D` |
 | **SHA-1 Certificate Fingerprint** | `8D:E5:59:90:9D:76:BF:DB:29:75:31:A4:9E:38:95:8D:3F:2C:D7:07` |
@@ -25,7 +25,7 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 
 | Field | Nilai |
 |---|---|
-| **Privacy Policy URL** | `https://glc-works.github.io/msync/privacy.html` |
+| **Privacy Policy URL** | `https://msync-app.glcode.id/privacy.html` |
 | **In-App Privacy Policy Link** | Tab **Vault** → kartu **About & Privacy** → tombol **Privacy Policy** |
 | **Personal Data Collected** | **None / Zero** (tidak ada login, tidak ada analitik, tidak ada iklan, tidak ada SDK pelacak) |
 | **Permissions Declared** | Hanya 2 izin normal: `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE` |
@@ -82,4 +82,4 @@ Fitur Utama:
 
 - **Zero Bundled Content**: Aplikasi tidak menyertakan situs komik, katalog, atau konten berhak cipta bawaan. Pengguna membaca arsip `.cbz` lokal milik mereka sendiri atau menghubungkan server/repositori pribadi (BYOR).
 - **Test Account**: Tidak diperlukan (aplikasi tidak memakai sistem login).
-- **Catatan Backup Keystore**: Production keystore (`msync-release`) sudah terpasang aman di GitHub Secrets repo `glc-works/msync` (`MSYNC_KEYSTORE_BASE64`, `MSYNC_KEYSTORE_PASSWORD`, `MSYNC_KEY_ALIAS`, `MSYNC_KEY_PASSWORD`). Build rilis otomatis telah dinonaktifkan karena pengembangan Android dipusatkan di `glc-works/mihon-sync`; untuk rilis historis/darurat, jalankan workflow `Android Release` secara manual melalui `workflow_dispatch` di GitHub Actions.
+- **Catatan Backup Keystore**: Production keystore (`msync-release`) sudah terpasang aman di GitHub Secrets repo `glc-works/komikumo` (`MSYNC_KEYSTORE_BASE64`, `MSYNC_KEYSTORE_PASSWORD`, `MSYNC_KEY_ALIAS`, `MSYNC_KEY_PASSWORD`). Build rilis otomatis telah dinonaktifkan karena pengembangan Android dipusatkan di `glc-works/komikumo-android`; untuk rilis historis/darurat, jalankan workflow `Android Release` secara manual melalui `workflow_dispatch` di GitHub Actions.

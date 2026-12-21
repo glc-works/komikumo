@@ -481,7 +481,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo Desktop",
       ctaLabel: "Running Native App",
-      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      downloadUrl: "https://github.com/glc-works/komikumo/releases/latest",
       note: "Native HTTP is active — no browser CORS limits apply.",
     };
   }
@@ -521,7 +521,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo Desktop for Windows",
       ctaLabel: "Download for Windows",
-      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      downloadUrl: "https://github.com/glc-works/komikumo/releases/latest",
       note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
@@ -533,7 +533,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo Desktop for macOS",
       ctaLabel: "Download for macOS",
-      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      downloadUrl: "https://github.com/glc-works/komikumo/releases/latest",
       note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
@@ -545,7 +545,7 @@ export function detectDeviceDownloadRecommendation({
       hasNativeApp: true,
       appName: "Komikumo Desktop for Linux",
       ctaLabel: "Download for Linux",
-      downloadUrl: "https://github.com/glc-works/msync/releases/latest",
+      downloadUrl: "https://github.com/glc-works/komikumo/releases/latest",
       note: "Komikumo Desktop uses native HTTP — read portable plugins & images with zero browser CORS errors.",
     };
   }
