@@ -27,7 +27,7 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 |---|---|
 | **Privacy Policy URL** | `https://msync-app.glcode.id/privacy.html` |
 | **In-App Privacy Policy Link** | Tab **Vault** → kartu **About & Privacy** → tombol **Privacy Policy** |
-| **Personal Data Collected** | Detail judul di pustaka, lewat Smart Library Normalization (pengguna baru ditanya dulu, bisa dimatikan). Rating, komentar, dan daftar jika pengguna masuk Akun GLC. Tidak ada analitik, iklan, atau SDK pelacak. Isi formulir AppGallery sesuai bagian 3 dan 4 di kebijakan privasi |
+| **Personal Data Collected** | Detail judul di pustaka, lewat Smart Library Normalization (semua pengguna ditanya dulu, bisa dimatikan). Rating, komentar, dan daftar jika pengguna masuk Akun GLC. Tidak ada analitik, iklan, atau SDK pelacak. Isi formulir AppGallery sesuai bagian 3 dan 4 di kebijakan privasi |
 | **Permissions Declared** | `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` |
 | **Storage / Package Installer Permissions** | **Tidak ada** (`REQUEST_INSTALL_PACKAGES`, `QUERY_ALL_PACKAGES`, `WRITE_EXTERNAL_STORAGE` = 0) |
 | **GMS Dependency** | **None** (100% HMS/EMUI/AOSP compatible) |

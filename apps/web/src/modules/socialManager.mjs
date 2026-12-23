@@ -23,7 +23,9 @@ import {
 } from "./sharedLists.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://api.komikumo.com";
-const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
+const CATALOG_CONSENT_KEY = "msync.v1.catalogContribConsent";
+// Written before the question existed, when the feature was on by default and didn't say it sends titles.
+const LEGACY_CATALOG_CONTRIB_KEY = "msync.v1.catalogAutoContribute";
 const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
 const FOLLOWED_LISTS_KEY = "msync.v1.followedLists";
 const OWNED_LISTS_CACHE_KEY = "msync.v1.ownedListsCache";
@@ -53,16 +55,18 @@ const PRIVATE_INDEX_TAGS = new Set([
 
 /**
  * The person's answer about Smart Library Normalization: "on", "off", or "ask"
- * when nobody has answered yet. Unreadable storage counts as "ask", because an
+ * when nobody has answered yet. An "off" from before the question existed still
+ * counts, but an "on" doesn't. Unreadable storage counts as "ask", because an
  * answer that can't be read isn't a yes.
  */
 export function getCatalogContribChoice() {
   try {
     if (typeof localStorage === "undefined") return "ask";
-    const raw = localStorage.getItem(CATALOG_CONTRIB_ENABLED_KEY);
-    if (raw === "true" || raw === "1") return "on";
-    if (raw === "false" || raw === "0") return "off";
-    return "ask";
+    const answer = localStorage.getItem(CATALOG_CONSENT_KEY);
+    if (answer === "yes") return "on";
+    if (answer === "no") return "off";
+    const legacy = localStorage.getItem(LEGACY_CATALOG_CONTRIB_KEY);
+    return legacy === "false" || legacy === "0" ? "off" : "ask";
   } catch {
     return "ask";
   }
@@ -73,28 +77,10 @@ export function isCatalogAutoContributeEnabled() {
   return getCatalogContribChoice() === "on";
 }
 
-/**
- * Runs once per install, before anything can upload. The feature was on by default
- * before the first-run question existed, so installs from that time keep it on and
- * are not asked. New installs are marked "ask" and stay off until answered. An
- * answer that is already stored never changes here.
- */
-export function initCatalogContribChoice({ existingInstall = false } = {}) {
-  try {
-    if (typeof localStorage === "undefined") return "ask";
-    if (localStorage.getItem(CATALOG_CONTRIB_ENABLED_KEY) === null) {
-      localStorage.setItem(CATALOG_CONTRIB_ENABLED_KEY, existingInstall ? "true" : "ask");
-    }
-  } catch {
-    // Unreadable or full storage: stays "ask", which sends nothing.
-  }
-  return getCatalogContribChoice();
-}
-
 export function setCatalogAutoContributeEnabled(enabled) {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(CATALOG_CONTRIB_ENABLED_KEY, enabled ? "true" : "false");
+    localStorage.setItem(CATALOG_CONSENT_KEY, enabled ? "yes" : "no");
   } catch {
     // ignore storage errors
   }

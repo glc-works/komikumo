@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   createSocialManager,
   getCatalogContribChoice,
-  initCatalogContribChoice,
   isCatalogAutoContributeEnabled,
   profileAllowsAutoContribution,
   setCatalogAutoContributeEnabled,
@@ -11,7 +10,8 @@ import {
 import { saveProfileLibrary } from "../../../apps/web/src/store.mjs";
 import { t } from "../../../apps/web/src/i18n.mjs";
 
-const KEY = "msync.v1.catalogAutoContribute";
+const KEY = "msync.v1.catalogContribConsent";
+const LEGACY_KEY = "msync.v1.catalogAutoContribute";
 const OPEN = { profileId: "default", authPolicy: "NONE", isHidden: false };
 const WORK = { workId: "w1", canonicalTitle: "Solo Leveling", author: "Chugong", canonicalTags: ["action"] };
 
@@ -53,38 +53,33 @@ function makeSocial(profile = OPEN) {
   return { social, $ };
 }
 
-test("installs from before the question keep normalization on without being asked", () =>
-  withBrowser({}, () => {
-    assert.equal(initCatalogContribChoice({ existingInstall: true }), "on");
-    assert.equal(isCatalogAutoContributeEnabled(), true);
-  }));
-
-test("an earlier no stays a no, for old and new installs", async () => {
-  for (const raw of ["false", "0"]) {
-    for (const existingInstall of [true, false]) {
-      await withBrowser({ [KEY]: raw }, ({ store }) => {
-        assert.equal(initCatalogContribChoice({ existingInstall }), "off");
-        assert.equal(store.get(KEY), raw);
-      });
-    }
+test("everyone without an answer is asked, including installs that had it on", async () => {
+  for (const initial of [{}, { [LEGACY_KEY]: "true" }, { [LEGACY_KEY]: "1" }]) {
+    await withBrowser(initial, () => {
+      assert.equal(getCatalogContribChoice(), "ask");
+      assert.equal(isCatalogAutoContributeEnabled(), false);
+    });
   }
 });
 
-test("a new install waits for an answer, and looking used later doesn't turn it on", () =>
-  withBrowser({}, () => {
-    assert.equal(initCatalogContribChoice({ existingInstall: false }), "ask");
-    assert.equal(isCatalogAutoContributeEnabled(), false);
-    assert.equal(initCatalogContribChoice({ existingInstall: true }), "ask");
-    setCatalogAutoContributeEnabled(true);
-    assert.equal(getCatalogContribChoice(), "on");
-  }));
+test("a no from before the question stays a no until the person says yes", async () => {
+  for (const raw of ["false", "0"]) {
+    await withBrowser({ [LEGACY_KEY]: raw }, () => {
+      assert.equal(getCatalogContribChoice(), "off");
+      setCatalogAutoContributeEnabled(true);
+      assert.equal(getCatalogContribChoice(), "on");
+      setCatalogAutoContributeEnabled(false);
+      assert.equal(getCatalogContribChoice(), "off");
+    });
+  }
+});
 
 test("unreadable storage never counts as a yes", () =>
-  withBrowser({}, () => {
+  withBrowser({ [KEY]: "yes" }, () => {
     globalThis.localStorage.getItem = () => {
       throw new Error("blocked");
     };
-    assert.equal(initCatalogContribChoice({ existingInstall: true }), "ask");
+    assert.equal(getCatalogContribChoice(), "ask");
     assert.equal(isCatalogAutoContributeEnabled(), false);
   }));
 
@@ -98,13 +93,14 @@ test("hidden and PIN-locked profiles never contribute on their own", () => {
 
 test("without a yes, or in a private profile, no automatic path makes a request", async () => {
   const cases = [
-    ["ask", OPEN],
-    ["false", OPEN],
-    ["true", { ...OPEN, isHidden: true }],
-    ["true", { ...OPEN, authPolicy: "BIOMETRIC_OR_PIN" }],
+    [{}, OPEN],
+    [{ [LEGACY_KEY]: "true" }, OPEN],
+    [{ [KEY]: "no" }, OPEN],
+    [{ [KEY]: "yes" }, { ...OPEN, isHidden: true }],
+    [{ [KEY]: "yes" }, { ...OPEN, authPolicy: "BIOMETRIC_OR_PIN" }],
   ];
-  for (const [choice, profile] of cases) {
-    await withBrowser({ [KEY]: choice }, async ({ requests }) => {
+  for (const [stored, profile] of cases) {
+    await withBrowser(stored, async ({ requests }) => {
       saveProfileLibrary("default", [WORK]);
       const { social } = makeSocial(profile);
       await social.contributeLibraryToCatalog({ force: false });
@@ -112,18 +108,18 @@ test("without a yes, or in a private profile, no automatic path makes a request"
       await social.syncCloudChapters(WORK, [{ chapterNumber: 1, name: "Ch. 1" }]);
       await social.syncCategoriesToCloudLists();
       await social.loadWorkSocialPanel(WORK);
-      assert.deepEqual(requests, [], `${choice} ${JSON.stringify(profile)}`);
+      assert.deepEqual(requests, [], `${JSON.stringify(stored)} ${JSON.stringify(profile)}`);
     });
   }
 });
 
 test("with a yes the library is sent, and ratings wait for a tap only without one", async () => {
-  await withBrowser({ [KEY]: "true" }, async ({ requests }) => {
+  await withBrowser({ [KEY]: "yes" }, async ({ requests }) => {
     saveProfileLibrary("default", [WORK]);
     await makeSocial().social.contributeLibraryToCatalog({ force: true });
     assert.ok(requests.some((u) => u.endsWith("/v1/works/catalog-check")));
   });
-  await withBrowser({ [KEY]: "false" }, async ({ requests }) => {
+  await withBrowser({ [KEY]: "no" }, async ({ requests }) => {
     const { social, $ } = makeSocial();
     await social.loadWorkSocialPanel(WORK);
     assert.equal($("detail-social-ask").hidden, false);

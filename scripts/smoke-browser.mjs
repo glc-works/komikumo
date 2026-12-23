@@ -263,7 +263,7 @@ async function main() {
     const report = await cdp.eval(`(() => {
       const onboardModal = document.getElementById("modal-onboarding");
       const modalWasOpen = Boolean(onboardModal?.classList.contains("open"));
-      const choiceKey = "msync.v1.catalogAutoContribute";
+      const choiceKey = "msync.v1.catalogContribConsent";
       const normalizeQuestion = { before: localStorage.getItem(choiceKey) };
       if (modalWasOpen) {
         document.getElementById("btn-onboard-skip")?.click();
@@ -312,10 +312,10 @@ async function main() {
     const nq = report.normalizeQuestion;
     if (
       !report.modalWasOpen ||
-      nq.before !== "ask" ||
+      nq.before !== null ||
       !nq.asked ||
-      nq.pending !== "ask" ||
-      nq.after !== "false" ||
+      nq.pending !== null ||
+      nq.after !== "no" ||
       !nq.closed ||
       nq.badge !== "Off"
     ) {
@@ -478,8 +478,9 @@ async function main() {
       localStorage.removeItem("msync.v1.profile.default.library");
       localStorage.removeItem("msync.v1.profile.default.progress");
       localStorage.setItem("msync.v1.onboardingSeen", "1");
-      // Looks like an install from before the normalization question existed.
-      localStorage.removeItem("msync.v1.catalogAutoContribute");
+      // Looks like an install from before the normalization question existed, with the feature on.
+      localStorage.removeItem("msync.v1.catalogContribConsent");
+      localStorage.setItem("msync.v1.catalogAutoContribute", "true");
       const db = await new Promise((res, rej) => {
         const req = indexedDB.open("msync-offline-cbz-v1", 3);
         req.onsuccess = () => res(req.result);
@@ -498,14 +499,28 @@ async function main() {
       15_000,
       "WASM engine ready after OAuth redirect",
     );
-    const upgradeCheck = await cdp.eval(`(() => {
-      const choice = localStorage.getItem("msync.v1.catalogAutoContribute");
-      // Keep the made-up library below away from the live catalog.
-      localStorage.setItem("msync.v1.catalogAutoContribute", "false");
-      return { choice, asked: Boolean(document.getElementById("modal-onboarding")?.classList.contains("open")) };
-    })()`);
-    if (upgradeCheck.choice !== "true" || upgradeCheck.asked) {
-      throw new Error(`Existing install must keep normalization on without a question: ${JSON.stringify(upgradeCheck)}`);
+    const upgradeCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const modal = document.getElementById("modal-onboarding");
+          if (!modal?.classList.contains("open")) return null;
+          const result = {
+            onlyQuestion:
+              document.getElementById("onboard-step-welcome").hidden &&
+              !document.getElementById("onboard-step-normalize").hidden,
+            before: localStorage.getItem("msync.v1.catalogContribConsent"),
+          };
+          // A no also keeps the made-up library below away from the live catalog.
+          document.getElementById("btn-normalize-no").click();
+          result.after = localStorage.getItem("msync.v1.catalogContribConsent");
+          result.closed = !modal.classList.contains("open");
+          return result;
+        })()`),
+      10_000,
+      "normalization question for an existing install",
+    );
+    if (!upgradeCheck.onlyQuestion || upgradeCheck.before !== null || upgradeCheck.after !== "no" || !upgradeCheck.closed) {
+      throw new Error(`Existing install must be asked before anything is sent: ${JSON.stringify(upgradeCheck)}`);
     }
     // After expired PKCE state clears, loading skeleton must not stay stuck
     const oauthRecover = await waitFor(

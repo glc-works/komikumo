@@ -79,7 +79,6 @@ import { createDownloadManager } from "./modules/downloadManager.mjs";
 import {
   createSocialManager,
   getCatalogContribChoice,
-  initCatalogContribChoice,
   isCatalogAutoContributeEnabled,
   profileAllowsAutoContribution,
   setCatalogAutoContributeEnabled,
@@ -3206,14 +3205,6 @@ function openOnboardingStep(step) {
   if (asking) $("onboarding-normalize-title")?.focus({ preventScroll: true });
 }
 
-/** True for installs that were in use before the normalization question existed. */
-function hasUsedAppBefore() {
-  if (loadOnboardingSeen()) return true;
-  const active = getActiveProfile().profileId;
-  const ids = new Set([active, ...(loadRegistry()?.profiles || []).map((p) => p?.profileId).filter(Boolean)]);
-  return [...ids].some((id) => peekProfileLibrary(id).length > 0 || isSyncConfiguredForProfile(id));
-}
-
 function maybeShowFirstRunOnboarding() {
   if (new URLSearchParams(window.location.search).has("code")) return;
   const isFreshStart =
@@ -3221,7 +3212,7 @@ function maybeShowFirstRunOnboarding() {
     getLibrary().length === 0 &&
     !isSyncConfiguredForProfile(getActiveProfile().profileId);
   if (isFreshStart) openOnboardingStep("welcome");
-  // Signed in or reloaded before answering: ask only the question.
+  // Already using the app, or left before answering: ask only the question.
   else if (getCatalogContribChoice() === "ask") openOnboardingStep("normalize");
 }
 
@@ -3232,7 +3223,6 @@ async function boot() {
   applyGridColumns(state.gridColumns);
   const bootProfileId = getActiveProfile().profileId;
   await hydrateProfileDataFromIdb(bootProfileId);
-  initCatalogContribChoice({ existingInstall: hasUsedAppBefore() });
   const bootParams = new URLSearchParams(window.location.search);
   const hasOAuthCode = bootParams.has("code");
   if (hasOAuthCode) {
