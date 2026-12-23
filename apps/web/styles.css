@@ -3270,6 +3270,25 @@ body.reader-chrome-hidden .view-container {
   flex-shrink: 0;
 }
 
+.onboarding-step {
+  gap: 16px;
+}
+
+.onboarding-consent-notes {
+  gap: 10px;
+}
+
+.onboarding-consent-notes p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+#onboarding-normalize-title:focus {
+  outline: none;
+}
+
 .onboarding-hero {
   display: flex;
   flex-direction: column;

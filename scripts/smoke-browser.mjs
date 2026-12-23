@@ -263,8 +263,18 @@ async function main() {
     const report = await cdp.eval(`(() => {
       const onboardModal = document.getElementById("modal-onboarding");
       const modalWasOpen = Boolean(onboardModal?.classList.contains("open"));
+      const choiceKey = "msync.v1.catalogAutoContribute";
+      const normalizeQuestion = { before: localStorage.getItem(choiceKey) };
       if (modalWasOpen) {
         document.getElementById("btn-onboard-skip")?.click();
+        // Leaving the welcome step must ask about normalization before anything else happens.
+        const step = document.getElementById("onboard-step-normalize");
+        normalizeQuestion.asked = Boolean(onboardModal.classList.contains("open") && step && !step.hidden);
+        normalizeQuestion.pending = localStorage.getItem(choiceKey);
+        document.getElementById("btn-normalize-no")?.click();
+        normalizeQuestion.after = localStorage.getItem(choiceKey);
+        normalizeQuestion.closed = !onboardModal.classList.contains("open");
+        normalizeQuestion.badge = document.getElementById("account-catalog-contrib-badge")?.textContent;
       }
       // Fresh empty profiles guide straight to Browse ("Add Your First Source") after onboarding.
       const browseGuided = Boolean(document.getElementById("view-browse")?.classList.contains("active"));
@@ -289,6 +299,7 @@ async function main() {
       const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
       return {
         modalWasOpen,
+        normalizeQuestion,
         homeVisible,
         navChecks,
         accountOpen,
@@ -298,6 +309,18 @@ async function main() {
       };
     })()`);
 
+    const nq = report.normalizeQuestion;
+    if (
+      !report.modalWasOpen ||
+      nq.before !== "ask" ||
+      !nq.asked ||
+      nq.pending !== "ask" ||
+      nq.after !== "false" ||
+      !nq.closed ||
+      nq.badge !== "Off"
+    ) {
+      throw new Error(`First-run normalization question failed: ${JSON.stringify(report)}`);
+    }
     if (!report.homeVisible) {
       throw new Error(`Home screen stayed empty/hidden after boot: ${JSON.stringify(report)}`);
     }
@@ -455,6 +478,8 @@ async function main() {
       localStorage.removeItem("msync.v1.profile.default.library");
       localStorage.removeItem("msync.v1.profile.default.progress");
       localStorage.setItem("msync.v1.onboardingSeen", "1");
+      // Looks like an install from before the normalization question existed.
+      localStorage.removeItem("msync.v1.catalogAutoContribute");
       const db = await new Promise((res, rej) => {
         const req = indexedDB.open("msync-offline-cbz-v1", 3);
         req.onsuccess = () => res(req.result);
@@ -473,6 +498,15 @@ async function main() {
       15_000,
       "WASM engine ready after OAuth redirect",
     );
+    const upgradeCheck = await cdp.eval(`(() => {
+      const choice = localStorage.getItem("msync.v1.catalogAutoContribute");
+      // Keep the made-up library below away from the live catalog.
+      localStorage.setItem("msync.v1.catalogAutoContribute", "false");
+      return { choice, asked: Boolean(document.getElementById("modal-onboarding")?.classList.contains("open")) };
+    })()`);
+    if (upgradeCheck.choice !== "true" || upgradeCheck.asked) {
+      throw new Error(`Existing install must keep normalization on without a question: ${JSON.stringify(upgradeCheck)}`);
+    }
     // After expired PKCE state clears, loading skeleton must not stay stuck
     const oauthRecover = await waitFor(
       () =>

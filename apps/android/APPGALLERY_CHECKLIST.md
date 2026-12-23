@@ -27,13 +27,13 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 |---|---|
 | **Privacy Policy URL** | `https://msync-app.glcode.id/privacy.html` |
 | **In-App Privacy Policy Link** | Tab **Vault** → kartu **About & Privacy** → tombol **Privacy Policy** |
-| **Personal Data Collected** | **None / Zero** (tidak ada login, tidak ada analitik, tidak ada iklan, tidak ada SDK pelacak) |
+| **Personal Data Collected** | Detail judul di pustaka, lewat Smart Library Normalization (pengguna baru ditanya dulu, bisa dimatikan). Rating, komentar, dan daftar jika pengguna masuk Akun GLC. Tidak ada analitik, iklan, atau SDK pelacak. Isi formulir AppGallery sesuai bagian 3 dan 4 di kebijakan privasi |
 | **Permissions Declared** | Hanya 2 izin normal: `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE` |
 | **Storage / Package Installer Permissions** | **Tidak ada** (`REQUEST_INSTALL_PACKAGES`, `QUERY_ALL_PACKAGES`, `WRITE_EXTERNAL_STORAGE` = 0) |
 | **GMS Dependency** | **None** (100% HMS/EMUI/AOSP compatible) |
 
 ### Penjelasan Izin (jika diminta reviewer)
-- `INTERNET`: Digunakan hanya saat pengguna mengonfigurasi server WebDAV pribadi untuk sinkronisasi pustaka terenkripsi (MSE2 AES-256-GCM) atau menambahkan URL repositori plugin portabel HTTPS milik pihak ketiga secara manual (BYOR).
+- `INTERNET`: Digunakan untuk sinkronisasi dengan penyimpanan pilihan pengguna, untuk sumber dan repositori plugin HTTPS yang ditambahkan pengguna (BYOR), untuk Smart Library Normalization jika pengguna mengaktifkannya, serta untuk rating dan komentar.
 - `ACCESS_NETWORK_STATE`: Digunakan untuk mengecek ketersediaan jaringan sebelum memulai sinkronisasi atau penyegaran katalog yang dipicu pengguna.
 
 ---
@@ -61,7 +61,7 @@ Key Features:
 • Multi-Profile Privacy Vault: Separate reading profiles with optional PIN protection and screen-capture protection.
 • End-to-End Encrypted WebDAV Sync: Synchronize reading progress and library metadata across Android, Web PWA, and Desktop using AES-256-GCM encryption on your own WebDAV server.
 • Portable Non-APK Plugin Architecture (BYOR): Zero bundled third-party sites and zero APK extensions. Optionally connect user-chosen HTTPS repositories verified with Ed25519 signatures and SHA-256 hashes.
-• Clean & Lightweight: Zero ads, zero tracking, zero Google Play Services dependency.
+• Clean & Lightweight: Zero ads, no analytics SDKs, zero Google Play Services dependency.
 ```
 
 ### Full Description (ID)
@@ -73,7 +73,7 @@ Fitur Utama:
 • Vault Privasi Multi-Profil: Pisahkan profil pustaka dengan perlindungan PIN opsional.
 • Sinkronisasi WebDAV Terenkripsi E2E: Sinkronkan progres baca antar Android, Web PWA, dan Desktop menggunakan enkripsi AES-256-GCM ke server WebDAV milik Anda sendiri.
 • Arsitektur Plugin Portabel Non-APK (BYOR): Tanpa situs pihak ketiga bawaan dan tanpa pemasangan APK tambahan. Opsional menghubungkan repositori HTTPS pilihan pengguna dengan verifikasi tanda tangan Ed25519 & SHA-256.
-• Bersih & Ringan: Bebas iklan, bebas pelacakan, dan berjalan penuh di perangkat Huawei EMUI tanpa Google Play Services.
+• Bersih & Ringan: Bebas iklan, tanpa SDK analitik, dan berjalan penuh di perangkat Huawei EMUI tanpa Google Play Services.
 ```
 
 ---
@@ -81,5 +81,5 @@ Fitur Utama:
 ## 5. Content Rating & Copyright Notes untuk Reviewer
 
 - **Zero Bundled Content**: Aplikasi tidak menyertakan situs komik, katalog, atau konten berhak cipta bawaan. Pengguna membaca arsip `.cbz` lokal milik mereka sendiri atau menghubungkan server/repositori pribadi (BYOR).
-- **Test Account**: Tidak diperlukan (aplikasi tidak memakai sistem login).
+- **Test Account**: Tidak diperlukan untuk membaca (login Akun GLC hanya untuk sinkronisasi, rating, komentar, dan daftar).
 - **Catatan Backup Keystore**: Production keystore (`msync-release`) sudah terpasang aman di GitHub Secrets repo `glc-works/komikumo` (`MSYNC_KEYSTORE_BASE64`, `MSYNC_KEYSTORE_PASSWORD`, `MSYNC_KEY_ALIAS`, `MSYNC_KEY_PASSWORD`). Build rilis otomatis telah dinonaktifkan karena pengembangan Android dipusatkan di `glc-works/komikumo-android`; untuk rilis historis/darurat, jalankan workflow `Android Release` secara manual melalui `workflow_dispatch` di GitHub Actions.

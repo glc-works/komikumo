@@ -76,7 +76,14 @@ import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
 import { createDownloadManager } from "./modules/downloadManager.mjs";
-import { createSocialManager } from "./modules/socialManager.mjs";
+import {
+  createSocialManager,
+  getCatalogContribChoice,
+  initCatalogContribChoice,
+  isCatalogAutoContributeEnabled,
+  profileAllowsAutoContribution,
+  setCatalogAutoContributeEnabled,
+} from "./modules/socialManager.mjs";
 import { createTrackersManager } from "./modules/trackersManager.mjs";
 import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
@@ -1994,8 +2001,23 @@ function bindEvents() {
         const snapshot = await res.json();
         enrichActiveLibraryFromCatalog(snapshot);
       }
-      const cloudRes = await social.contributeLibraryToCatalog({ force: true, silent: false });
       const statusEl = $("catalog-enrich-status");
+      if (!isCatalogAutoContributeEnabled()) {
+        if (statusEl) {
+          statusEl.textContent =
+            "Normalized on this device only, nothing was sent. To use the Komikumo catalog too, turn on Smart Library Normalization in Account.";
+          statusEl.hidden = false;
+        }
+        return;
+      }
+      if (!profileAllowsAutoContribution(getActiveProfile())) {
+        if (statusEl) {
+          statusEl.textContent = "Normalized on this device only. Hidden and PIN-locked profiles never send titles.";
+          statusEl.hidden = false;
+        }
+        return;
+      }
+      const cloudRes = await social.contributeLibraryToCatalog({ force: true, silent: false });
       if (statusEl && (cloudRes.processed > 0 || cloudRes.enrichedCount > 0)) {
         statusEl.textContent = `Smart Normalization synced ${cloudRes.processed} title(s) · enriched ${cloudRes.enrichedCount || 0} locally${cloudRes.chaptersSynced ? ` · ${cloudRes.chaptersSynced} ch.` : ""}.`;
         statusEl.hidden = false;
@@ -2996,42 +3018,67 @@ function bindEvents() {
 
   // First-Run Welcome Onboarding sheet
   const onboardModal = $("modal-onboarding");
-  const dismissOnboarding = () => {
+  let afterOnboarding = null;
+  const closeOnboarding = () => {
     saveOnboardingSeen(true);
     onboardModal?.classList.remove("open");
+    const next = afterOnboarding;
+    afterOnboarding = null;
+    next?.();
   };
+  // Every way out of the welcome step goes through the normalization question first,
+  // including sign-in, which leaves the page.
+  const leaveWelcome = (next = null) => {
+    afterOnboarding = next;
+    if (getCatalogContribChoice() === "ask") {
+      saveOnboardingSeen(true);
+      openOnboardingStep("normalize");
+      return;
+    }
+    closeOnboarding();
+  };
+  const answerNormalizeQuestion = (accepted) => {
+    setCatalogAutoContributeEnabled(accepted);
+    social.renderCatalogContribBadge();
+    if (accepted) social.scheduleLibraryCatalogContribution(3000);
+    closeOnboarding();
+  };
+  // Closing the question without choosing counts as a no.
+  const dismissOnboarding = () => {
+    if (isNormalizeQuestionOpen()) answerNormalizeQuestion(false);
+    else leaveWelcome();
+  };
+  $("btn-normalize-yes")?.addEventListener("click", () => answerNormalizeQuestion(true));
+  $("btn-normalize-no")?.addEventListener("click", () => answerNormalizeQuestion(false));
   $("btn-onboard-glc-signin")?.addEventListener("click", () => {
-    dismissOnboarding();
-    startGlcOAuthSignIn();
+    leaveWelcome(() => startGlcOAuthSignIn());
   });
   $("btn-onboard-add-source")?.addEventListener("click", () => {
-    dismissOnboarding();
-    navigateToAddFirstSource();
+    leaveWelcome(() => navigateToAddFirstSource());
   });
   $("btn-onboard-try-creators")?.addEventListener("click", () => {
-    dismissOnboarding();
-    navigateToCreatorsShelf();
+    leaveWelcome(() => navigateToCreatorsShelf());
   });
   $("btn-onboard-glc-signup")?.addEventListener("click", () => {
     saveOnboardingSeen(true);
   });
   $("btn-onboard-byos")?.addEventListener("click", () => {
-    dismissOnboarding();
-    openAccountSheet("sync");
-    if ($("sync-advanced-details")) $("sync-advanced-details").open = true;
+    leaveWelcome(() => {
+      openAccountSheet("sync");
+      if ($("sync-advanced-details")) $("sync-advanced-details").open = true;
+    });
   });
   $("btn-onboard-tachibk")?.addEventListener("click", () => {
-    dismissOnboarding();
-    openAccountSheet("backup");
+    leaveWelcome(() => openAccountSheet("backup"));
   });
   $("btn-onboard-skip")?.addEventListener("click", () => {
-    dismissOnboarding();
-    if (shouldGuideToAddSource(getZeroSourceState())) {
-      navigateToAddFirstSource();
-    }
+    leaveWelcome(() => {
+      if (shouldGuideToAddSource(getZeroSourceState())) navigateToAddFirstSource();
+    });
   });
   onboardModal?.addEventListener("click", (ev) => {
-    if (ev.target === onboardModal) dismissOnboarding();
+    // A stray tap outside must not answer the question for them.
+    if (ev.target === onboardModal && !isNormalizeQuestionOpen()) dismissOnboarding();
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && onboardModal?.classList.contains("open")) {
@@ -3144,12 +3191,38 @@ function bindEvents() {
   };
 }
 
+function isNormalizeQuestionOpen() {
+  return Boolean($("modal-onboarding")?.classList.contains("open")) && !$("onboard-step-normalize")?.hidden;
+}
+
+function openOnboardingStep(step) {
+  const modal = $("modal-onboarding");
+  if (!modal) return;
+  const asking = step === "normalize";
+  if ($("onboard-step-welcome")) $("onboard-step-welcome").hidden = asking;
+  if ($("onboard-step-normalize")) $("onboard-step-normalize").hidden = !asking;
+  modal.setAttribute("aria-labelledby", asking ? "onboarding-normalize-title" : "onboarding-title");
+  modal.classList.add("open");
+  if (asking) $("onboarding-normalize-title")?.focus({ preventScroll: true });
+}
+
+/** True for installs that were in use before the normalization question existed. */
+function hasUsedAppBefore() {
+  if (loadOnboardingSeen()) return true;
+  const active = getActiveProfile().profileId;
+  const ids = new Set([active, ...(loadRegistry()?.profiles || []).map((p) => p?.profileId).filter(Boolean)]);
+  return [...ids].some((id) => peekProfileLibrary(id).length > 0 || isSyncConfiguredForProfile(id));
+}
+
 function maybeShowFirstRunOnboarding() {
-  if (loadOnboardingSeen()) return;
-  if (getLibrary().length > 0) return;
-  if (isSyncConfiguredForProfile(getActiveProfile().profileId)) return;
   if (new URLSearchParams(window.location.search).has("code")) return;
-  $("modal-onboarding")?.classList.add("open");
+  const isFreshStart =
+    !loadOnboardingSeen() &&
+    getLibrary().length === 0 &&
+    !isSyncConfiguredForProfile(getActiveProfile().profileId);
+  if (isFreshStart) openOnboardingStep("welcome");
+  // Signed in or reloaded before answering: ask only the question.
+  else if (getCatalogContribChoice() === "ask") openOnboardingStep("normalize");
 }
 
 /* ---------- BOOTSTRAP ---------- */
@@ -3159,6 +3232,7 @@ async function boot() {
   applyGridColumns(state.gridColumns);
   const bootProfileId = getActiveProfile().profileId;
   await hydrateProfileDataFromIdb(bootProfileId);
+  initCatalogContribChoice({ existingInstall: hasUsedAppBefore() });
   const bootParams = new URLSearchParams(window.location.search);
   const hasOAuthCode = bootParams.has("code");
   if (hasOAuthCode) {
