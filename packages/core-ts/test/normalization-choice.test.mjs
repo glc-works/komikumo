@@ -7,7 +7,8 @@ import {
   profileAllowsAutoContribution,
   setCatalogAutoContributeEnabled,
 } from "../../../apps/web/src/modules/socialManager.mjs";
-import { saveProfileLibrary } from "../../../apps/web/src/store.mjs";
+import { saveProfileLibrary, saveProfileSyncConfig } from "../../../apps/web/src/store.mjs";
+import { createMigrationManager } from "../../../apps/web/src/modules/migrationManager.mjs";
 import { t } from "../../../apps/web/src/i18n.mjs";
 
 const KEY = "msync.v1.catalogContribConsent";
@@ -38,14 +39,14 @@ function withBrowser(initial, run) {
   });
 }
 
-function makeSocial(profile = OPEN) {
+function makeSocial(profile = OPEN, incognitoMode = false) {
   const els = new Map();
   const $ = (id) => {
     if (!els.has(id)) els.set(id, { hidden: false, textContent: "", innerHTML: "" });
     return els.get(id);
   };
   const social = createSocialManager({
-    state: { incognitoMode: false },
+    state: { incognitoMode },
     $,
     showToast() {},
     getActiveProfile: () => profile,
@@ -129,6 +130,68 @@ test("with a yes the library is sent, and ratings wait for a tap only without on
     assert.ok(requests.some((u) => u.endsWith("/v1/works/resolve")));
   });
 });
+
+test("incognito never looks a title up until the person taps", () =>
+  withBrowser({ [KEY]: "yes" }, async ({ requests }) => {
+    const { social, $ } = makeSocial(OPEN, true);
+    await social.loadWorkSocialPanel(WORK);
+    assert.equal($("detail-social-ask").hidden, false);
+    assert.deepEqual(requests, []);
+  }));
+
+test("migration asks the catalog for hints only when a title may be looked up", async () => {
+  const work = { ...WORK, cloudWorkId: "cloud-1" };
+  const cases = [
+    ["yes", OPEN, false, work, 1],
+    ["no", OPEN, false, work, 0],
+    ["yes", OPEN, true, work, 0],
+    ["yes", { ...OPEN, isHidden: true }, false, work, 0],
+    ["yes", OPEN, false, { ...work, canonicalTags: ["Hentai"] }, 0],
+  ];
+  for (const [answer, profile, incognito, target, expected] of cases) {
+    await withBrowser({ [KEY]: answer }, async ({ requests }) => {
+      const { social } = makeSocial(profile, incognito);
+      const migration = createMigrationManager({
+        state: {},
+        social,
+        getActiveProfile: () => profile,
+        activeProfileAllowsNsfw: () => false,
+      });
+      await migration.searchMigrationCandidates(target, "Solo Leveling");
+      assert.equal(requests.length, expected, `${answer} ${JSON.stringify(profile)} ${incognito}`);
+    });
+  }
+});
+
+test("the automatic category sync leaves adult titles out", () =>
+  withBrowser({ [KEY]: "yes" }, async () => {
+    const bodies = [];
+    globalThis.window.fetch = async (url, init) => {
+      bodies.push(JSON.parse(init?.body || "{}"));
+      return { ok: true, status: 200, json: async () => ({ lists: [] }) };
+    };
+    saveProfileSyncConfig("default", { backend: "glc_drive", glcOidcAccessToken: "token" });
+    saveProfileLibrary("default", [
+      { ...WORK, cloudWorkId: "ok-1", categories: ["Fav"] },
+      { ...WORK, workId: "w2", canonicalTags: ["hentai"], cloudWorkId: "adult-1", categories: ["Fav"] },
+      { ...WORK, workId: "w3", isNsfw: true, cloudWorkId: "adult-2", categories: ["Fav"] },
+    ]);
+    await makeSocial().social.syncCategoriesToCloudLists();
+    assert.deepEqual(bodies.map((b) => b.categories.map((c) => c.workIds)), [[["ok-1"]]]);
+  }));
+
+test("a no that can't be saved still stops sending", () =>
+  withBrowser({ [KEY]: "yes" }, () => {
+    const { setItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = () => {
+      throw new Error("full");
+    };
+    assert.equal(setCatalogAutoContributeEnabled(false), false);
+    assert.equal(isCatalogAutoContributeEnabled(), false);
+    globalThis.localStorage.setItem = setItem;
+    assert.equal(setCatalogAutoContributeEnabled(true), true);
+    assert.equal(isCatalogAutoContributeEnabled(), true);
+  }));
 
 test("the question is translated in every language", () => {
   const keys = ["Title", "Why", "What", "Stored", "Freedom", "Yes", "No", "Privacy"].map((k) => `normalizeAsk${k}`);

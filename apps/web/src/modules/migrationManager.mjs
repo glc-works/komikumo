@@ -93,9 +93,10 @@ export function createMigrationManager(ctx) {
     const rawApkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
     const allowNsfw = activeProfileAllowsNsfw();
 
-    // Fetch opaque availability hints with a short timeout so offline migration never stalls
+    // Fetch opaque availability hints with a short timeout so offline migration never stalls.
+    // The request names the title, so it follows the same answer as every other automatic lookup.
     let availability = [];
-    if (work?.cloudWorkId && ctx.social?.fetchWorkDetails) {
+    if (work?.cloudWorkId && ctx.social?.mayLookUpAutomatically?.(work)) {
       const details = await Promise.race([
         ctx.social.fetchWorkDetails(work.cloudWorkId).catch(() => null),
         new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
@@ -401,6 +402,7 @@ export function createMigrationManager(ctx) {
 
   return {
     openMigrateSourceModal,
+    searchMigrationCandidates,
     wireMigrationEvents,
     executeMigration,
   };

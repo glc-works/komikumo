@@ -71,7 +71,7 @@
     <h2>1. Ads, Accounts &amp; Anonymous Usage Stats</h2>
     <p>
       Komikumo has <strong>no ads</strong>, does <strong>not</strong> sell or rent your data, and does not require an account to read.
-      Some features do send data to GLC Works. Sections 3 and 4 say which ones, what they send, and how to turn them off.
+      Some features do send data to GLC Works. Sections 2, 3, and 4 say which ones and what they send.
     </p>
     <p>
       <strong>Android store edition and Desktop app:</strong> no analytics SDKs and no crash-reporting SDKs.
@@ -94,9 +94,14 @@
     <h2>2. Local-First Storage &amp; Vault Security</h2>
     <p>
       Your reading library, reading progress, local <code>.cbz</code> bookmarks, profile configurations, and optional Stealth Vault PIN hashes are stored on your device.
-      Details of the titles in your library leave it only through the features in sections 3 and 4. If you turn on sync, your library and progress are also copied to the storage you chose.
-      When you configure optional WebDAV synchronization, snapshots are encrypted end-to-end on your device using AES-256-GCM (<code>MSE2</code>) with a passphrase that only you hold.
+      Titles leave your device through the features in sections 3 and 4, and in these cases:
     </p>
+    <ul>
+      <li><strong>Sync:</strong> if you turn it on, your library and progress are copied to the storage you connect: GLC Drive, which GLC Works runs, or your own WebDAV or S3 storage. If you set a sync passphrase, they are encrypted on your device first, using AES-256-GCM (<code>MSE2</code>), and only you hold the passphrase. Without a passphrase, whoever runs that storage could read them.</li>
+      <li><strong>Trackers:</strong> if you connect AniList, MyAnimeList, Kitsu, or MangaUpdates, the app sends your title searches and reading progress to that service.</li>
+      <li><strong>Sources you add:</strong> they receive your searches, including when you move a title to another source, and see which titles and chapters you open there.</li>
+      <li><strong>Creators:</strong> searches and series in the Creators section come from our server, so it sees what you search for and open there.</li>
+    </ul>
 
     <h2 id="normalization">3. Smart Library Normalization</h2>
     <p>
@@ -116,7 +121,7 @@
 
     <h2>4. Ratings, Comments &amp; Shared Lists</h2>
     <p>
-      To show ratings and comments, we look up the title, which sends its details to our server. If Smart Library Normalization is on, this happens when you open a title. If it is off, it happens only when you ask for the ratings or comments.
+      To show ratings and comments, we look up the title, which sends its details to our server. If Smart Library Normalization is on, this happens when you open a title. If it is off, or while Incognito Mode is on, it happens only when you ask for the ratings or comments.
       Ratings, comments, and shared lists are saved to your GLC Account when you post or share them, and other people can see comments and the lists you make public.
     </p>
 
@@ -143,11 +148,14 @@
     <p>
       <strong>Fonts:</strong> the app loads its fonts from Google Fonts, so Google sees your IP address and browser type when they are downloaded. It does not see what you read.
     </p>
+    <p>
+      <strong>Updates:</strong> the Android app asks GitHub whether a newer version is available, so GitHub sees your IP address.
+    </p>
 
     <h2>7. Data Deletion &amp; Contact</h2>
     <p>
       Clearing app data or uninstalling Komikumo permanently deletes the records on your device. It does not delete what you saved to your account, your sync storage, or the catalog in section 3.
-      Anonymous usage counts are not linked to your name or account, so we cannot find and delete the counts of one person.
+      The Umami counts are not linked to your name or account, so we cannot find and delete the counts of one person. Firebase ties its data to a random ID for the installation, which changes when you clear the app data or reinstall.
       For privacy inquiries or security reports, please open an issue or contact the maintainer at
       <a href="https://github.com/glc-works/komikumo" target="_blank" rel="noopener">github.com/glc-works/komikumo</a>.
     </p>
@@ -162,7 +170,7 @@
     <h2>1. Iklan, Akun &amp; Statistik Penggunaan Anonim</h2>
     <p>
       Komikumo <strong>bebas iklan</strong>, <strong>tidak</strong> menjual atau menyewakan data Anda, dan tidak mewajibkan akun untuk membaca.
-      Beberapa fitur memang mengirim data ke GLC Works. Bagian 3 dan 4 menjelaskan fitur yang mana, apa yang dikirim, dan cara mematikannya.
+      Beberapa fitur memang mengirim data ke GLC Works. Bagian 2, 3, dan 4 menjelaskan fitur yang mana dan apa yang dikirim.
     </p>
     <p>
       <strong>Aplikasi Android edisi store dan aplikasi Desktop:</strong> tidak menyertakan SDK analitik maupun SDK pelaporan crash.
@@ -185,9 +193,14 @@
     <h2>2. Penyimpanan Lokal &amp; Keamanan Vault</h2>
     <p>
       Daftar pustaka, progres baca, arsip <code>.cbz</code> lokal, profil, dan hash PIN Vault tersimpan di perangkat Anda.
-      Detail judul di pustaka Anda hanya keluar lewat fitur di bagian 3 dan 4. Jika Anda mengaktifkan sinkronisasi, pustaka dan progres Anda juga disalin ke penyimpanan yang Anda pilih.
-      Jika Anda mengaktifkan sinkronisasi WebDAV opsional, snapshot pustaka dienkripsi ujung-ke-ujung (AES-256-GCM / <code>MSE2</code>) di perangkat Anda sebelum dikirim ke server WebDAV milik Anda sendiri.
+      Judul keluar dari perangkat Anda lewat fitur di bagian 3 dan 4, serta dalam hal berikut:
     </p>
+    <ul>
+      <li><strong>Sinkronisasi:</strong> jika Anda mengaktifkannya, pustaka dan progres Anda disalin ke penyimpanan yang Anda hubungkan: GLC Drive, yang dijalankan GLC Works, atau penyimpanan WebDAV atau S3 milik Anda. Jika Anda memasang frasa sandi sinkronisasi, datanya dienkripsi dulu di perangkat Anda dengan AES-256-GCM (<code>MSE2</code>), dan hanya Anda yang memegang frasa sandinya. Tanpa frasa sandi, pengelola penyimpanan itu bisa membacanya.</li>
+      <li><strong>Tracker:</strong> jika Anda menghubungkan AniList, MyAnimeList, Kitsu, atau MangaUpdates, aplikasi mengirim pencarian judul dan progres baca Anda ke layanan itu.</li>
+      <li><strong>Sumber yang Anda tambahkan:</strong> sumber itu menerima pencarian Anda, termasuk saat Anda memindahkan judul ke sumber lain, dan melihat judul serta chapter yang Anda buka di sana.</li>
+      <li><strong>Kreator:</strong> pencarian dan seri di bagian Kreator berasal dari server kami, jadi server kami melihat apa yang Anda cari dan buka di sana.</li>
+    </ul>
 
     <h2 id="normalisasi">3. Smart Library Normalization</h2>
     <p>
@@ -207,7 +220,7 @@
 
     <h2>4. Rating, Komentar &amp; Daftar yang Dibagikan</h2>
     <p>
-      Untuk menampilkan rating dan komentar, kami mencari judulnya, sehingga detail judul itu dikirim ke server kami. Jika Smart Library Normalization aktif, ini terjadi saat Anda membuka sebuah judul. Jika tidak aktif, ini hanya terjadi saat Anda meminta rating atau komentarnya.
+      Untuk menampilkan rating dan komentar, kami mencari judulnya, sehingga detail judul itu dikirim ke server kami. Jika Smart Library Normalization aktif, ini terjadi saat Anda membuka sebuah judul. Jika tidak aktif, atau selama Mode Incognito aktif, ini hanya terjadi saat Anda meminta rating atau komentarnya.
       Rating, komentar, dan daftar yang dibagikan disimpan di Akun GLC Anda saat Anda mengirim atau membagikannya, dan orang lain bisa melihat komentar serta daftar yang Anda buat publik.
     </p>
 
@@ -233,11 +246,14 @@
     <p>
       <strong>Font:</strong> aplikasi mengambil font dari Google Fonts, jadi Google melihat alamat IP dan jenis browser Anda saat font diunduh. Google tidak melihat apa yang Anda baca.
     </p>
+    <p>
+      <strong>Pembaruan:</strong> aplikasi Android menanyakan ke GitHub apakah ada versi baru, jadi GitHub melihat alamat IP Anda.
+    </p>
 
     <h2>7. Penghapusan Data &amp; Kontak</h2>
     <p>
       Menghapus data aplikasi atau mencopot pemasangan Komikumo akan menghapus catatan di perangkat Anda secara permanen. Yang tersimpan di akun, di penyimpanan sinkronisasi, atau di katalog pada bagian 3 tidak ikut terhapus.
-      Hitungan penggunaan anonim tidak terhubung ke nama atau akun Anda, jadi kami tidak bisa mencari dan menghapus hitungan milik satu orang.
+      Hitungan Umami tidak terhubung ke nama atau akun Anda, jadi kami tidak bisa mencari dan menghapus hitungan milik satu orang. Firebase mengaitkan datanya dengan ID acak untuk pemasangan aplikasi, yang berganti saat Anda menghapus data aplikasi atau memasang ulang.
       Untuk pertanyaan privasi atau laporan keamanan, hubungi pengelola melalui
       <a href="https://github.com/glc-works/komikumo" target="_blank" rel="noopener">github.com/glc-works/komikumo</a>.
     </p>

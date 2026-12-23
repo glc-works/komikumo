@@ -53,6 +53,9 @@ const PRIVATE_INDEX_TAGS = new Set([
   "doujinshi-18",
 ]);
 
+// Set when a "no" could not be saved, so an older "yes" in storage can't outvote it.
+let catalogOffUntilReload = false;
+
 /**
  * The person's answer about Smart Library Normalization: "on", "off", or "ask"
  * when nobody has answered yet. An "off" from before the question existed still
@@ -60,6 +63,7 @@ const PRIVATE_INDEX_TAGS = new Set([
  * answer that can't be read isn't a yes.
  */
 export function getCatalogContribChoice() {
+  if (catalogOffUntilReload) return "off";
   try {
     if (typeof localStorage === "undefined") return "ask";
     const answer = localStorage.getItem(CATALOG_CONSENT_KEY);
@@ -77,12 +81,15 @@ export function isCatalogAutoContributeEnabled() {
   return getCatalogContribChoice() === "on";
 }
 
+/** Returns false when the answer could not be saved. A "no" still holds until the app is reloaded. */
 export function setCatalogAutoContributeEnabled(enabled) {
+  catalogOffUntilReload = false;
   try {
-    if (typeof localStorage === "undefined") return;
     localStorage.setItem(CATALOG_CONSENT_KEY, enabled ? "yes" : "no");
+    return true;
   } catch {
-    // ignore storage errors
+    catalogOffUntilReload = !enabled;
+    return false;
   }
 }
 
@@ -1132,7 +1139,8 @@ export function createSocialManager(ctx) {
       const ownedCategories = onlyCategoryName
         ? categories
         : categories.filter((c) => !followedSet.has(String(c?.name || "").trim().toLowerCase()));
-      const payloads = buildCategorySyncPayloads(works, ownedCategories, profile, {
+      const syncable = onlyCategoryName ? works : works.filter((w) => isPublicIndexableWork(w, profile));
+      const payloads = buildCategorySyncPayloads(syncable, ownedCategories, profile, {
         includePrivateProfile,
         onlyCategoryName,
         visibility,
@@ -1532,6 +1540,17 @@ export function createSocialManager(ctx) {
     }
   }
 
+  /** Whether the catalog server may hear about this title without anyone asking for it. */
+  function mayLookUpAutomatically(work) {
+    const profile = getActiveProfile?.();
+    return (
+      !state.incognitoMode &&
+      isCatalogAutoContributeEnabled() &&
+      profileAllowsAutoContribution(profile) &&
+      isPublicIndexableWork(work, profile)
+    );
+  }
+
   function setSocialPanelAwaitingTap(awaiting) {
     const ask = $("detail-social-ask");
     if (ask) ask.hidden = !awaiting;
@@ -1555,8 +1574,8 @@ export function createSocialManager(ctx) {
     }
 
     wrap.hidden = false;
-    // Looking up ratings sends this title's details, so without a yes it waits for a tap.
-    if (!requested && !(isCatalogAutoContributeEnabled() && profileAllowsAutoContribution(getActiveProfile?.()))) {
+    // Looking up ratings sends this title's details, so without a yes, or in incognito, it waits for a tap.
+    if (!requested && !mayLookUpAutomatically(work)) {
       setSocialPanelAwaitingTap(true);
       return;
     }
@@ -1614,6 +1633,13 @@ export function createSocialManager(ctx) {
     }
   }
 
+  // The library entry carries the tags that mark a title as adult; the open chapter doesn't.
+  function findLibraryWorkByTitle(title) {
+    const profileId = getActiveProfile?.()?.profileId;
+    const works = profileId ? peekProfileLibrary(profileId) : [];
+    return (Array.isArray(works) ? works : []).find((w) => w?.canonicalTitle === title) || null;
+  }
+
   async function openReaderChapterComments() {
     const modal = $("modal-chapter-comments");
     const titleEl = $("chapter-comments-title");
@@ -1627,7 +1653,7 @@ export function createSocialManager(ctx) {
     const seriesTitle = meta.seriesTitle || state.reader?.title || "Chapter";
     const activeWork = state.detailWork && state.detailWork.canonicalTitle === seriesTitle
       ? state.detailWork
-      : { canonicalTitle: seriesTitle, isNsfw: Boolean(meta.isNsfw) };
+      : findLibraryWorkByTitle(seriesTitle) || { canonicalTitle: seriesTitle, isNsfw: Boolean(meta.isNsfw) };
     if (!isPublicIndexableWork(activeWork, getActiveProfile?.())) {
       showToast("Community comments are disabled for Private Vault / NSFW entries.");
       return;
@@ -1689,8 +1715,16 @@ export function createSocialManager(ctx) {
     renderCatalogContribBadge();
     $("btn-toggle-catalog-contrib")?.addEventListener("click", () => {
       const next = !isCatalogAutoContributeEnabled();
-      setCatalogAutoContributeEnabled(next);
+      const saved = setCatalogAutoContributeEnabled(next);
       renderCatalogContribBadge();
+      if (!saved) {
+        showToast(
+          next
+            ? "Storage is full, so this could not be turned on."
+            : "Storage is full. Smart Library Normalization is off until you close the app.",
+        );
+        return;
+      }
       showToast(
         next
           ? "Smart Library Normalization is on. Details of your titles are sent to Komikumo."
@@ -1753,6 +1787,7 @@ export function createSocialManager(ctx) {
     loadWorkSocialPanel,
     openReaderChapterComments,
     fetchWorkDetails,
+    mayLookUpAutomatically,
     syncCloudChapters,
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,
