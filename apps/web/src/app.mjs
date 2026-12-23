@@ -1282,6 +1282,33 @@ function bindEvents() {
     });
   });
 
+  const appIconRow = $("account-app-icon-row");
+  const androidIconBridge = window.__MSYNC_ANDROID_BRIDGE__;
+  if (appIconRow && typeof androidIconBridge?.setAppIcon === "function") {
+    appIconRow.hidden = false;
+    const syncAppIconButtons = (activeId) => {
+      document.querySelectorAll("[data-app-icon-pick]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(btn.dataset.appIconPick === activeId));
+      });
+    };
+    const currentIcon =
+      typeof androidIconBridge.getAppIcon === "function"
+        ? String(androidIconBridge.getAppIcon() || "default")
+        : "default";
+    syncAppIconButtons(currentIcon);
+    document.querySelectorAll("[data-app-icon-pick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextId = btn.dataset.appIconPick || "default";
+        const ok = Boolean(androidIconBridge.setAppIcon(nextId));
+        if (ok) {
+          syncAppIconButtons(nextId);
+          const label = btn.querySelector("span")?.textContent || nextId;
+          showToast(`App icon updated to ${label}`);
+        }
+      });
+    });
+  }
+
   $("btn-toggle-incognito")?.addEventListener("click", () => {
     setIncognitoMode(!state.incognitoMode);
     showToast(

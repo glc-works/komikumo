@@ -43,6 +43,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import id.glcode.msync.bridge.ApkExtensionHost
 import id.glcode.msync.bridge.AppSelfUpdater
+import id.glcode.msync.bridge.AppIconManager
 import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeHttpClient
@@ -846,6 +847,16 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 openExternalUri(url)
             }
+        }
+
+        @JavascriptInterface
+        fun getAppIcon(): String {
+            return AppIconManager.currentPresetId(this@MainActivity)
+        }
+
+        @JavascriptInterface
+        fun setAppIcon(presetId: String): Boolean {
+            return AppIconManager.applyPresetId(this@MainActivity, presetId)
         }
     }
 

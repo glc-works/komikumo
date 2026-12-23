@@ -290,5 +290,20 @@ class MsyncAndroidBridgeTest {
             server.stop(0)
         }
     }
+
+    @Test
+    fun `AppIconManager resolves presets safely and enables target alias first`() {
+        id.glcode.msync.bridge.AppIconPreset.fromId("bookworm") shouldBe id.glcode.msync.bridge.AppIconPreset.BOOKWORM
+        id.glcode.msync.bridge.AppIconPreset.fromId("KUMO") shouldBe id.glcode.msync.bridge.AppIconPreset.KUMO
+        id.glcode.msync.bridge.AppIconPreset.fromId("invalid") shouldBe id.glcode.msync.bridge.AppIconPreset.DEFAULT
+
+        val plan = id.glcode.msync.bridge.AppIconManager.resolveComponentPlan(
+            id.glcode.msync.bridge.AppIconPreset.NIGHT,
+        )
+        plan.size shouldBe id.glcode.msync.bridge.AppIconPreset.entries.size
+        plan.first() shouldBe (id.glcode.msync.bridge.AppIconPreset.NIGHT to true)
+        plan.drop(1).all { !it.second } shouldBe true
+        plan.map { it.first.aliasClassName }.toSet().size shouldBe id.glcode.msync.bridge.AppIconPreset.entries.size
+    }
 }
 
