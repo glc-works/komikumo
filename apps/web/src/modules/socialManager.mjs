@@ -518,6 +518,9 @@ function formatRelativeTime(tsMs) {
   return new Date(Number(tsMs)).toLocaleDateString();
 }
 
+const NOT_IN_CATALOG_MESSAGE =
+  "This title isn't in the community catalog yet. Sign in to add it and start the discussion.";
+
 export function createSocialManager(ctx) {
   const { state, $, showToast, getActiveProfile, startGlcOAuthSignIn } = ctx;
   const resolvedCache = new Map();
@@ -599,6 +602,8 @@ export function createSocialManager(ctx) {
       body: payload,
       requireAuth: false,
     });
+    // Guests can't add titles, so the API answers 404 for one that isn't in the catalog.
+    if (resp.status === 404) return null;
     if (!resp.ok) throw new Error(`Community API HTTP ${resp.status}`);
     const summary = await resp.json();
     if (summary?.workId) {
@@ -1546,6 +1551,12 @@ export function createSocialManager(ctx) {
 
     try {
       const summary = await resolveCloudWork(work);
+      if (!summary) {
+        $("detail-social-stars").innerHTML = "";
+        $("detail-social-rating-summary").textContent = "No ratings yet";
+        if (statusEl) statusEl.textContent = NOT_IN_CATALOG_MESSAGE;
+        return;
+      }
       activeDetailCloudWork = summary;
       renderRatingStars($("detail-social-stars"), summary.workId, summary);
       const reload = async () => {
@@ -1621,9 +1632,14 @@ export function createSocialManager(ctx) {
     if (authHint) authHint.hidden = signedIn;
     if (composer) composer.hidden = !signedIn;
     modal.classList.add("open");
+    activeChapterCtx = null;
 
     try {
       const summary = await resolveCloudWork(activeWork);
+      if (!summary) {
+        listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">${NOT_IN_CATALOG_MESSAGE}</div>`;
+        return;
+      }
       activeChapterCtx = { workId: summary.workId, chapterNumber: chapterNum };
       const reload = async () => {
         const comments = await fetchComments(summary.workId, {
