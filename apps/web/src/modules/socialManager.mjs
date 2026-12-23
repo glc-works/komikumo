@@ -23,7 +23,9 @@ import {
 } from "./sharedLists.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://api.komikumo.com";
-const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
+const CATALOG_CONSENT_KEY = "msync.v1.catalogContribConsent";
+// Written before the question existed, when the feature was on by default and didn't say it sends titles.
+const LEGACY_CATALOG_CONTRIB_KEY = "msync.v1.catalogAutoContribute";
 const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
 const FOLLOWED_LISTS_KEY = "msync.v1.followedLists";
 const OWNED_LISTS_CACHE_KEY = "msync.v1.ownedListsCache";
@@ -51,21 +53,34 @@ const PRIVATE_INDEX_TAGS = new Set([
   "doujinshi-18",
 ]);
 
-export function isCatalogAutoContributeEnabled() {
+/**
+ * The person's answer about Smart Library Normalization: "on", "off", or "ask"
+ * when nobody has answered yet. An "off" from before the question existed still
+ * counts, but an "on" doesn't. Unreadable storage counts as "ask", because an
+ * answer that can't be read isn't a yes.
+ */
+export function getCatalogContribChoice() {
   try {
-    if (typeof localStorage === "undefined") return true;
-    const raw = localStorage.getItem(CATALOG_CONTRIB_ENABLED_KEY);
-    if (raw === null) return true;
-    return raw !== "false" && raw !== "0";
+    if (typeof localStorage === "undefined") return "ask";
+    const answer = localStorage.getItem(CATALOG_CONSENT_KEY);
+    if (answer === "yes") return "on";
+    if (answer === "no") return "off";
+    const legacy = localStorage.getItem(LEGACY_CATALOG_CONTRIB_KEY);
+    return legacy === "false" || legacy === "0" ? "off" : "ask";
   } catch {
-    return true;
+    return "ask";
   }
+}
+
+/** Library details leave the device for this feature only while the answer is "on". */
+export function isCatalogAutoContributeEnabled() {
+  return getCatalogContribChoice() === "on";
 }
 
 export function setCatalogAutoContributeEnabled(enabled) {
   try {
     if (typeof localStorage === "undefined") return;
-    localStorage.setItem(CATALOG_CONTRIB_ENABLED_KEY, enabled ? "true" : "false");
+    localStorage.setItem(CATALOG_CONSENT_KEY, enabled ? "yes" : "no");
   } catch {
     // ignore storage errors
   }
@@ -94,17 +109,15 @@ function saveSentContribDigests(map) {
   }
 }
 
+/** Hidden profiles and profiles locked with a PIN never send anything on their own. */
+export function profileAllowsAutoContribution(profile) {
+  if (!profile || isPrivateOrNsfwProfile(profile)) return false;
+  return !profile.authPolicy || profile.authPolicy === "NONE";
+}
+
 export function isPublicIndexableWork(work, profile) {
   if (!work) return false;
-  if (
-    profile?.isStealth ||
-    profile?.isVault ||
-    profile?.nsfw ||
-    profile?.kind === "vault" ||
-    profile?.kind === "stealth"
-  ) {
-    return false;
-  }
+  if (isPrivateOrNsfwProfile(profile)) return false;
   if (work.isNsfw || work.nsfw) return false;
   const title = String(work.canonicalTitle || work.title || "").trim();
   if (!title || title.toLowerCase() === "untitled") return false;
@@ -525,6 +538,7 @@ export function createSocialManager(ctx) {
   const { state, $, showToast, getActiveProfile, startGlcOAuthSignIn } = ctx;
   const resolvedCache = new Map();
   let activeDetailCloudWork = null;
+  let pendingDetailWork = null;
   let detailSort = "new";
   let activeChapterCtx = null;
   let chapterSort = "new";
@@ -639,8 +653,9 @@ export function createSocialManager(ctx) {
   const syncedChapterKeys = new Set();
 
   async function syncCloudChapters(work, chapters) {
+    if (!isCatalogAutoContributeEnabled() || state.incognitoMode) return null;
     const profile = getActiveProfile?.();
-    if (!isPublicIndexableWork(work, profile)) return null;
+    if (!profileAllowsAutoContribution(profile) || !isPublicIndexableWork(work, profile)) return null;
     const payloadChapters = buildChapterSyncPayload(chapters);
     if (!payloadChapters.length) return null;
 
@@ -835,20 +850,12 @@ export function createSocialManager(ctx) {
 
   async function contributeLibraryToCatalog({ force = false, silent = true } = {}) {
     if (isContributingCatalog) return { processed: 0, skipped: 0 };
-    if (!force && !isCatalogAutoContributeEnabled()) return { processed: 0, skipped: 0 };
+    // `force` only re-sends titles that were sent before. It never overrides the person's answer.
+    if (!isCatalogAutoContributeEnabled()) return { processed: 0, skipped: 0 };
     if (state.incognitoMode) return { processed: 0, skipped: 0 };
 
     const profile = getActiveProfile?.();
-    if (
-      !profile ||
-      profile.isStealth ||
-      profile.isVault ||
-      profile.nsfw ||
-      profile.kind === "vault" ||
-      profile.kind === "stealth"
-    ) {
-      return { processed: 0, skipped: 0 };
-    }
+    if (!profileAllowsAutoContribution(profile)) return { processed: 0, skipped: 0 };
 
     const works = peekProfileLibrary(profile.profileId);
     if (!Array.isArray(works) || works.length === 0) return { processed: 0, skipped: 0 };
@@ -871,7 +878,7 @@ export function createSocialManager(ctx) {
       let checkSupported = true;
       const CHECK_CHUNK_SIZE = 100;
       for (let i = 0; i < candidates.length; i += CHECK_CHUNK_SIZE) {
-        if (state.incognitoMode) break;
+        if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
         const activeNow = getActiveProfile?.();
         if (!activeNow || activeNow.profileId !== profile.profileId) break;
         const slice = candidates.slice(i, i + CHECK_CHUNK_SIZE);
@@ -936,7 +943,7 @@ export function createSocialManager(ctx) {
 
       // Phase 2: upload only missing works, missing metadata, delta chapters, or first-time signals
       for (let i = 0; i < toUpload.length; i += BATCH_CONTRIBUTE_CHUNK_SIZE) {
-        if (state.incognitoMode) break;
+        if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
         const activeNow = getActiveProfile?.();
         if (!activeNow || activeNow.profileId !== profile.profileId) break;
 
@@ -968,7 +975,7 @@ export function createSocialManager(ctx) {
         // Backward-compatible throttled fallback when talking to an older msync-api without /contribute-batch
         const fallbackSlice = chunk.slice(0, FALLBACK_CONTRIBUTE_MAX_PER_PASS);
         for (const entry of fallbackSlice) {
-          if (state.incognitoMode) break;
+          if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
           const { chapters, trackerListings: _tl, sourceSignals: _ss, ...resolvePayload } = entry.item;
           const rResp = await apiFetch("/v1/works/resolve", {
             method: "POST",
@@ -1115,6 +1122,8 @@ export function createSocialManager(ctx) {
     if (!hasSignedInGlcAccount()) return [];
     const profile = getActiveProfile?.();
     if (!profile) return [];
+    // Without a category name this is the automatic run, not someone pressing Share.
+    if (!onlyCategoryName && !(isCatalogAutoContributeEnabled() && profileAllowsAutoContribution(profile))) return [];
 
     isSyncingCategoryLists = true;
     try {
@@ -1528,7 +1537,14 @@ export function createSocialManager(ctx) {
     }
   }
 
-  async function loadWorkSocialPanel(work) {
+  function setSocialPanelAwaitingTap(awaiting) {
+    const ask = $("detail-social-ask");
+    if (ask) ask.hidden = !awaiting;
+    const live = $("detail-social-live");
+    if (live) live.hidden = awaiting;
+  }
+
+  async function loadWorkSocialPanel(work, { requested = false } = {}) {
     const wrap = $("detail-social-wrap");
     const listEl = $("detail-social-comments");
     const statusEl = $("detail-social-status");
@@ -1537,12 +1553,19 @@ export function createSocialManager(ctx) {
     if (!wrap || !listEl) return;
 
     activeDetailCloudWork = null;
+    pendingDetailWork = work;
     if (!isPublicIndexableWork(work, getActiveProfile?.())) {
       wrap.hidden = true;
       return;
     }
 
     wrap.hidden = false;
+    // Looking up ratings sends this title's details, so without a yes it waits for a tap.
+    if (!requested && !(isCatalogAutoContributeEnabled() && profileAllowsAutoContribution(getActiveProfile?.()))) {
+      setSocialPanelAwaitingTap(true);
+      return;
+    }
+    setSocialPanelAwaitingTap(false);
     if (statusEl) statusEl.textContent = "Loading community ratings & comments…";
     listEl.innerHTML = "";
     const signedIn = hasSignedInGlcAccount();
@@ -1551,6 +1574,7 @@ export function createSocialManager(ctx) {
 
     try {
       const summary = await resolveCloudWork(work);
+      if (pendingDetailWork !== work) return;
       if (!summary) {
         $("detail-social-stars").innerHTML = "";
         $("detail-social-rating-summary").textContent = "No ratings yet";
@@ -1561,6 +1585,7 @@ export function createSocialManager(ctx) {
       renderRatingStars($("detail-social-stars"), summary.workId, summary);
       const reload = async () => {
         const comments = await fetchComments(summary.workId, { sort: detailSort });
+        if (pendingDetailWork !== work) return;
         if (statusEl) {
           statusEl.textContent = `${comments.length} comment(s)`;
         }
@@ -1568,6 +1593,7 @@ export function createSocialManager(ctx) {
       };
       await reload();
     } catch {
+      if (pendingDetailWork !== work) return;
       if (statusEl) statusEl.textContent = "Community Hub offline right now.";
     }
   }
@@ -1683,14 +1709,17 @@ export function createSocialManager(ctx) {
       renderCatalogContribBadge();
       showToast(
         next
-          ? "Smart Library Normalization enabled (non-NSFW cloud + local)."
-          : "Smart Library Normalization paused (local-only mode).",
+          ? "Smart Library Normalization is on. Details of your titles are sent to Komikumo."
+          : "Smart Library Normalization is off. It no longer sends anything.",
       );
       if (next) {
         scheduleLibraryCatalogContribution(500);
       }
     });
 
+    $("btn-detail-social-load")?.addEventListener("click", () => {
+      if (pendingDetailWork) loadWorkSocialPanel(pendingDetailWork, { requested: true }).catch(() => {});
+    });
     $("btn-detail-social-post")?.addEventListener("click", submitDetailComment);
     $("btn-detail-social-signin")?.addEventListener("click", () => {
       $("modal-work-detail")?.classList.remove("open");
@@ -1743,6 +1772,7 @@ export function createSocialManager(ctx) {
     syncCloudChapters,
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,
+    renderCatalogContribBadge,
     syncCategoriesToCloudLists,
     syncFollowedLists,
     unfollowCategoryList,

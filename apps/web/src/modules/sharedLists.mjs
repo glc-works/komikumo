@@ -12,7 +12,8 @@ export const DEFAULT_HUB_ORIGIN = "https://komikumo.com";
 
 export function isPrivateOrNsfwProfile(profile) {
   return Boolean(
-    profile?.isStealth ||
+    profile?.isHidden ||
+      profile?.isStealth ||
       profile?.isVault ||
       profile?.nsfw ||
       profile?.kind === "vault" ||

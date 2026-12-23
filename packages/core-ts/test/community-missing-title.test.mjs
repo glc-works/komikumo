@@ -21,7 +21,7 @@ async function openTitle(status) {
       showToast() {},
       getActiveProfile: () => ({ profileId: "default" }),
     });
-    await social.loadWorkSocialPanel({ canonicalTitle: "Naruto" });
+    await social.loadWorkSocialPanel({ canonicalTitle: "Naruto" }, { requested: true });
     await social.openReaderChapterComments();
   } finally {
     if (savedWindow === undefined) delete globalThis.window;
