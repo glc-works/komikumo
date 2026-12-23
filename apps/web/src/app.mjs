@@ -36,6 +36,8 @@ import {
   saveGridColumns,
   loadBiometricLockEnabled,
   saveBiometricLockEnabled,
+  loadUsageStatsEnabled,
+  saveUsageStatsEnabled,
 } from "./store.mjs";
 import { applyTranslationsToDocument, getLanguageMeta, t } from "./i18n.mjs";
 import {
@@ -54,6 +56,7 @@ import {
   setApkExtensionsOptedIn,
   shouldGuideToAddSource,
 } from "./modules/runtime.mjs";
+import { createUsageStats, resolveUsageStatsTarget } from "./modules/usageStats.mjs";
 import { observeLazyCovers } from "./modules/coverLoader.mjs";
 import {
   MIGRATION_DISMISS_KEY,
@@ -250,6 +253,26 @@ function applyGridColumns(cols) {
   }
 }
 
+const usageStats = createUsageStats({
+  target: resolveUsageStatsTarget({
+    doc: document,
+    hostname: window.location.hostname,
+    isNativeApp: isNativeAppRuntime(),
+  }),
+  getProfile: () => state.session?.activeProfile || null,
+  isIncognito: () => state.incognitoMode,
+  isEnabled: loadUsageStatsEnabled,
+  nav: navigator,
+  fetchFn: (...args) => fetch(...args),
+});
+
+function renderUsageStatsRow() {
+  if ($("btn-toggle-usage-stats")) $("btn-toggle-usage-stats").hidden = !usageStats.isAvailable;
+  if ($("account-usage-stats-badge")) {
+    $("account-usage-stats-badge").textContent = loadUsageStatsEnabled() ? "On" : "Off";
+  }
+}
+
 function setIncognitoMode(enabled) {
   state.incognitoMode = Boolean(enabled);
   if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
@@ -381,6 +404,7 @@ function switchView(rawViewId) {
   }
 
   state.activeView = viewId;
+  usageStats.countView(viewId);
   if (viewId !== "library" && state.selectionMode) {
     state.selectionMode = false;
     state.selectedWorkIds.clear();
@@ -651,6 +675,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
   renderSyncWifiOnlyBadge();
+  usageStats.countView(state.activeView);
 
   const renderActiveViewOnly = () => {
     renderProfileHeader();
@@ -1320,6 +1345,12 @@ function bindEvents() {
   $("btn-incognito-pill")?.addEventListener("click", () => {
     setIncognitoMode(false);
     showToast("Incognito Mode OFF");
+  });
+
+  renderUsageStatsRow();
+  $("btn-toggle-usage-stats")?.addEventListener("click", () => {
+    saveUsageStatsEnabled(!loadUsageStatsEnabled());
+    renderUsageStatsRow();
   });
 
   $("library-cols-range")?.addEventListener("input", (ev) => {
