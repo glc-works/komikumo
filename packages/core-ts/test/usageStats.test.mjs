@@ -10,6 +10,7 @@ import {
   profileAllowsUsageStats,
   resolveUsageStatsTarget,
 } from "../../../apps/web/src/modules/usageStats.mjs";
+import { loadUsageStatsEnabled, saveUsageStatsEnabled } from "../../../apps/web/src/store.mjs";
 import { assembleAndroidAssets } from "../../../scripts/assemble-android-assets.mjs";
 import { buildWebPages } from "../../../scripts/build-web-pages.mjs";
 
@@ -76,6 +77,30 @@ test("usage stats stay silent for private profiles, incognito, opt-out, and brow
   assert.equal(setup({ enabled: false }).stats.countView("reader"), false);
   assert.equal(setup({ nav: { doNotTrack: "1" } }).stats.countView("reader"), false);
   assert.equal(setup({ nav: { globalPrivacyControl: true } }).stats.countView("reader"), false);
+});
+
+test("turning the stats off holds even when the device storage is full", () => {
+  const previous = globalThis.localStorage;
+  const saved = new Map();
+  let full = true;
+  globalThis.localStorage = {
+    getItem: (key) => saved.get(key) ?? null,
+    setItem: (key, value) => {
+      if (full) throw new Error("QuotaExceededError");
+      saved.set(key, value);
+    },
+  };
+  try {
+    assert.equal(loadUsageStatsEnabled(), true);
+    assert.equal(saveUsageStatsEnabled(false), false);
+    assert.equal(loadUsageStatsEnabled(), false);
+    full = false;
+    assert.equal(saveUsageStatsEnabled(true), true);
+    assert.equal(loadUsageStatsEnabled(), true);
+  } finally {
+    if (previous === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = previous;
+  }
 });
 
 test("only the web bundle built with a website ID can count; Android assets never carry it", () => {
