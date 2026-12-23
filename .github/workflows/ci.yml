@@ -20,3 +20,62 @@ jobs:
           npm run check:web
           npm run smoke:web
           npm run build:desktop-dist
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm run build:android-assets
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Unit tests & debug builds as committed
+        working-directory: apps/android
+        run: ./gradlew :app:testFullDebugUnitTest :app:testStoreDebugUnitTest :app:assembleFullDebug :app:assembleStoreDebug --no-daemon
+      - name: Release builds with a placeholder Firebase config
+        working-directory: apps/android
+        env:
+          UMAMI_WEBSITE_ID: 00000000-0000-4000-8000-000000000000
+        run: |
+          CONFIG=app/src/full/google-services.json
+          if [ ! -f "$CONFIG" ]; then
+            cat > "$CONFIG" <<'JSON'
+          {
+            "project_info": { "project_number": "1", "project_id": "ci-placeholder", "storage_bucket": "ci-placeholder.invalid" },
+            "client": [{
+              "client_info": { "mobilesdk_app_id": "1:1:android:0000000000000000", "android_client_info": { "package_name": "id.glcode.msync" } },
+              "oauth_client": [],
+              "api_key": [{ "current_key": "ci-placeholder" }],
+              "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+            }],
+            "configuration_version": "1"
+          }
+          JSON
+          fi
+          ./gradlew :app:assembleFullRelease :app:assembleStoreRelease -x :app:uploadCrashlyticsMappingFileFullRelease --no-daemon
+      - name: Firebase must be in the full APK and absent from the store APK
+        working-directory: apps/android
+        shell: bash
+        run: |
+          APKANALYZER="$(find "$ANDROID_SDK_ROOT/cmdline-tools" -name apkanalyzer | sort -V | tail -n 1)"
+          absent() {
+            if grep -E "$1" "$2"; then echo "::error::Unexpected $1 in $2"; exit 1; fi
+          }
+          check() {
+            "$APKANALYZER" manifest print "$1" > manifest.txt
+            "$APKANALYZER" dex packages "$1" > dex.txt
+          }
+          check app/build/outputs/apk/full/release/app-full-release.apk
+          grep -q "com.google.firebase.provider.FirebaseInitProvider" manifest.txt
+          grep -A1 "firebase_analytics_collection_enabled" manifest.txt | grep -q '"false"'
+          grep -A1 "firebase_crashlytics_collection_enabled" manifest.txt | grep -q '"false"'
+          absent "AD_ID|ADSERVICES_ATTRIBUTION" manifest.txt
+          grep -Fq "void setTelemetryEnabled(boolean)" dex.txt
+          check app/build/outputs/apk/store/release/app-store-release.apk
+          absent "firebase|AD_ID|com\.google\.android\.gms" manifest.txt
+          absent "com\.google\.(firebase|android\.gms)" dex.txt

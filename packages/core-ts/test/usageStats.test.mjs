@@ -78,6 +78,50 @@ test("usage stats stay silent for private profiles, incognito, opt-out, and brow
   assert.equal(setup({ nav: { globalPrivacyControl: true } }).stats.countView("reader"), false);
 });
 
+test("Komikumo Exp counts under its own label only when the Android build carries an ID", () => {
+  const base = { doc: docWith(ID), hostname: "msync-app.glcode.id", isNativeApp: true };
+  assert.deepEqual(resolveUsageStatsTarget({ ...base, nativeBridge: { getUsageStatsWebsiteId: () => ID } }), {
+    websiteId: ID,
+    hostname: "komikumo-exp.local",
+    urlPrefix: "/exp",
+  });
+  assert.equal(resolveUsageStatsTarget({ ...base, nativeBridge: { getUsageStatsWebsiteId: () => "" } }), null);
+  assert.equal(resolveUsageStatsTarget({ ...base, nativeBridge: {} }), null, "older shells have no such method");
+});
+
+test("Firebase in Komikumo Exp follows the same permission and waits for a known profile", () => {
+  const calls = [];
+  const env = { profile: null, incognito: false };
+  const make = (isTelemetrySupported) =>
+    createUsageStats({
+      target: null,
+      getProfile: () => env.profile,
+      isIncognito: () => env.incognito,
+      isEnabled: () => true,
+      nav: {},
+      fetchFn: () => assert.fail("no Umami ID, so nothing may be sent"),
+      nativeBridge: { isTelemetrySupported: () => isTelemetrySupported, setTelemetryEnabled: (on) => calls.push(on) },
+    });
+  const stats = make(true);
+  assert.equal(stats.isAvailable, true);
+  stats.syncNativeTelemetry();
+  env.profile = MAIN;
+  stats.syncNativeTelemetry();
+  env.incognito = true;
+  stats.syncNativeTelemetry();
+  env.incognito = false;
+  env.profile = { ...MAIN, isHidden: true };
+  stats.syncNativeTelemetry();
+  stats.countView("home");
+  assert.deepEqual(calls, [true, false, false]);
+
+  const store = make(false);
+  env.profile = MAIN;
+  store.syncNativeTelemetry();
+  assert.equal(store.isAvailable, false);
+  assert.equal(calls.length, 3);
+});
+
 test("only the web bundle built with a website ID can count; Android assets never carry it", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "usage-stats-"));
   const previous = process.env.UMAMI_WEBSITE_ID;

@@ -56,6 +56,7 @@ jobs:
           MSYNC_KEYSTORE_PASSWORD: ${{ secrets.MSYNC_KEYSTORE_PASSWORD }}
           MSYNC_KEY_ALIAS: ${{ secrets.MSYNC_KEY_ALIAS }}
           MSYNC_KEY_PASSWORD: ${{ secrets.MSYNC_KEY_PASSWORD }}
+          UMAMI_WEBSITE_ID: ${{ vars.UMAMI_WEBSITE_ID }}
         run: ./gradlew :app:testFullDebugUnitTest :app:testStoreDebugUnitTest :app:assembleFullRelease :app:assembleStoreRelease :app:bundleStoreRelease --no-daemon
       - name: Audit merged Store Release manifest permissions (must stay Play Store clean)
         working-directory: apps/android
@@ -63,7 +64,7 @@ jobs:
           MANIFEST="app/build/intermediates/merged_manifest/storeRelease/processStoreReleaseMainManifest/AndroidManifest.xml"
           PERMS="$(grep "<uses-permission" "$MANIFEST" || true)"
           echo "$PERMS"
-          ! echo "$PERMS" | grep -E "REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES|WRITE_EXTERNAL_STORAGE|shizuku"
+          ! echo "$PERMS" | grep -E "REQUEST_INSTALL_PACKAGES|QUERY_ALL_PACKAGES|WRITE_EXTERNAL_STORAGE|shizuku|AD_ID"
       - name: Audit R8 release DEX for required reflection constructors & bridge methods
         working-directory: apps/android
         shell: bash

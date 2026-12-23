@@ -258,7 +258,9 @@ const usageStats = createUsageStats({
     doc: document,
     hostname: window.location.hostname,
     isNativeApp: isNativeAppRuntime(),
+    nativeBridge: window.__MSYNC_ANDROID_BRIDGE__,
   }),
+  nativeBridge: window.__MSYNC_ANDROID_BRIDGE__,
   getProfile: () => state.session?.activeProfile || null,
   isIncognito: () => state.incognitoMode,
   isEnabled: loadUsageStatsEnabled,
@@ -275,6 +277,7 @@ function renderUsageStatsRow() {
 
 function setIncognitoMode(enabled) {
   state.incognitoMode = Boolean(enabled);
+  usageStats.syncNativeTelemetry();
   if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
   if ($("account-incognito-badge")) {
     $("account-incognito-badge").textContent = state.incognitoMode ? "On" : "Off";
@@ -675,6 +678,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
   renderSyncWifiOnlyBadge();
+  usageStats.syncNativeTelemetry();
   usageStats.countView(state.activeView);
 
   const renderActiveViewOnly = () => {
@@ -1350,6 +1354,7 @@ function bindEvents() {
   renderUsageStatsRow();
   $("btn-toggle-usage-stats")?.addEventListener("click", () => {
     saveUsageStatsEnabled(!loadUsageStatsEnabled());
+    usageStats.syncNativeTelemetry();
     renderUsageStatsRow();
   });
 

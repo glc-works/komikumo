@@ -44,12 +44,14 @@ import androidx.lifecycle.lifecycleScope
 import id.glcode.msync.bridge.ApkExtensionHost
 import id.glcode.msync.bridge.AppSelfUpdater
 import id.glcode.msync.bridge.AppIconManager
+import id.glcode.msync.bridge.AppTelemetry
 import id.glcode.msync.bridge.AppUpdateChecker
 import id.glcode.msync.bridge.AssetMimeResolver
 import id.glcode.msync.bridge.NativeHttpClient
 import id.glcode.msync.bridge.NotificationHelper
 import id.glcode.msync.bridge.PlatformApkExtensionHost
 import id.glcode.msync.bridge.PlatformAppSelfUpdater
+import id.glcode.msync.bridge.PlatformTelemetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -79,6 +81,7 @@ class MainActivity : ComponentActivity() {
     }
     private val apkExtHost: ApkExtensionHost by lazy { PlatformApkExtensionHost(this, nativeHttp) }
     private val selfUpdater: AppSelfUpdater by lazy { PlatformAppSelfUpdater(this) }
+    private val telemetry: AppTelemetry by lazy { PlatformTelemetry(applicationContext) }
 
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingExportBytes: ByteArray? = null
@@ -717,6 +720,17 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun getDistributionFlavor(): String = BuildConfig.DISTRIBUTION_FLAVOR
+
+        @JavascriptInterface
+        fun isTelemetrySupported(): Boolean = telemetry.isSupported
+
+        @JavascriptInterface
+        fun setTelemetryEnabled(enabled: Boolean) {
+            telemetry.setEnabled(enabled)
+        }
+
+        @JavascriptInterface
+        fun getUsageStatsWebsiteId(): String = BuildConfig.UMAMI_WEBSITE_ID
 
         @JavascriptInterface
         fun apkExtCall(reqId: String, action: String, payloadJson: String) {
