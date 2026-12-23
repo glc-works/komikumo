@@ -5,7 +5,7 @@
 - **Side-by-side install** alongside the main **Komikumo** Android app (`id.glcode.mihonsync`, [`glc-works/komikumo-android`](https://github.com/glc-works/komikumo-android)) and official Mihon (`app.mihon`).
 - **CORS-free native HTTP** via OkHttp (`NativeHttpClient`) with SSRF redirect protection.
 - **GLC Cloud Sync OAuth2/PKCE** out-of-the-box on the verified `https://msync-app.glcode.id/` origin.
-- **Only 2 permissions**: `INTERNET` and `ACCESS_NETWORK_STATE` (Storage Access Framework for `.tachibk` / `.cbz` / `.msync-src.json`, native `FLAG_SECURE` privacy shield).
+- **Few permissions**: the `store` flavor asks only for `INTERNET` and `ACCESS_NETWORK_STATE`. The `full` flavor adds `QUERY_ALL_PACKAGES` and `REQUEST_INSTALL_PACKAGES` to find installed extensions and install updates. Files are opened through the system picker (Storage Access Framework for `.tachibk` / `.cbz` / `.msync-src.json`, native `FLAG_SECURE` privacy shield).
 
 The launcher name is **Komikumo Exp** so a phone with both Android apps installed shows **Komikumo** and **Komikumo Exp** as separate icons. The package ID stays `id.glcode.msync`.
 

@@ -110,13 +110,19 @@
       <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Used to check whether a network connection is available before syncing or refreshing a repository.</li>
     </ul>
     <p>
-      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. Komikumo never requests package-installation permissions or installed-app inventory permissions.
+      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. The Android store edition never requests package-installation permissions or installed-app inventory permissions.
+    </p>
+    <p>
+      The Android "full" edition from GitHub requests both: <code>android.permission.QUERY_ALL_PACKAGES</code> to find the Tachiyomi and Mihon extensions already on your device, and <code>android.permission.REQUEST_INSTALL_PACKAGES</code> to install the updates and extensions you choose. The list of apps on your device is not sent to us.
     </p>
 
     <h2>6. User-Added Repositories &amp; External Servers (BYOR)</h2>
     <p>
       Komikumo ships with <strong>zero</strong> bundled third-party media websites or pre-installed content sources.
       If you voluntarily add a third-party WebDAV server or portable plugin repository URL, your device connects directly to that server over HTTPS. Any data exchanged with those user-chosen servers is governed by their respective privacy policies.
+    </p>
+    <p>
+      <strong>Fonts:</strong> the app loads its fonts from Google Fonts, so Google sees your IP address and browser type when they are downloaded. It does not see what you read.
     </p>
 
     <h2>7. Data Deletion &amp; Contact</h2>
@@ -175,12 +181,18 @@
       <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Hanya dipakai untuk memeriksa status koneksi internet sebelum sinkronisasi atau penyegaran repositori.</li>
     </ul>
     <p>
-      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan, dan aplikasi tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan. Aplikasi Android edisi store tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+    </p>
+    <p>
+      Aplikasi Android edisi "full" dari GitHub meminta keduanya: <code>android.permission.QUERY_ALL_PACKAGES</code> untuk menemukan ekstensi Tachiyomi dan Mihon yang sudah ada di perangkat Anda, dan <code>android.permission.REQUEST_INSTALL_PACKAGES</code> untuk memasang pembaruan dan ekstensi yang Anda pilih. Daftar aplikasi di perangkat Anda tidak dikirim ke kami.
     </p>
 
     <h2>6. Server &amp; Repositori Pilihan Pengguna (BYOR)</h2>
     <p>
       Komikumo tidak menyertakan situs media pihak ketiga bawaan. Setiap URL WebDAV atau repositori plugin HTTPS yang Anda tambahkan sendiri akan dihubungi langsung dari perangkat Anda dan tunduk pada kebijakan privasi penyedia server tersebut.
+    </p>
+    <p>
+      <strong>Font:</strong> aplikasi mengambil font dari Google Fonts, jadi Google melihat alamat IP dan jenis browser Anda saat font diunduh. Google tidak melihat apa yang Anda baca.
     </p>
 
     <h2>7. Penghapusan Data &amp; Kontak</h2>
