@@ -151,6 +151,15 @@ export function summarizePeerDevices({
   });
 }
 
+/** Error text for a pull that couldn't read every peer file, or "" when nothing is missing. */
+export function describeIncompletePull(incompletePeers) {
+  const peers = incompletePeers || [];
+  if (peers.length === 0) return "";
+  const count = peers.reduce((sum, p) => sum + p.failedFileCount, 0);
+  const files = count === 1 ? "1 sync file" : `${count} sync files`;
+  return `Couldn't read ${files} from ${peers.map((p) => p.deviceName).join(", ")}. Some changes are missing. Will retry on the next sync.`;
+}
+
 export function createSyncManager(ctx) {
   const {
     state,
@@ -246,6 +255,7 @@ export function createSyncManager(ctx) {
   let isApplyingRemoteSync = false;
   let lastPullAtMs = 0;
   const peerHeadsByProfile = new Map();
+  const incompletePullByProfile = new Map();
   let autoSyncPhase = "idle"; // "idle" | "pending" | "syncing" | "synced" | "error"
   let lastAutoSyncError = "";
 
@@ -670,6 +680,7 @@ export function createSyncManager(ctx) {
       cfg.glcForceAccountChooser = true;
       saveProfileSyncConfig(profileId, cfg);
       peerHeadsByProfile.delete(profileId);
+      incompletePullByProfile.delete(profileId);
       saveProfilePeerHeads(profileId, {});
       saveProfileSyncOpSignatures(profileId, {});
       hydrateSyncForm();
@@ -1075,6 +1086,11 @@ export function createSyncManager(ctx) {
     if (typeof renderStatusFooter === "function") renderStatusFooter();
   }
 
+  function setSyncFinishedPhase(profileId, cfg) {
+    const incomplete = incompletePullByProfile.get(profileId) || "";
+    setAutoSyncPhase(incomplete ? "error" : "synced", cfg, incomplete);
+  }
+
   function buildCanonicalOpKeyAndSig(op) {
     const type = String(op?.type || "");
     const mKey = op?.manga ? `${Number(op.manga.source) || 0}|${String(op.manga.url || "")}` : "";
@@ -1155,7 +1171,7 @@ export function createSyncManager(ctx) {
       const existingOpFiles = Array.isArray(activeCfg.opFiles) ? activeCfg.opFiles : [];
 
       if (!forceSnapshot && hasExistingSnapshot && changedOps.length === 0 && !hadRemovals) {
-        setAutoSyncPhase("synced", activeCfg);
+        setSyncFinishedPhase(active.profileId, activeCfg);
         if (!silent) showToast("Already up to date (0 changes to upload)");
         return { ok: true, unchanged: true };
       }
@@ -1252,7 +1268,7 @@ export function createSyncManager(ctx) {
       activeCfg.lastSyncedAtMs = Date.now();
       saveProfileSyncConfig(active.profileId, activeCfg);
       saveProfileSyncOpSignatures(active.profileId, nextSigs);
-      setAutoSyncPhase("synced", activeCfg);
+      setSyncFinishedPhase(active.profileId, activeCfg);
       ctx.social?.scheduleLibraryCatalogContribution?.(2500);
       if (!silent) {
         if ($("sync-output")) {
@@ -1451,6 +1467,8 @@ export function createSyncManager(ctx) {
       if (merged.peerHeads && typeof merged.peerHeads === "object") {
         updatePersistedPeerHeads(active.profileId, merged.peerHeads);
       }
+      const incomplete = describeIncompletePull(merged.incompletePeers);
+      incompletePullByProfile.set(active.profileId, incomplete);
 
       // Apply non-secret synced provider/CORS relay URLs when peer config is newer
       let webProviderChanged = false;
@@ -1489,6 +1507,8 @@ export function createSyncManager(ctx) {
 
       if (incremental && merged.changedPeers === 0 && !webProviderChanged) {
         lastPullAtMs = Date.now();
+        setSyncFinishedPhase(active.profileId, activeCfg);
+        if (!silent && incomplete) showToast(incomplete);
         return {
           ok: true,
           unchanged: true,
@@ -1902,7 +1922,7 @@ export function createSyncManager(ctx) {
         isApplyingRemoteSync = false;
       }
       lastPullAtMs = Date.now();
-      setAutoSyncPhase("synced", activeCfg);
+      setSyncFinishedPhase(active.profileId, activeCfg);
       // Let the freshly synced UI settle and scroll smoothly before starting background catalog normalization.
       ctx.social?.scheduleLibraryCatalogContribution?.(added > 20 ? 8000 : 3000);
       if (
@@ -1955,6 +1975,7 @@ export function createSyncManager(ctx) {
             {
               backend: cfg.backend,
               peersSynced: merged.peersSynced,
+              incompletePeers: merged.incompletePeers,
               appliedOps: merged.totalApplied,
               skippedStale: merged.skippedStale,
               skippedTombstoned: merged.skippedTombstoned,
@@ -1976,7 +1997,8 @@ export function createSyncManager(ctx) {
         }
         const repoSuffix = reposAdded > 0 ? `, +${reposAdded} plugin repo(s)` : "";
         showToast(
-          `Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged + historyMerged} progress${repoSuffix})`,
+          incomplete ||
+            `Merged ${merged.peersSynced.length} peer(s) (+${added} titles, ${progressMerged + historyMerged} progress${repoSuffix})`,
         );
       } else if (added > 0 || progressMerged > 0 || historyMerged > 0 || reposAdded > 0) {
         const parts = [];
