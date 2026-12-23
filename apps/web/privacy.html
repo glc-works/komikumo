@@ -71,6 +71,7 @@
     <h2>1. Ads, Accounts &amp; Anonymous Usage Stats</h2>
     <p>
       Komikumo has <strong>no ads</strong>, does <strong>not</strong> sell or rent your data, and does not require an account to read.
+      Some features do send data to GLC Works. Sections 3 and 4 say which ones, what they send, and how to turn them off.
     </p>
     <p>
       <strong>Android and Desktop apps:</strong> no analytics SDKs and no crash-reporting SDKs.
@@ -88,28 +89,60 @@
 
     <h2>2. Local-First Storage &amp; Vault Security</h2>
     <p>
-      Your reading library, reading progress, local <code>.cbz</code> bookmarks, profile configurations, and optional Stealth Vault PIN hashes remain stored strictly on your device.
+      Your reading library, reading progress, local <code>.cbz</code> bookmarks, profile configurations, and optional Stealth Vault PIN hashes are stored on your device.
+      Details of the titles in your library leave it only through the features in sections 3 and 4. If you turn on sync, your library and progress are also copied to the storage you chose.
       When you configure optional WebDAV synchronization, snapshots are encrypted end-to-end on your device using AES-256-GCM (<code>MSE2</code>) with a passphrase that only you hold.
     </p>
 
-    <h2>3. Permissions Explained</h2>
-    <ul>
-      <li><code>android.permission.INTERNET</code> — Used exclusively when you explicitly configure a personal WebDAV sync server or add a third-party HTTPS plugin repository (BYOR).</li>
-      <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Used to check whether a network connection is available before running user-initiated sync or repository refresh.</li>
-    </ul>
+    <h2 id="normalization">3. Smart Library Normalization</h2>
     <p>
-      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. Komikumo never requests package-installation permissions or installed-app inventory permissions.
+      <strong>We don't care what you read. It's your freedom.</strong>
+      The same series often has a different name in every source and language. Smart Library Normalization matches those names, and it does that with details of titles that readers send us. We use them to build our normalization service.
+    </p>
+    <ul>
+      <li><strong>When it is on:</strong> only after you say yes. The app asks everyone, including people who already used Komikumo before we added this question. This feature sends nothing before you answer, and nothing if you say no. If you had already turned it off, it stays off and you are not asked. Versions from before this question had the feature on by default, so titles may already have been sent from them.</li>
+      <li><strong>What is sent:</strong> for the titles in your library, the title, author, description, publication status, release year, cover link, tags, IDs in other catalogs and trackers, the IDs and languages of the sources you read them from, and a chapter list with numbers, names, and dates.</li>
+      <li><strong>What the chapter list shows:</strong> it holds the chapters your app has a record of. Your reading position and which chapters you marked as read are not sent.</li>
+      <li><strong>How it is stored:</strong> without your name, account, or device. Titles can appear in the public catalog on komikumo.com, and nothing there says who sent them.</li>
+      <li><strong>What our server also sees:</strong> your IP address, as with any website. It is used to limit how many requests one connection can make and is not saved with the titles.</li>
+      <li><strong>If you are signed in:</strong> your sign-in goes with the request, but is not saved with the titles in the catalog. Your category names and the titles in them are also saved to your account as private lists.</li>
+      <li><strong>What is left out:</strong> titles tagged as adult, everything in a hidden profile or a profile locked with a PIN, and everything while Incognito Mode is on.</li>
+      <li><strong>How to turn it off:</strong> open <strong>Account</strong> and tap <strong>Smart Library Normalization</strong>. Sending stops from then on. Titles you already sent stay in the catalog, and we cannot find and delete the ones that came from one person, because they are not linked to anyone.</li>
+    </ul>
+
+    <h2>4. Ratings, Comments &amp; Shared Lists</h2>
+    <p>
+      To show ratings and comments, we look up the title, which sends its details to our server. If Smart Library Normalization is on, this happens when you open a title. If it is off, it happens only when you ask for the ratings or comments.
+      Ratings, comments, and shared lists are saved to your GLC Account when you post or share them, and other people can see comments and the lists you make public.
     </p>
 
-    <h2>4. User-Added Repositories &amp; External Servers (BYOR)</h2>
+    <h2>5. Permissions Explained</h2>
+    <ul>
+      <li><code>android.permission.INTERNET</code> — Used to sync with the storage you chose, to reach the sources and plugin repositories you add (BYOR), and for the features in sections 3 and 4.</li>
+      <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Used to check whether a network connection is available before syncing or refreshing a repository.</li>
+      <li><code>android.permission.POST_NOTIFICATIONS</code> — Used to notify you about downloads, sync, and new chapters, if you allow it.</li>
+      <li><code>android.permission.USE_BIOMETRIC</code> — Used to unlock the app or a vault with your fingerprint or face. Android does the check, and the app never sees your fingerprint or face.</li>
+      <li><code>android.permission.FOREGROUND_SERVICE</code> and <code>FOREGROUND_SERVICE_DATA_SYNC</code> — Used to finish downloads while the app is in the background.</li>
+    </ul>
+    <p>
+      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. The Android store edition never requests package-installation permissions or installed-app inventory permissions.
+    </p>
+    <p>
+      The Android "full" edition from GitHub requests both: <code>android.permission.QUERY_ALL_PACKAGES</code> to find the Tachiyomi and Mihon extensions already on your device, and <code>android.permission.REQUEST_INSTALL_PACKAGES</code> to install the updates and extensions you choose. The list of apps on your device is not sent to us.
+    </p>
+
+    <h2>6. User-Added Repositories &amp; External Servers (BYOR)</h2>
     <p>
       Komikumo ships with <strong>zero</strong> bundled third-party media websites or pre-installed content sources.
       If you voluntarily add a third-party WebDAV server or portable plugin repository URL, your device connects directly to that server over HTTPS. Any data exchanged with those user-chosen servers is governed by their respective privacy policies.
     </p>
-
-    <h2>5. Data Deletion &amp; Contact</h2>
     <p>
-      Because your library and reading data are stored locally on your device, clearing app data or uninstalling Komikumo permanently deletes all local records.
+      <strong>Fonts:</strong> the app loads its fonts from Google Fonts, so Google sees your IP address and browser type when they are downloaded. It does not see what you read.
+    </p>
+
+    <h2>7. Data Deletion &amp; Contact</h2>
+    <p>
+      Clearing app data or uninstalling Komikumo permanently deletes the records on your device. It does not delete what you saved to your account, your sync storage, or the catalog in section 3.
       Anonymous usage counts are not linked to your name or account, so we cannot find and delete the counts of one person.
       For privacy inquiries or security reports, please open an issue or contact the maintainer at
       <a href="https://github.com/glc-works/komikumo" target="_blank" rel="noopener">github.com/glc-works/komikumo</a>.
@@ -125,6 +158,7 @@
     <h2>1. Iklan, Akun &amp; Statistik Penggunaan Anonim</h2>
     <p>
       Komikumo <strong>bebas iklan</strong>, <strong>tidak</strong> menjual atau menyewakan data Anda, dan tidak mewajibkan akun untuk membaca.
+      Beberapa fitur memang mengirim data ke GLC Works. Bagian 3 dan 4 menjelaskan fitur yang mana, apa yang dikirim, dan cara mematikannya.
     </p>
     <p>
       <strong>Aplikasi Android dan Desktop:</strong> tidak menyertakan SDK analitik maupun SDK pelaporan crash.
@@ -142,27 +176,59 @@
 
     <h2>2. Penyimpanan Lokal &amp; Keamanan Vault</h2>
     <p>
-      Daftar pustaka, progres baca, arsip <code>.cbz</code> lokal, profil, dan hash PIN Vault tersimpan sepenuhnya di perangkat Anda.
+      Daftar pustaka, progres baca, arsip <code>.cbz</code> lokal, profil, dan hash PIN Vault tersimpan di perangkat Anda.
+      Detail judul di pustaka Anda hanya keluar lewat fitur di bagian 3 dan 4. Jika Anda mengaktifkan sinkronisasi, pustaka dan progres Anda juga disalin ke penyimpanan yang Anda pilih.
       Jika Anda mengaktifkan sinkronisasi WebDAV opsional, snapshot pustaka dienkripsi ujung-ke-ujung (AES-256-GCM / <code>MSE2</code>) di perangkat Anda sebelum dikirim ke server WebDAV milik Anda sendiri.
     </p>
 
-    <h2>3. Penjelasan Izin Aplikasi</h2>
-    <ul>
-      <li><code>android.permission.INTERNET</code> — Hanya dipakai saat Anda menghubungkan server WebDAV pribadi atau menambahkan repositori plugin portabel HTTPS (BYOR) pilihan Anda.</li>
-      <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Hanya dipakai untuk memeriksa status koneksi internet sebelum sinkronisasi atau penyegaran repositori.</li>
-    </ul>
+    <h2 id="normalisasi">3. Smart Library Normalization</h2>
     <p>
-      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan, dan aplikasi tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+      <strong>Kami tidak peduli apa yang Anda baca. Itu kebebasan Anda.</strong>
+      Seri yang sama sering punya nama berbeda di tiap sumber dan bahasa. Smart Library Normalization mencocokkan nama-nama itu dengan detail judul yang dikirim pembaca. Kami memakainya untuk membangun layanan normalisasi kami.
+    </p>
+    <ul>
+      <li><strong>Kapan fitur ini aktif:</strong> hanya setelah Anda setuju. Aplikasi bertanya ke semua orang, termasuk yang sudah memakai Komikumo sebelum pertanyaan ini ada. Fitur ini tidak mengirim apa pun sebelum Anda menjawab, dan tidak mengirim apa pun jika Anda menolak. Jika Anda sudah pernah mematikannya, fitur ini tetap mati dan Anda tidak ditanya. Di versi sebelum pertanyaan ini ada, fitur ini aktif sejak awal, jadi mungkin sudah ada judul yang terkirim dari versi itu.</li>
+      <li><strong>Yang dikirim:</strong> untuk judul di pustaka Anda, yaitu judul, pengarang, deskripsi, status terbit, tahun rilis, tautan sampul, tag, ID di katalog lain dan tracker, ID dan bahasa sumber tempat Anda membacanya, serta daftar chapter berisi nomor, nama, dan tanggal.</li>
+      <li><strong>Yang terlihat dari daftar chapter:</strong> isinya chapter yang tercatat di aplikasi Anda. Posisi baca dan chapter mana yang Anda tandai sudah dibaca tidak dikirim.</li>
+      <li><strong>Cara penyimpanannya:</strong> tanpa nama, akun, atau perangkat Anda. Judulnya bisa muncul di katalog publik komikumo.com, tanpa keterangan siapa yang mengirimnya.</li>
+      <li><strong>Yang juga terlihat oleh server kami:</strong> alamat IP Anda, seperti pada situs web lain. Alamat itu dipakai untuk membatasi jumlah permintaan dari satu koneksi dan tidak disimpan bersama judul.</li>
+      <li><strong>Jika Anda masuk akun:</strong> tanda masuk Anda ikut dalam permintaan, tetapi tidak disimpan bersama judul di katalog. Nama kategori Anda dan judul di dalamnya juga disimpan di akun Anda sebagai daftar privat.</li>
+      <li><strong>Yang tidak ikut dikirim:</strong> judul bertanda dewasa, semua isi profil tersembunyi atau profil yang dikunci PIN, dan semuanya selama Mode Incognito aktif.</li>
+      <li><strong>Cara mematikan:</strong> buka <strong>Akun</strong>, lalu ketuk <strong>Smart Library Normalization</strong>. Sejak itu pengiriman berhenti. Judul yang sudah terkirim tetap ada di katalog, dan kami tidak bisa mencari lalu menghapus judul yang berasal dari satu orang karena tidak terhubung ke siapa pun.</li>
+    </ul>
+
+    <h2>4. Rating, Komentar &amp; Daftar yang Dibagikan</h2>
+    <p>
+      Untuk menampilkan rating dan komentar, kami mencari judulnya, sehingga detail judul itu dikirim ke server kami. Jika Smart Library Normalization aktif, ini terjadi saat Anda membuka sebuah judul. Jika tidak aktif, ini hanya terjadi saat Anda meminta rating atau komentarnya.
+      Rating, komentar, dan daftar yang dibagikan disimpan di Akun GLC Anda saat Anda mengirim atau membagikannya, dan orang lain bisa melihat komentar serta daftar yang Anda buat publik.
     </p>
 
-    <h2>4. Server &amp; Repositori Pilihan Pengguna (BYOR)</h2>
+    <h2>5. Penjelasan Izin Aplikasi</h2>
+    <ul>
+      <li><code>android.permission.INTERNET</code> — Dipakai untuk sinkronisasi dengan penyimpanan yang Anda pilih, menghubungi sumber dan repositori plugin yang Anda tambahkan (BYOR), serta untuk fitur di bagian 3 dan 4.</li>
+      <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Hanya dipakai untuk memeriksa status koneksi internet sebelum sinkronisasi atau penyegaran repositori.</li>
+      <li><code>android.permission.POST_NOTIFICATIONS</code> — Dipakai untuk memberi tahu Anda soal unduhan, sinkronisasi, dan chapter baru, jika Anda mengizinkannya.</li>
+      <li><code>android.permission.USE_BIOMETRIC</code> — Dipakai untuk membuka kunci aplikasi atau vault dengan sidik jari atau wajah Anda. Android yang memeriksanya, dan aplikasi tidak pernah melihat sidik jari atau wajah Anda.</li>
+      <li><code>android.permission.FOREGROUND_SERVICE</code> dan <code>FOREGROUND_SERVICE_DATA_SYNC</code> — Dipakai untuk menyelesaikan unduhan saat aplikasi ada di latar belakang.</li>
+    </ul>
+    <p>
+      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan. Aplikasi Android edisi store tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+    </p>
+    <p>
+      Aplikasi Android edisi "full" dari GitHub meminta keduanya: <code>android.permission.QUERY_ALL_PACKAGES</code> untuk menemukan ekstensi Tachiyomi dan Mihon yang sudah ada di perangkat Anda, dan <code>android.permission.REQUEST_INSTALL_PACKAGES</code> untuk memasang pembaruan dan ekstensi yang Anda pilih. Daftar aplikasi di perangkat Anda tidak dikirim ke kami.
+    </p>
+
+    <h2>6. Server &amp; Repositori Pilihan Pengguna (BYOR)</h2>
     <p>
       Komikumo tidak menyertakan situs media pihak ketiga bawaan. Setiap URL WebDAV atau repositori plugin HTTPS yang Anda tambahkan sendiri akan dihubungi langsung dari perangkat Anda dan tunduk pada kebijakan privasi penyedia server tersebut.
     </p>
-
-    <h2>5. Penghapusan Data &amp; Kontak</h2>
     <p>
-      Menghapus data aplikasi atau mencopot pemasangan Komikumo akan menghapus seluruh data lokal secara permanen.
+      <strong>Font:</strong> aplikasi mengambil font dari Google Fonts, jadi Google melihat alamat IP dan jenis browser Anda saat font diunduh. Google tidak melihat apa yang Anda baca.
+    </p>
+
+    <h2>7. Penghapusan Data &amp; Kontak</h2>
+    <p>
+      Menghapus data aplikasi atau mencopot pemasangan Komikumo akan menghapus catatan di perangkat Anda secara permanen. Yang tersimpan di akun, di penyimpanan sinkronisasi, atau di katalog pada bagian 3 tidak ikut terhapus.
       Hitungan penggunaan anonim tidak terhubung ke nama atau akun Anda, jadi kami tidak bisa mencari dan menghapus hitungan milik satu orang.
       Untuk pertanyaan privasi atau laporan keamanan, hubungi pengelola melalui
       <a href="https://github.com/glc-works/komikumo" target="_blank" rel="noopener">github.com/glc-works/komikumo</a>.
