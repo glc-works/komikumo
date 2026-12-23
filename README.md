@@ -11,7 +11,7 @@ Unified multi-platform client monorepo for **Komikumo Exp (experimental Android)
 | Path | Target Platforms | Core Bridge | Status |
 | :--- | :--- | :--- | :--- |
 | `packages/core-ts/` | Browser & HarmonyOS NEXT shared logic | `MsyncCoreBridge` (`msync-wasm` / `libmsync_napi`) | Implemented & unit-tested |
-| `apps/web/` | **Komikumo Web Reader** ([Live at msync-app.glcode.id](https://msync-app.glcode.id/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
+| `apps/web/` | **Komikumo Web Reader** ([Live at app.komikumo.com](https://app.komikumo.com/)) | `msync-wasm` (`wasm-bindgen`) + Portable BYOR plugins + Suwayomi / Komga | Production-deployed PWA |
 | `apps/android/` | **Komikumo Exp** — experimental Android (`id.glcode.msync`) | WebView + OkHttp + `msync-sources` v2 (Ed25519/SHA-256) + CBZ + MSE2 Sync v1 | Universal APK · Minimal permissions |
 | `apps/harmony/` | **HarmonyOS NEXT (5+ / API 12+)** | NAPI C++ (`msync_napi.cpp` → `libmsync_ffi.so`) + HUKS + `userAuth` | Full C ABI NAPI parity + ArkUI shell |
 | `apps/mobile-desktop/` | **Android, iOS, Windows, macOS, Linux** | `msync-ffi` (`msync_ffi.h`) + `msync` native Desktop CLI (`glc-works/komikumo-core` releases) | C ABI & native Desktop CLI ready |

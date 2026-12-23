@@ -895,7 +895,7 @@
           <button class="account-row" type="button" id="btn-toggle-catalog-contrib">
             <span class="account-row-icon">✦</span>
             <span class="account-row-text">Smart Library Normalization</span>
-            <span class="account-row-meta" id="account-catalog-contrib-badge">On</span>
+            <span class="account-row-meta" id="account-catalog-contrib-badge">Off</span>
           </button>
           <button class="account-row" type="button" id="btn-toggle-sync-wifi-only">
             <span class="account-row-icon">📶</span>
@@ -1524,35 +1524,42 @@
         </div>
 
         <div id="detail-social-wrap" class="stack" style="gap:10px; border-top:1px solid var(--hairline); padding-top:12px;" hidden>
-          <div class="row-between" style="flex-wrap:wrap; gap:8px;">
-            <div>
-              <strong style="font-size:13.5px; color:var(--ink);" data-i18n="communityHeading">Community Ratings &amp; Comments</strong>
-              <div class="muted" id="detail-social-rating-summary" style="font-size:12px;">No ratings yet</div>
+          <div id="detail-social-ask" class="stack" style="gap:6px;" hidden>
+            <strong style="font-size:13.5px; color:var(--ink);" data-i18n="communityHeading">Community Ratings &amp; Comments</strong>
+            <span class="muted" style="font-size:12.5px;" data-i18n="communityLoadNote">Looking these up sends this title's details to Komikumo.</span>
+            <button class="btn btn-sm" id="btn-detail-social-load" type="button" style="align-self:flex-start;" data-i18n="communityLoadButton">Show ratings and comments</button>
+          </div>
+          <div id="detail-social-live" class="stack" style="gap:10px;">
+            <div class="row-between" style="flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong style="font-size:13.5px; color:var(--ink);" data-i18n="communityHeading">Community Ratings &amp; Comments</strong>
+                <div class="muted" id="detail-social-rating-summary" style="font-size:12px;">No ratings yet</div>
+              </div>
+              <div class="social-stars" id="detail-social-stars" aria-label="Rate this title"></div>
             </div>
-            <div class="social-stars" id="detail-social-stars" aria-label="Rate this title"></div>
-          </div>
-          <div id="detail-social-auth-hint" class="row-between panel" style="padding:8px 12px; font-size:12.5px;" hidden>
-            <span class="muted">Sign in with your free GLC Account to rate or comment.</span>
-            <button class="btn btn-sm btn-primary" id="btn-detail-social-signin" type="button">Sign in with GLC ID</button>
-          </div>
-          <div id="detail-social-composer" class="stack" style="gap:6px;" hidden>
-            <textarea class="input" id="detail-social-input" rows="2" maxlength="1000" placeholder="Share your thoughts on this title…"></textarea>
+            <div id="detail-social-auth-hint" class="row-between panel" style="padding:8px 12px; font-size:12.5px;" hidden>
+              <span class="muted">Sign in with your free GLC Account to rate or comment.</span>
+              <button class="btn btn-sm btn-primary" id="btn-detail-social-signin" type="button">Sign in with GLC ID</button>
+            </div>
+            <div id="detail-social-composer" class="stack" style="gap:6px;" hidden>
+              <textarea class="input" id="detail-social-input" rows="2" maxlength="1000" placeholder="Share your thoughts on this title…"></textarea>
+              <div class="row-between">
+                <label class="row" style="gap:6px; font-size:12.5px; cursor:pointer;">
+                  <input type="checkbox" id="detail-social-spoiler" />
+                  <span data-i18n="spoilerLabel">Spoiler</span>
+                </label>
+                <button class="btn btn-sm btn-primary" id="btn-detail-social-post" type="button">Post Comment</button>
+              </div>
+            </div>
             <div class="row-between">
-              <label class="row" style="gap:6px; font-size:12.5px; cursor:pointer;">
-                <input type="checkbox" id="detail-social-spoiler" />
-                <span data-i18n="spoilerLabel">Spoiler</span>
-              </label>
-              <button class="btn btn-sm btn-primary" id="btn-detail-social-post" type="button">Post Comment</button>
+              <span class="muted" id="detail-social-status" style="font-size:12px;"></span>
+              <div class="mini-seg" role="group" aria-label="Sort comments">
+                <button class="mini-seg-btn" type="button" data-detail-social-sort="new" aria-pressed="true">New</button>
+                <button class="mini-seg-btn" type="button" data-detail-social-sort="top" aria-pressed="false">Top</button>
+              </div>
             </div>
+            <div id="detail-social-comments" class="stack" style="gap:8px; max-height:260px; overflow-y:auto;"></div>
           </div>
-          <div class="row-between">
-            <span class="muted" id="detail-social-status" style="font-size:12px;"></span>
-            <div class="mini-seg" role="group" aria-label="Sort comments">
-              <button class="mini-seg-btn" type="button" data-detail-social-sort="new" aria-pressed="true">New</button>
-              <button class="mini-seg-btn" type="button" data-detail-social-sort="top" aria-pressed="false">Top</button>
-            </div>
-          </div>
-          <div id="detail-social-comments" class="stack" style="gap:8px; max-height:260px; overflow-y:auto;"></div>
         </div>
 
         <div id="detail-tech-wrap" class="stack" hidden>
@@ -1676,32 +1683,53 @@
           </select>
         </div>
 
-        <div class="onboarding-hero">
-          <img class="onboarding-mascot" src="./brand/kumo-wave.svg" alt="Kumo waving" />
-          <span class="tag-badge accent" data-i18n="onboardBadge">Read Anywhere · Auto-Sync</span>
-          <h3 id="onboarding-title" data-i18n="onboardTitle">Welcome to Komikumo</h3>
-          <p class="onboarding-sub" data-i18n="onboardSub">Choose how you'd like to start — you can change everything anytime.</p>
+        <div class="onboarding-step stack" id="onboard-step-welcome">
+          <div class="onboarding-hero">
+            <img class="onboarding-mascot" src="./brand/kumo-wave.svg" alt="Kumo waving" />
+            <span class="tag-badge accent" data-i18n="onboardBadge">Read Anywhere · Auto-Sync</span>
+            <h3 id="onboarding-title" data-i18n="onboardTitle">Welcome to Komikumo</h3>
+            <p class="onboarding-sub" data-i18n="onboardSub">Choose how you'd like to start — you can change everything anytime.</p>
+          </div>
+
+          <div class="onboarding-actions stack">
+            <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-add-source" type="button" data-i18n="onboardAddSource">
+              + Add Your First Source
+            </button>
+            <button class="btn onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
+              Sign in with GLC Account
+            </button>
+            <button class="btn onboarding-btn-lg" id="btn-onboard-try-creators" type="button" data-i18n="onboardTryOriginals">
+              Read Free Originals (No Setup)
+            </button>
+          </div>
+
+          <div class="row" style="justify-content:center; gap:14px; flex-wrap:wrap; font-size:12.5px;">
+            <a class="link-btn" id="btn-onboard-glc-signup" href="https://account.glcode.id/daftar" target="_blank" rel="noopener" data-i18n="onboardCreateLink">
+              Create free GLC Account ↗
+            </a>
+            <button class="link-btn" id="btn-onboard-tachibk" type="button" data-i18n="onboardMigrating">Moving from Mihon? Import backup</button>
+            <button class="link-btn" id="btn-onboard-skip" type="button" style="color:var(--ink-muted);" data-i18n="onboardSkip">Skip for now</button>
+            <button class="link-btn" id="btn-onboard-byos" type="button" style="color:var(--ink-faint);" data-i18n="onboardCustomSync">Advanced: WebDAV / S3</button>
+          </div>
         </div>
 
-        <div class="onboarding-actions stack">
-          <button class="btn btn-primary onboarding-btn-lg" id="btn-onboard-add-source" type="button" data-i18n="onboardAddSource">
-            + Add Your First Source
-          </button>
-          <button class="btn onboarding-btn-lg" id="btn-onboard-glc-signin" type="button" data-i18n="onboardSignIn">
-            Sign in with GLC Account
-          </button>
-          <button class="btn onboarding-btn-lg" id="btn-onboard-try-creators" type="button" data-i18n="onboardTryOriginals">
-            Read Free Originals (No Setup)
-          </button>
-        </div>
-
-        <div class="row" style="justify-content:center; gap:14px; flex-wrap:wrap; font-size:12.5px;">
-          <a class="link-btn" id="btn-onboard-glc-signup" href="https://account.glcode.id/daftar" target="_blank" rel="noopener" data-i18n="onboardCreateLink">
-            Create free GLC Account ↗
-          </a>
-          <button class="link-btn" id="btn-onboard-tachibk" type="button" data-i18n="onboardMigrating">Moving from Mihon? Import backup</button>
-          <button class="link-btn" id="btn-onboard-skip" type="button" style="color:var(--ink-muted);" data-i18n="onboardSkip">Skip for now</button>
-          <button class="link-btn" id="btn-onboard-byos" type="button" style="color:var(--ink-faint);" data-i18n="onboardCustomSync">Advanced: WebDAV / S3</button>
+        <div class="onboarding-step stack" id="onboard-step-normalize" hidden>
+          <div class="onboarding-hero">
+            <h3 id="onboarding-normalize-title" tabindex="-1" data-i18n="normalizeAskTitle">Help us normalize titles?</h3>
+            <p class="onboarding-sub" data-i18n="normalizeAskWhy">The same series often has a different name in every source and language. Smart Library Normalization matches them up, and the details you send help us build that service.</p>
+          </div>
+          <div class="stack onboarding-consent-notes">
+            <p data-i18n="normalizeAskWhat">If you say yes, we get details of the titles in your library, such as the title, author, description, cover link, tags, chapter list, and IDs from your sources and trackers.</p>
+            <p data-i18n="normalizeAskStored">They're stored without your name or account, and titles can appear in our public catalog. Titles tagged as adult, hidden profiles and PIN-locked profiles are left out. If you sign in, your category lists are also saved privately to your account.</p>
+            <p data-i18n="normalizeAskFreedom">We don't care what you read. It's your freedom. If you say no, this feature sends nothing. You can change your answer anytime in Account.</p>
+          </div>
+          <div class="onboarding-actions stack">
+            <button class="btn onboarding-btn-lg" id="btn-normalize-yes" type="button" data-i18n="normalizeAskYes">Yes, I'll help</button>
+            <button class="btn onboarding-btn-lg" id="btn-normalize-no" type="button" data-i18n="normalizeAskNo">No, thanks</button>
+          </div>
+          <div class="row" style="justify-content:center; font-size:12.5px;">
+            <a class="link-btn" href="./privacy.html" target="_blank" rel="noopener" data-i18n="normalizeAskPrivacy">Privacy policy</a>
+          </div>
         </div>
       </div>
     </div>
