@@ -28,7 +28,7 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 | **Privacy Policy URL** | `https://msync-app.glcode.id/privacy.html` |
 | **In-App Privacy Policy Link** | Tab **Vault** → kartu **About & Privacy** → tombol **Privacy Policy** |
 | **Personal Data Collected** | **None / Zero** (tidak ada login, tidak ada analitik, tidak ada iklan, tidak ada SDK pelacak). Ini berlaku untuk flavor `store` saja: jangan pernah mengunggah APK `full`, karena flavor itu bisa memuat Firebase dan Umami |
-| **Permissions Declared** | Hanya 2 izin normal: `android.permission.INTERNET` & `android.permission.ACCESS_NETWORK_STATE` |
+| **Permissions Declared** | `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` |
 | **Storage / Package Installer Permissions** | **Tidak ada** (`REQUEST_INSTALL_PACKAGES`, `QUERY_ALL_PACKAGES`, `WRITE_EXTERNAL_STORAGE` = 0) |
 | **GMS Dependency** | **None** (100% HMS/EMUI/AOSP compatible) |
 
