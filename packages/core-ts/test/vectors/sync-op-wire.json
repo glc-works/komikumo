@@ -1,0 +1,70 @@
+{
+  "format": 1,
+  "domain": "sync-op-wire",
+  "about": "One JSONL line decoded and encoded again by core. kotlinReadsCoreOutputAs says whether Kotlin reads that line as the same operation as the input: same, different or fails. Lines are strings so no JSON parser in between can change a number.",
+  "source": {
+    "core": "SyncOperation (msync-protocol)",
+    "kotlin": "SyncOperation with ignoreUnknownKeys (komikumo-android, :sync)"
+  },
+  "cases": [
+    {
+      "id": "chapter-progress",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"CHAPTER_PROGRESS\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"chapter\":{\"url\":\"/chapter/1\",\"name\":\"Chapter 1\",\"chapterNumber\":1,\"sourceOrder\":0},\"read\":true,\"bookmark\":false,\"lastPageRead\":12}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"CHAPTER_PROGRESS\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"chapter\":{\"url\":\"/chapter/1\",\"name\":\"Chapter 1\",\"chapterNumber\":1.0,\"sourceOrder\":0},\"read\":true,\"bookmark\":false,\"lastPageRead\":12}",
+      "kotlinReadsCoreOutputAs": "same"
+    },
+    {
+      "id": "favorite-with-tracker-ids",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo 日本語\",\"author\":\"Made Up\",\"status\":1,\"workId\":\"work-a\",\"externalIds\":{\"mal\":1,\"mangadex\":\"made-up\"},\"canonicalTags\":[\"action\"]},\"favorite\":true,\"favoriteAtMs\":1000}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo 日本語\",\"author\":\"Made Up\",\"status\":1,\"workId\":\"work-a\",\"externalIds\":{\"mal\":1,\"mangadex\":\"made-up\"},\"canonicalTags\":[\"action\"]},\"favorite\":true,\"favoriteAtMs\":1000}",
+      "kotlinReadsCoreOutputAs": "same"
+    },
+    {
+      "id": "defaults-left-out",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"HISTORY_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\"},\"chapter\":{\"url\":\"/chapter/1\",\"name\":\"Chapter 1\"},\"readAtMs\":1000}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"HISTORY_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"status\":0},\"chapter\":{\"url\":\"/chapter/1\",\"name\":\"Chapter 1\",\"chapterNumber\":-1.0,\"sourceOrder\":0},\"readAtMs\":1000}",
+      "kotlinReadsCoreOutputAs": "same"
+    },
+    {
+      "id": "unknown-field",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"HISTORY_CLEAR_ALL\",\"addedLater\":true}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"HISTORY_CLEAR_ALL\"}",
+      "kotlinReadsCoreOutputAs": "same"
+    },
+    {
+      "id": "fingerprint",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"fingerprint\":{\"normalizedTitle\":\"demo\"}},\"favorite\":true}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"status\":0},\"favorite\":true}",
+      "kotlinReadsCoreOutputAs": "different",
+      "why": "mangaMeta.fingerprint is not in the core model, so it is lost."
+    },
+    {
+      "id": "track",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"TRACK_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"trackerId\":1,\"track\":{\"trackerId\":1,\"remoteId\":42,\"title\":\"Demo\"}}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"TRACK_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
+      "kotlinReadsCoreOutputAs": "different",
+      "why": "track and trackerId are not in the core model, so only the empty operation is left."
+    },
+    {
+      "id": "portable-repo",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"PORTABLE_REPO_UPSERT\",\"portableRepoUrl\":\"https://repo.example.com/index.json\",\"portableRepoName\":\"Demo\"}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"PORTABLE_REPO_UPSERT\"}",
+      "kotlinReadsCoreOutputAs": "different",
+      "why": "portableRepo fields are not in the core model, so they are lost."
+    },
+    {
+      "id": "work-merge",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"WORK_MERGE\",\"targetWorkId\":\"work-a\",\"sourceWorkId\":\"work-b\"}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"WORK_MERGE\",\"primaryWorkId\":\"work-a\",\"absorbedWorkId\":\"work-b\"}",
+      "kotlinReadsCoreOutputAs": "different",
+      "why": "Core reads targetWorkId and sourceWorkId but writes primaryWorkId and absorbedWorkId, which Kotlin does not know."
+    },
+    {
+      "id": "unknown-type",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"ADDED_LATER\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"UNKNOWN\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
+      "kotlinReadsCoreOutputAs": "fails",
+      "why": "Core turns an unknown type into UNKNOWN. Kotlin has no such value and the enum fails to decode, so it cannot read the file."
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "format": 1,
+  "domain": "s3-sigv4",
+  "about": "AWS Signature Version 4 for S3: request to Authorization header. Core gets canonicalUri and canonicalQuery, Kotlin derives them from url.",
+  "source": {
+    "core": "S3SigV4Signer::try_sign_headers (msync-engine)",
+    "kotlin": "S3SigV4Signer.sign (komikumo-android, :sync)"
+  },
+  "keys": "The AKIAIOSFODNN7EXAMPLE pair is the published example from the AWS documentation. Every other key is made up.",
+  "cases": [
+    {
+      "id": "aws-documented-list-objects",
+      "input": {
+        "method": "GET",
+        "url": "https://examplebucket.s3.amazonaws.com/?max-keys=2&prefix=J",
+        "host": "examplebucket.s3.amazonaws.com",
+        "canonicalUri": "/",
+        "canonicalQuery": "max-keys=2&prefix=J",
+        "region": "us-east-1",
+        "accessKey": "AKIAIOSFODNN7EXAMPLE",
+        "secretKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "amzDate": "20130524T000000Z",
+        "payloadBase64": ""
+      },
+      "spec": "https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html",
+      "expected": "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=34b48302e7b5fa45bde8084f4b7868a86f0a534bc59db6670ed5711ef69dc6f7"
+    },
+    {
+      "id": "aws-documented-bucket-lifecycle",
+      "input": {
+        "method": "GET",
+        "url": "https://examplebucket.s3.amazonaws.com/?lifecycle",
+        "host": "examplebucket.s3.amazonaws.com",
+        "canonicalUri": "/",
+        "canonicalQuery": "lifecycle=",
+        "region": "us-east-1",
+        "accessKey": "AKIAIOSFODNN7EXAMPLE",
+        "secretKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        "amzDate": "20130524T000000Z",
+        "payloadBase64": ""
+      },
+      "spec": "https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html",
+      "expected": "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=fea454ca298b7da1c68078a5d1bdbfbbe0d65c699e0f91ac7a200a0136783543"
+    },
+    {
+      "id": "get-path-style-with-port",
+      "input": {
+        "method": "GET",
+        "url": "http://localhost:9000/demo-bucket/MihonSync/devices/device-a/head.json",
+        "host": "localhost:9000",
+        "canonicalUri": "/demo-bucket/MihonSync/devices/device-a/head.json",
+        "canonicalQuery": "",
+        "region": "us-east-1",
+        "accessKey": "made-up-access-key",
+        "secretKey": "made-up-secret-key-for-tests-only",
+        "amzDate": "20261213T010203Z",
+        "payloadBase64": ""
+      },
+      "expected": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=e897bc99af441a137fcc2ada3d21a13c9476dae6b6904c8e97defe1ba4b80f58"
+    },
+    {
+      "id": "list-with-encoded-prefix",
+      "input": {
+        "method": "GET",
+        "url": "https://s3.example.com/demo-bucket?list-type=2&prefix=MihonSync%2Fdevices%2F&delimiter=%2F",
+        "host": "s3.example.com",
+        "canonicalUri": "/demo-bucket",
+        "canonicalQuery": "delimiter=%2F&list-type=2&prefix=MihonSync%2Fdevices%2F",
+        "region": "auto",
+        "accessKey": "made-up-access-key",
+        "secretKey": "made-up-secret-key-for-tests-only",
+        "amzDate": "20261213T010203Z",
+        "payloadBase64": ""
+      },
+      "expected": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=e86c548f528ea30150c68ea8ba7b241d8552f30ede5584c1cf3a712c42b544f8"
+    },
+    {
+      "id": "delete",
+      "input": {
+        "method": "DELETE",
+        "url": "https://s3.example.com/demo-bucket/MihonSync/devices/device-a/ops/1-2.jsonl.gz",
+        "host": "s3.example.com",
+        "canonicalUri": "/demo-bucket/MihonSync/devices/device-a/ops/1-2.jsonl.gz",
+        "canonicalQuery": "",
+        "region": "auto",
+        "accessKey": "made-up-access-key",
+        "secretKey": "made-up-secret-key-for-tests-only",
+        "amzDate": "20261213T010203Z",
+        "payloadBase64": ""
+      },
+      "expected": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=132840a82bcb3e0182855b7dde8ecd06040550a27dc8ec4ae41dc1f42f49b137"
+    },
+    {
+      "id": "put-without-content-type",
+      "input": {
+        "method": "PUT",
+        "url": "https://s3.example.com/demo-bucket/MihonSync/devices/device-a/head.json",
+        "host": "s3.example.com",
+        "canonicalUri": "/demo-bucket/MihonSync/devices/device-a/head.json",
+        "canonicalQuery": "",
+        "region": "auto",
+        "accessKey": "made-up-access-key",
+        "secretKey": "made-up-secret-key-for-tests-only",
+        "amzDate": "20261213T010203Z",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoxfQ=="
+      },
+      "expected": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=5a381793ec5f569057d52cf48a9c9ce92994f38284cb38521e023d30b1279a37"
+    },
+    {
+      "id": "put-with-content-type",
+      "input": {
+        "method": "PUT",
+        "url": "https://s3.example.com/demo-bucket/MihonSync/devices/device-a/head.json",
+        "host": "s3.example.com",
+        "canonicalUri": "/demo-bucket/MihonSync/devices/device-a/head.json",
+        "canonicalQuery": "",
+        "region": "auto",
+        "accessKey": "made-up-access-key",
+        "secretKey": "made-up-secret-key-for-tests-only",
+        "amzDate": "20261213T010203Z",
+        "payloadBase64": "eyJzY2hlbWFWZXJzaW9uIjoxfQ==",
+        "contentType": "application/json"
+      },
+      "expectedBy": {
+        "core": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=5a381793ec5f569057d52cf48a9c9ce92994f38284cb38521e023d30b1279a37",
+        "kotlin": "AWS4-HMAC-SHA256 Credential=made-up-access-key/20261213/auto/s3/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=4c97a83f2640e3b118f8311d78c47a1c0bc7fd3405b8a0c2acf065485bcd5450"
+      },
+      "why": "Kotlin also signs the content-type header. Both are valid SigV4 because only host and x-amz-* must be signed, but the signatures differ."
+    }
+  ]
+}

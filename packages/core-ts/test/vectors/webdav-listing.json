@@ -1,0 +1,92 @@
+{
+  "format": 1,
+  "domain": "webdav-listing",
+  "about": "PROPFIND response to the device folders below basePath. coreHrefs is what core itself returns.",
+  "source": {
+    "coreHrefs": "parse_webdav_propfind_hrefs (msync-engine)",
+    "web": "MsyncSyncClient.pullAndMergeWebdavPeers (komikumo, packages/core-ts)",
+    "kotlin": "WebDavStorage.parseDirectChildDirectories (komikumo-android, :sync)"
+  },
+  "cases": [
+    {
+      "id": "child-directories",
+      "input": {
+        "basePath": "/MihonSync/devices",
+        "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/MihonSync/devices/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/MihonSync/devices/device-a/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/MihonSync/devices/device-b/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"
+      },
+      "coreHrefs": [
+        "/MihonSync/devices/",
+        "/MihonSync/devices/device-a/",
+        "/MihonSync/devices/device-b/"
+      ],
+      "expected": [
+        "device-a",
+        "device-b"
+      ]
+    },
+    {
+      "id": "base-below-mount",
+      "input": {
+        "basePath": "/dav/user/MihonSync/devices",
+        "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/dav/user/MihonSync/devices/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/dav/user/MihonSync/devices/device-a/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"
+      },
+      "coreHrefs": [
+        "/dav/user/MihonSync/devices/",
+        "/dav/user/MihonSync/devices/device-a/"
+      ],
+      "expected": [
+        "device-a"
+      ]
+    },
+    {
+      "id": "percent-encoded",
+      "input": {
+        "basePath": "/MihonSync/devices",
+        "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/MihonSync/devices/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/MihonSync/devices/My%20Phone/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"
+      },
+      "coreHrefs": [
+        "/MihonSync/devices/",
+        "/MihonSync/devices/My%20Phone/"
+      ],
+      "expected": [
+        "My Phone"
+      ]
+    },
+    {
+      "id": "absolute-hrefs",
+      "input": {
+        "basePath": "/MihonSync/devices",
+        "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>https://dav.example.com/MihonSync/devices/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>https://dav.example.com/MihonSync/devices/device-a/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"
+      },
+      "coreHrefs": [
+        "https://dav.example.com/MihonSync/devices/",
+        "https://dav.example.com/MihonSync/devices/device-a/"
+      ],
+      "expected": [
+        "device-a"
+      ]
+    },
+    {
+      "id": "stray-file",
+      "input": {
+        "basePath": "/MihonSync/devices",
+        "xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><D:multistatus xmlns:D=\"DAV:\"><D:response><D:href>/MihonSync/devices/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/MihonSync/devices/device-a/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/MihonSync/devices/readme.txt</D:href><D:propstat><D:prop><D:resourcetype></D:resourcetype></D:prop></D:propstat></D:response></D:multistatus>"
+      },
+      "coreHrefs": [
+        "/MihonSync/devices/",
+        "/MihonSync/devices/device-a/",
+        "/MihonSync/devices/readme.txt"
+      ],
+      "expectedBy": {
+        "web": [
+          "device-a",
+          "readme.txt"
+        ],
+        "kotlin": [
+          "device-a"
+        ]
+      },
+      "why": "Core returns hrefs without saying which are folders, so the web client also asks a stray file for a head.json. Kotlin skips it."
+    }
+  ]
+}
