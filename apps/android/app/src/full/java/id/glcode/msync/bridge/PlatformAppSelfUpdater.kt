@@ -44,7 +44,7 @@ class PlatformAppSelfUpdater(private val context: Context) : AppSelfUpdater {
         onProgress("downloading", 0L, 0L, "Downloading $versionTag…")
         DownloadForegroundService.update(
             context = context,
-            title = "Downloading MSync Exp $versionTag",
+            title = "Downloading Komikumo Exp $versionTag",
             body = "Starting download…",
             progress = 0,
             max = 100,
