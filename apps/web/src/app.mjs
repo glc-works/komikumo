@@ -1353,7 +1353,9 @@ function bindEvents() {
 
   renderUsageStatsRow();
   $("btn-toggle-usage-stats")?.addEventListener("click", () => {
-    saveUsageStatsEnabled(!loadUsageStatsEnabled());
+    if (!saveUsageStatsEnabled(!loadUsageStatsEnabled())) {
+      showToast("Storage is full. This choice lasts until you close the app.");
+    }
     usageStats.syncNativeTelemetry();
     renderUsageStatsRow();
   });

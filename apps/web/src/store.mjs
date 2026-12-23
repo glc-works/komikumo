@@ -561,14 +561,22 @@ export function saveGridColumns(cols) {
 }
 
 const USAGE_STATS_KEY = "msync.v1.usageStats";
+let usageStatsOffUntilReload = false;
 
 /** Anonymous usage stats are on unless the user turned them off. */
 export function loadUsageStatsEnabled() {
-  return localStorage.getItem(USAGE_STATS_KEY) !== "0";
+  return !usageStatsOffUntilReload && localStorage.getItem(USAGE_STATS_KEY) !== "0";
 }
 
+/** Returns false when the choice could not be stored. An "off" still counts until the app reloads. */
 export function saveUsageStatsEnabled(enabled) {
-  localStorage.setItem(USAGE_STATS_KEY, enabled ? "1" : "0");
+  usageStatsOffUntilReload = !enabled;
+  try {
+    localStorage.setItem(USAGE_STATS_KEY, enabled ? "1" : "0");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 const BIOMETRIC_LOCK_KEY = "msync.v1.biometricLock";

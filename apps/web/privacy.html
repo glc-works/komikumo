@@ -76,7 +76,7 @@
       <strong>Android store edition and Desktop app:</strong> no analytics SDKs and no crash-reporting SDKs.
     </p>
     <p>
-      <strong>Web reader (app.komikumo.com) and the Android "full" edition from GitHub:</strong> we count how often each screen is opened, using Umami, an analytics tool that we host ourselves at <code>analytics.glcode.id</code>. It sets no cookies.
+      <strong>Web reader (app.komikumo.com and its older addresses msync-app.glcode.id and komikumo-app.glcode.id) and the Android "full" edition from GitHub:</strong> we count how often each screen is opened, using Umami, an analytics tool that we host ourselves at <code>analytics.glcode.id</code>. It sets no cookies.
     </p>
     <p>
       <strong>The Android "full" edition also uses Google Firebase:</strong> Analytics tells us how many people open the app, and Crashlytics sends a report when the app crashes. Google processes this data for us.
@@ -85,7 +85,7 @@
       <li><strong>What is sent:</strong> the screen name (Home, Library, Browse, Search, or Reader), a label for the website or app without the page you are on, and your browser or app language.</li>
       <li><strong>What Firebase receives (Android "full" only):</strong> a random ID for this installation, app opens and sessions, app version, device model, Android version, language, and approximate location. A crash report also holds the technical error message and where in the code it happened. The advertising ID is not collected.</li>
       <li><strong>What our server also sees:</strong> your IP address and browser type, as with any website. Umami uses them to estimate your approximate location and device type and to tell visitors apart. It does not save the IP address.</li>
-      <li><strong>What is never part of these stats:</strong> titles, chapters, sources, searches, links, or anything else from your library or reading history. We do not add any of it to crash reports, but an automatic error message can contain the address the app was trying to open.</li>
+      <li><strong>What is never part of these stats:</strong> titles, chapters, sources, searches, links, or anything else from your library or reading history. We do not add any of it to crash reports, but an automatic error message can contain the address the app was trying to open or the name of an extension you installed.</li>
       <li><strong>When nothing is counted or reported:</strong> in Incognito Mode, in any profile that is hidden, PIN-protected, or allows adult content, and when your browser sends a Do Not Track or Global Privacy Control signal.</li>
       <li><strong>How to turn it off:</strong> open <strong>Account</strong> and tap <strong>Anonymous Usage Stats</strong>.</li>
     </ul>
@@ -102,7 +102,10 @@
       <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Used to check whether a network connection is available before running user-initiated sync or repository refresh.</li>
     </ul>
     <p>
-      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. Komikumo never requests package-installation permissions or installed-app inventory permissions.
+      Local <code>.cbz</code> archives and <code>.msync-src.json</code> files are opened via Android's system Storage Access Framework (SAF) file picker without requesting broad storage permissions. The Android store edition never requests package-installation permissions or installed-app inventory permissions.
+    </p>
+    <p>
+      The Android "full" edition from GitHub requests both: <code>android.permission.QUERY_ALL_PACKAGES</code> to find the Tachiyomi and Mihon extensions already on your device, and <code>android.permission.REQUEST_INSTALL_PACKAGES</code> to install the updates and extensions you choose. The list of apps on your device is not sent to us.
     </p>
 
     <h2>4. User-Added Repositories &amp; External Servers (BYOR)</h2>
@@ -134,7 +137,7 @@
       <strong>Aplikasi Android edisi store dan aplikasi Desktop:</strong> tidak menyertakan SDK analitik maupun SDK pelaporan crash.
     </p>
     <p>
-      <strong>Web reader (app.komikumo.com) dan aplikasi Android edisi "full" dari GitHub:</strong> kami menghitung seberapa sering tiap layar dibuka memakai Umami, alat analitik yang kami jalankan sendiri di <code>analytics.glcode.id</code>. Alat ini tidak memasang cookie.
+      <strong>Web reader (app.komikumo.com serta alamat lamanya, msync-app.glcode.id dan komikumo-app.glcode.id) dan aplikasi Android edisi "full" dari GitHub:</strong> kami menghitung seberapa sering tiap layar dibuka memakai Umami, alat analitik yang kami jalankan sendiri di <code>analytics.glcode.id</code>. Alat ini tidak memasang cookie.
     </p>
     <p>
       <strong>Aplikasi Android edisi "full" juga memakai Google Firebase:</strong> Analytics memberi tahu kami berapa orang yang membuka aplikasi, dan Crashlytics mengirim laporan saat aplikasi crash. Google memproses data ini untuk kami.
@@ -143,7 +146,7 @@
       <li><strong>Yang dikirim:</strong> nama layar (Beranda, Pustaka, Jelajah, Cari, atau Pembaca), label situs atau aplikasi tanpa halaman yang sedang Anda buka, dan bahasa browser atau aplikasi Anda.</li>
       <li><strong>Yang diterima Firebase (hanya Android "full"):</strong> ID acak untuk pemasangan ini, kapan aplikasi dibuka dan sesinya, versi aplikasi, model perangkat, versi Android, bahasa, dan perkiraan lokasi. Laporan crash juga berisi pesan error teknis dan letaknya di dalam kode. ID iklan tidak dikumpulkan.</li>
       <li><strong>Yang juga terlihat oleh server kami:</strong> alamat IP dan jenis browser Anda, seperti pada situs web lain. Umami memakainya untuk memperkirakan lokasi dan jenis perangkat serta membedakan pengunjung. Alamat IP tidak disimpan oleh Umami.</li>
-      <li><strong>Yang tidak pernah masuk statistik ini:</strong> judul, chapter, sumber, pencarian, tautan, atau isi lain dari pustaka dan riwayat baca Anda. Kami tidak menambahkannya ke laporan crash, tetapi pesan error otomatis bisa memuat alamat yang sedang dibuka aplikasi.</li>
+      <li><strong>Yang tidak pernah masuk statistik ini:</strong> judul, chapter, sumber, pencarian, tautan, atau isi lain dari pustaka dan riwayat baca Anda. Kami tidak menambahkannya ke laporan crash, tetapi pesan error otomatis bisa memuat alamat yang sedang dibuka aplikasi atau nama ekstensi yang Anda pasang.</li>
       <li><strong>Kapan tidak dihitung atau dilaporkan sama sekali:</strong> dalam Mode Incognito, di profil yang disembunyikan, dilindungi PIN, atau mengizinkan konten dewasa, dan saat browser Anda mengirim sinyal Do Not Track atau Global Privacy Control.</li>
       <li><strong>Cara mematikan:</strong> buka <strong>Akun</strong>, lalu ketuk <strong>Statistik Penggunaan Anonim</strong>.</li>
     </ul>
@@ -160,7 +163,10 @@
       <li><code>android.permission.ACCESS_NETWORK_STATE</code> — Hanya dipakai untuk memeriksa status koneksi internet sebelum sinkronisasi atau penyegaran repositori.</li>
     </ul>
     <p>
-      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan, dan aplikasi tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+      Pembukaan berkas <code>.cbz</code> lokal menggunakan pemilih berkas bawaan Android (SAF) tanpa memerlukan izin akses seluruh penyimpanan. Aplikasi Android edisi store tidak pernah meminta izin instalasi APK maupun daftar aplikasi terpasang.
+    </p>
+    <p>
+      Aplikasi Android edisi "full" dari GitHub meminta keduanya: <code>android.permission.QUERY_ALL_PACKAGES</code> untuk menemukan ekstensi Tachiyomi dan Mihon yang sudah ada di perangkat Anda, dan <code>android.permission.REQUEST_INSTALL_PACKAGES</code> untuk memasang pembaruan dan ekstensi yang Anda pilih. Daftar aplikasi di perangkat Anda tidak dikirim ke kami.
     </p>
 
     <h2>4. Server &amp; Repositori Pilihan Pengguna (BYOR)</h2>
