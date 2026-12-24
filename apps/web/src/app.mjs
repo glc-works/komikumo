@@ -58,6 +58,7 @@ import {
 } from "./modules/runtime.mjs";
 import { createUsageStats, resolveUsageStatsTarget } from "./modules/usageStats.mjs";
 import { observeLazyCovers } from "./modules/coverLoader.mjs";
+import { createDropdownMenu } from "./modules/dropdownMenu.mjs";
 import {
   MIGRATION_DISMISS_KEY,
   PRIMARY_WEB_ORIGIN,
@@ -1809,7 +1810,6 @@ function bindEvents() {
       $("modal-downloads")?.classList.remove("open");
       $("modal-pin")?.classList.remove("open");
       $("modal-create-profile")?.classList.remove("open");
-      if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
       return;
     }
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
@@ -2320,17 +2320,10 @@ function bindEvents() {
   detailModal?.addEventListener("click", (ev) => {
     if (ev.target === detailModal) detailModal.classList.remove("open");
   });
-  $("btn-detail-more")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    const dd = $("detail-dropdown");
-    if (!dd) return;
-    dd.hidden = !dd.hidden;
-    $("btn-detail-more")?.setAttribute("aria-expanded", String(!dd.hidden));
-  });
+  createDropdownMenu($("btn-detail-more"), $("detail-dropdown"));
   $("btn-detail-toggle-tech")?.addEventListener("click", () => {
     const wrap = $("detail-tech-wrap");
     if (wrap) wrap.hidden = !wrap.hidden;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
   });
   $("btn-detail-mark-next")?.addEventListener("click", () => {
     if (state.detailWorkId) markNextChapterReadForWork(state.detailWorkId);
@@ -2404,12 +2397,10 @@ function bindEvents() {
   $("btn-detail-cors-devices")?.addEventListener("click", openDevicesFromDetail);
   $("btn-detail-migrate-source")?.addEventListener("click", () => {
     if (!state.detailWork) return;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
     migration.openMigrateSourceModal(state.detailWork);
   });
   $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
     splitMergedWork(state.detailWorkId);
   });
   $("btn-detail-delete")?.addEventListener("click", () => {

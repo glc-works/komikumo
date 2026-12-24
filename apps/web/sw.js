@@ -1,4 +1,4 @@
-const CACHE_NAME = "msync-pwa-v57";
+const CACHE_NAME = "msync-pwa-v58";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -29,6 +29,7 @@ const APP_SHELL = [
   "./src/modules/sharedLists.mjs",
   "./src/modules/sourceAssistant.mjs",
   "./src/modules/coverLoader.mjs",
+  "./src/modules/dropdownMenu.mjs",
   "./src/modules/canonicalLibrary.mjs",
   "./src/modules/libraryView.mjs",
   "./src/modules/homeSearchView.mjs",
@@ -48,7 +49,6 @@ const APP_SHELL = [
   "./src/modules/updateDiagnostics.mjs",
   "./src/modules/coverTheme.mjs",
   "./src/modules/searchGroups.mjs",
-  "./src/modules/sharedLists.mjs",
   "./src/modules/usageStats.mjs",
   "./wasm/msync_wasm.js",
   "./wasm/msync_wasm_bg.wasm",
