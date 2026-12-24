@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import id.glcode.msync.bridge.NativeFetchRequest
 import id.glcode.msync.bridge.NativeHttpClient
 import id.glcode.msync.bridge.NotificationHelper
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -152,7 +153,7 @@ class SyncBackgroundWorker(
 
                 for (peerId in peerIds.take(6)) {
                     val headUrl = "$cleanBase/$cleanPrefix/$peerId/head.json"
-                    val headResp = runCatching {
+                    val headResp = try {
                         http.execute(
                             NativeFetchRequest(
                                 url = headUrl,
@@ -160,7 +161,11 @@ class SyncBackgroundWorker(
                                 headers = mapOf("Authorization" to cfg.authHeader),
                             ),
                         )
-                    }.getOrNull() ?: continue
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: continue
                     if (headResp.status !in 200..299) continue
                     val headRaw = String(Base64.getDecoder().decode(headResp.bodyBase64), Charsets.UTF_8)
                     val obj = runCatching { json.decodeFromString<JsonObject>(headRaw) }.getOrNull() ?: continue
@@ -200,6 +205,8 @@ class SyncBackgroundWorker(
                 )
             }
             Result.success()
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             Result.retry()
         }
@@ -254,7 +261,7 @@ class SyncBackgroundWorker(
             ).joinToString("&") { (k, v) ->
                 "${URLEncoder.encode(k, "UTF-8")}=${URLEncoder.encode(v, "UTF-8")}"
             }
-            val resp = runCatching {
+            val resp = try {
                 http.execute(
                     NativeFetchRequest(
                         url = tokenEndpoint,
@@ -266,7 +273,11 @@ class SyncBackgroundWorker(
                         bodyBase64 = Base64.getEncoder().encodeToString(form.toByteArray(Charsets.UTF_8)),
                     ),
                 )
-            }.getOrNull() ?: return null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return null
             if (resp.status !in 200..299) return null
             val body = runCatching {
                 String(Base64.getDecoder().decode(resp.bodyBase64), Charsets.UTF_8)

@@ -154,7 +154,7 @@ export class GlcOAuthPkceClient {
 
   async pairDriveDevice({
     accessToken,
-    name = "MSync Web",
+    name = "Komikumo Web",
     platform = "other",
     clientVersion = "0.5.1",
     mailbox = null,
@@ -165,7 +165,7 @@ export class GlcOAuthPkceClient {
     const allowedPlatforms = new Set(["windows", "macos", "linux", "android", "ios", "other"]);
     const safePlatform = allowedPlatforms.has(platform) ? platform : "other";
     const body = {
-      name: String(name || "MSync Web").slice(0, 100),
+      name: String(name || "Komikumo Web").slice(0, 100),
       platform: safePlatform,
       client_version: String(clientVersion || "0.5.1").slice(0, 32),
       ...(mailbox ? { mailbox: String(mailbox).trim() } : {}),

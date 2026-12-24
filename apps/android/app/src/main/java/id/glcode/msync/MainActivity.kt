@@ -660,7 +660,7 @@ class MainActivity : ComponentActivity() {
                     currentVersion = BuildConfig.VERSION_NAME,
                     preferredFlavor = BuildConfig.DISTRIBUTION_FLAVOR,
                 )
-                if (result.hasUpdate && result.latestTag != null) {
+                if (!silent && result.hasUpdate && result.latestTag != null) {
                     NotificationHelper.showNotification(
                         context = this@MainActivity,
                         channelKey = "app_update",

@@ -2,4 +2,5 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_preset_bookworm_bg" />
     <foreground android:drawable="@drawable/ic_launcher_preset_bookworm_fg" />
+    <monochrome android:drawable="@drawable/komikumo_adaptive_monochrome" />
 </adaptive-icon>

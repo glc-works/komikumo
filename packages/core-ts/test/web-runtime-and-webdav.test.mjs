@@ -20,8 +20,12 @@ import {
   base64ToBytes,
   bindingKey,
   bytesToBase64,
+  createRelayAwareHttpFetch,
   escapeHtml,
+  getAndroidBridge,
+  getAndroidDistributionFlavor,
   guessImageMime,
+  isAndroidBiometricAvailable,
   naturalCompare,
   sanitizeSafeImageUrl,
   shouldGuideToAddSource,
@@ -350,7 +354,7 @@ test("formatSyncDiagnostics renders Mihon-compatible plain-text diagnostics", as
     incognitoMode: true,
     peers: ["mihon-pixel8"],
   });
-  assert.match(text, /MSync Diagnostics/);
+  assert.match(text, /Komikumo Diagnostics/);
   assert.match(text, /0\.9\.0 \(android\/full\)/);
   assert.match(text, /Backend: GLC_DRIVE/);
   assert.match(text, /Local headSeq: 42/);
@@ -913,6 +917,52 @@ test("extractClipboardSourceUrl extracts clean HTTPS, OPDS, WebDAV, and deep-lin
   assert.equal(extractClipboardSourceUrl("not a url at all"), "");
   assert.equal(extractClipboardSourceUrl(""), "");
 });
+
+test("Android bridge helpers resolve __MSYNC_ANDROID_BRIDGE__ cleanly without ReferenceError", () => {
+  const prevWin = globalThis.window;
+  try {
+    globalThis.window = {};
+    assert.equal(getAndroidBridge(), null);
+    assert.equal(isAndroidBiometricAvailable(), false);
+    assert.equal(getAndroidDistributionFlavor(), "");
+
+    globalThis.window = {
+      __MSYNC_ANDROID_BRIDGE__: {
+        isBiometricAvailable: () => true,
+        getDistributionFlavor: () => "full",
+      },
+    };
+    assert.ok(getAndroidBridge());
+    assert.equal(isAndroidBiometricAvailable(), true);
+    assert.equal(getAndroidDistributionFlavor(), "full");
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
+
+test("createRelayAwareHttpFetch never routes first-party komikumo.com calls through a third-party relay", async () => {
+  const seenUrls = [];
+  const baseFetch = async (url) => {
+    seenUrls.push(String(url));
+    return new Response("ok", { status: 200 });
+  };
+  const relayFetch = createRelayAwareHttpFetch({
+    baseFetch,
+    relayConfig: {
+      enabled: true,
+      url: "https://relay.example.dev/proxy",
+    },
+  });
+  await relayFetch("https://api.komikumo.com/v1/works");
+  await relayFetch("https://komikumo.com/obtainium.json");
+  await relayFetch("https://thirdparty.example/manga");
+
+  assert.equal(seenUrls[0], "https://api.komikumo.com/v1/works");
+  assert.equal(seenUrls[1], "https://komikumo.com/obtainium.json");
+  assert.ok(seenUrls[2].startsWith("https://relay.example.dev/proxy/?url="));
+});
+
 
 
 
