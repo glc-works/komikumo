@@ -513,16 +513,39 @@ export class MsyncSyncClient {
   }) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const listUrl = `${cleanBase}/${devicesPrefix}/`;
-    const propRes = await this.httpFetch(listUrl, {
-      method: "PROPFIND",
-      headers: {
-        ...(authHeader ? { Authorization: authHeader } : {}),
-        Depth: "1",
-        "Content-Type": "application/xml; charset=utf-8",
-      },
-      body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`,
-    });
-    if (propRes.status === 404) {
+    const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
+    const retryDelaysMs = Array.isArray(this.propfindRetryDelaysMs)
+      ? this.propfindRetryDelaysMs
+      : [300, 900];
+    let propRes = null;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        propRes = await this.httpFetch(listUrl, {
+          method: "PROPFIND",
+          headers: {
+            ...(authHeader ? { Authorization: authHeader } : {}),
+            Depth: "1",
+            "Content-Type": "application/xml; charset=utf-8",
+          },
+          body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`,
+        });
+        if (attempt < retryDelaysMs.length && transientStatuses.has(propRes.status)) {
+          const retryAfterSec = Number.parseInt(propRes.headers?.get?.("Retry-After") || "", 10);
+          const delayMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0
+              ? Math.min(retryAfterSec * 1000, 3000)
+              : retryDelaysMs[attempt];
+          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
+        break;
+      } catch (err) {
+        if (attempt >= retryDelaysMs.length) throw err;
+        const delayMs = retryDelaysMs[attempt];
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+    if (propRes.status === 404 || propRes.status === 410) {
       return {
         state: initialState,
         peersSynced: [],

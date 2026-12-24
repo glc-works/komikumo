@@ -963,6 +963,36 @@ test("createRelayAwareHttpFetch never routes first-party komikumo.com calls thro
   assert.ok(seenUrls[2].startsWith("https://relay.example.dev/proxy/?url="));
 });
 
+test("MsyncSyncClient retries transient WebDAV PROPFIND 503/429 responses cleanly", async () => {
+  let attempts = 0;
+  const mockFetch = async (_url, init) => {
+    if (init?.method === "PROPFIND") {
+      attempts++;
+      if (attempts === 1) return new Response("unavailable", { status: 503 });
+      if (attempts === 2) return new Response("slow down", { status: 429 });
+      return new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/apps/mihon-sync/devices/</d:href></d:response></d:multistatus>`,
+        { status: 207 },
+      );
+    }
+    return new Response("", { status: 404 });
+  };
+  const mockBridge = {
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/apps/mihon-sync/devices/"] }),
+  };
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  client.propfindRetryDelaysMs = [0, 0];
+  const res = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic dGVzdDp0ZXN0",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(res.peersSynced, []);
+});
+
+
 
 
 
