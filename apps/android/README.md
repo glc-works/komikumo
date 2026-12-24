@@ -23,3 +23,12 @@ npm run build:android-assets
 cd apps/android
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
+
+## Usage Stats and Crash Reports (`full` flavor only)
+
+The `store` flavor never contains any of this. Both parts are off until they are set up:
+
+- **Firebase Analytics and Crashlytics**: register `id.glcode.msync` in the Firebase project and commit its config as `app/src/full/google-services.json`. Without that file the `full` flavor builds with a no-op.
+- **Umami**: set the repository variable `UMAMI_WEBSITE_ID` to the website ID made for Komikumo Exp. The release workflow passes it to the build.
+
+Collection starts disabled and is switched on only when the active profile, incognito state, and the user's **Account → Anonymous Usage Stats** choice allow it (`apps/web/src/modules/usageStats.mjs`).

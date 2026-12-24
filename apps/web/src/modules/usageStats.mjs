@@ -1,12 +1,15 @@
 /**
- * Anonymous page counting for the Komikumo web reader (self-hosted Umami).
+ * Anonymous usage stats for the web reader and the Android `full` edition of Komikumo Exp.
  *
  * Umami's own `script.js` is deliberately not used: it reports `location.href`, and this app's
  * URLs can carry titles, list slugs, repository links and OAuth codes. Only a fixed screen name
  * from `COUNTED_VIEWS` ever leaves the device.
  *
- * Counting is off unless the web build carries a website ID (`UMAMI_WEBSITE_ID`, written by
- * `scripts/build-web-pages.mjs`), so Android and Desktop bundles never send anything from here.
+ * Counting is off unless the build carries a website ID (`UMAMI_WEBSITE_ID`): the web build gets it
+ * from `scripts/build-web-pages.mjs`, Komikumo Exp `full` from its BuildConfig. The Android `store`
+ * edition and Desktop have none, so they never send anything from here.
+ *
+ * The same permission check also switches Firebase on and off in Komikumo Exp `full`.
  */
 import { isPrivateOrNsfwProfile } from "./sharedLists.mjs";
 
@@ -15,6 +18,8 @@ export const USAGE_STATS_META_NAME = "komikumo-usage-stats";
 export const COUNTED_VIEWS = new Set(["home", "library", "browse", "search", "reader"]);
 
 const COUNTED_WEB_HOSTS = new Set(["app.komikumo.com", "msync-app.glcode.id", "komikumo-app.glcode.id"]);
+/** Label only, so app counts stay apart from the website in Umami. Not a real address. */
+const EXP_APP_HOSTNAME = "komikumo-exp.local";
 const WEBSITE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseWebsiteId(raw) {
@@ -23,7 +28,11 @@ export function parseWebsiteId(raw) {
 }
 
 /** Returns where counts go, or null when this runtime must not count at all. */
-export function resolveUsageStatsTarget({ doc, hostname, isNativeApp } = {}) {
+export function resolveUsageStatsTarget({ doc, hostname, isNativeApp, nativeBridge } = {}) {
+  if (isNativeApp && nativeBridge) {
+    const nativeId = parseWebsiteId(nativeBridge.getUsageStatsWebsiteId?.());
+    return nativeId ? { websiteId: nativeId, hostname: EXP_APP_HOSTNAME, urlPrefix: "/exp" } : null;
+  }
   const host = String(hostname || "").toLowerCase();
   if (isNativeApp || !COUNTED_WEB_HOSTS.has(host)) return null;
   const websiteId = parseWebsiteId(doc?.querySelector?.(`meta[name="${USAGE_STATS_META_NAME}"]`)?.content);
@@ -64,18 +73,25 @@ export function buildUsageStatsPayload(target, viewId, language) {
  * @param {() => object|null} deps.getProfile - active profile, or null while it is still unknown
  * @param {() => boolean} deps.isIncognito
  * @param {() => boolean} deps.isEnabled - the user's own on/off choice
+ * @param {object} [deps.nativeBridge] - Android bridge, when running inside Komikumo Exp
  */
-export function createUsageStats({ target, getProfile, isIncognito, isEnabled, nav, fetchFn }) {
+export function createUsageStats({ target, getProfile, isIncognito, isEnabled, nav, fetchFn, nativeBridge }) {
   let lastView = "";
+  const hasNativeTelemetry = nativeBridge?.isTelemetrySupported?.() === true;
 
   function isAllowed() {
     return Boolean(
-      target && isEnabled() && !browserAsksNotToTrack(nav) && !isIncognito() && profileAllowsUsageStats(getProfile()),
+      isEnabled() && !browserAsksNotToTrack(nav) && !isIncognito() && profileAllowsUsageStats(getProfile()),
     );
   }
 
+  /** Tells the Android shell whether Firebase may collect. Waits until the profile is known. */
+  function syncNativeTelemetry() {
+    if (hasNativeTelemetry && getProfile()) nativeBridge.setTelemetryEnabled(isAllowed());
+  }
+
   function countView(viewId) {
-    if (!isAllowed()) {
+    if (!target || !isAllowed()) {
       lastView = "";
       return false;
     }
@@ -98,5 +114,5 @@ export function createUsageStats({ target, getProfile, isIncognito, isEnabled, n
     return true;
   }
 
-  return { isAvailable: Boolean(target), isAllowed, countView };
+  return { isAvailable: Boolean(target) || hasNativeTelemetry, isAllowed, countView, syncNativeTelemetry };
 }

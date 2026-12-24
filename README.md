@@ -32,9 +32,9 @@ npm test && npm run check:web
 
 > Note: HarmonyOS NEXT `.hap` compilation and Huawei AGC signing require Huawei DevEco Studio / HarmonyOS SDK (`hvigorw`).
 
-### Anonymous usage stats (web reader only)
+### Anonymous usage stats
 
-Set `UMAMI_WEBSITE_ID` in the web deploy's build environment to count screen opens with the self-hosted Umami at `analytics.glcode.id`. Without it the build sends nothing. What is counted, and when it stays silent, is in [`apps/web/src/modules/usageStats.mjs`](./apps/web/src/modules/usageStats.mjs) and the [privacy policy](./apps/web/privacy.html).
+Set `UMAMI_WEBSITE_ID` in the web deploy's build environment to count screen opens with the self-hosted Umami at `analytics.glcode.id`. Without it the build sends nothing. Komikumo Exp for Android has its own setup, in [`apps/android/README.md`](./apps/android/README.md#usage-stats-and-crash-reports-full-flavor-only). What is counted, and when it stays silent, is in [`apps/web/src/modules/usageStats.mjs`](./apps/web/src/modules/usageStats.mjs) and the [privacy policy](./apps/web/privacy.html).
 
 ---
 
