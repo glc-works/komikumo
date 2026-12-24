@@ -9,7 +9,12 @@ export const VIEW_TITLES = {
   reader: "Reader",
 };
 
+export const APP_VERSION = "0.9.15";
 export const GLC_PKCE_SESSION_KEY = "msync.v1.glcPkcePending";
+
+export function getAndroidBridge() {
+  return typeof window !== "undefined" ? window.__MSYNC_ANDROID_BRIDGE__ || null : null;
+}
 
 export function bytesToBase64(uint8Array) {
   let binary = "";
@@ -403,14 +408,16 @@ export function createRelayAwareHttpFetch({ baseFetch, relayConfig, isNativeTaur
       return baseFetch(url, init);
     }
     const host = parsed.hostname.toLowerCase();
-    // Never relay non-HTTPS, localhost, same-origin relay, or GLC first-party endpoints
+    // Never relay non-HTTPS, localhost, same-origin relay, or Komikumo/GLC first-party endpoints
     if (
       parsed.protocol !== "https:" ||
       parsed.origin === relayOrigin ||
       host === "localhost" ||
       host === "127.0.0.1" ||
       host.endsWith(".glcode.id") ||
-      host === "glcode.id"
+      host === "glcode.id" ||
+      host.endsWith(".komikumo.com") ||
+      host === "komikumo.com"
     ) {
       return baseFetch(url, init);
     }
@@ -597,7 +604,9 @@ export function getAndroidDistributionFlavor() {
 const pendingBiometricResolvers = new Map();
 let biometricReqSeq = 0;
 
-if (typeof window !== "undefined") {
+function ensureAndroidBiometricCallback() {
+  if (typeof window === "undefined") return;
+  if (typeof window.__MSYNC_ANDROID_BIO_RESOLVE__ === "function") return;
   window.__MSYNC_ANDROID_BIO_RESOLVE__ = (reqId, ok, message) => {
     const entry = pendingBiometricResolvers.get(reqId);
     if (!entry) return;
@@ -606,11 +615,14 @@ if (typeof window !== "undefined") {
   };
 }
 
+ensureAndroidBiometricCallback();
+
 export function requestAndroidBiometricAuth(title = "Unlock Komikumo Exp", subtitle = "Confirm your identity to continue") {
   const b = getAndroidBridge();
   if (!b || typeof b.authenticateBiometric !== "function") {
     return Promise.resolve({ ok: false, message: "Biometric lock is only available on Komikumo Exp." });
   }
+  ensureAndroidBiometricCallback();
   return new Promise((resolve) => {
     const reqId = `bio_${++biometricReqSeq}_${Date.now().toString(36)}`;
     pendingBiometricResolvers.set(reqId, { resolve });
@@ -639,6 +651,89 @@ export function triggerDownloadBytes(bytes, filename = "msync-export.bin", mimeT
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/**
+ * Parses a safe subset of GitHub release Markdown (headings, bullet lists, paragraphs,
+ * **bold**, and inline `code`) into structured blocks for DOM-only rendering with zero innerHTML.
+ */
+export function parseInlineMarkdownRuns(text) {
+  const src = String(text ?? "");
+  const runs = [];
+  const tokenRe = /(`[^`\n]+`|\*\*[^*\n]+\*\*)/g;
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRe.exec(src)) !== null) {
+    if (match.index > lastIndex) {
+      runs.push({ kind: "text", text: src.slice(lastIndex, match.index) });
+    }
+    const token = match[0];
+    if (token.startsWith("`") && token.endsWith("`")) {
+      runs.push({ kind: "code", text: token.slice(1, -1) });
+    } else if (token.startsWith("**") && token.endsWith("**")) {
+      runs.push({ kind: "strong", text: token.slice(2, -2) });
+    } else {
+      runs.push({ kind: "text", text: token });
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < src.length) {
+    runs.push({ kind: "text", text: src.slice(lastIndex) });
+  }
+  return runs.length ? runs : [{ kind: "text", text: "" }];
+}
+
+export function parseReleaseNotesMarkdown(rawMarkdown) {
+  const lines = String(rawMarkdown ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const blocks = [];
+  let listItems = null;
+  let paraLines = null;
+
+  const flushList = () => {
+    if (listItems && listItems.length) {
+      blocks.push({ type: "list", items: listItems });
+    }
+    listItems = null;
+  };
+  const flushPara = () => {
+    if (paraLines && paraLines.length) {
+      blocks.push({ type: "paragraph", runs: parseInlineMarkdownRuns(paraLines.join(" ")) });
+    }
+    paraLines = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      flushPara();
+      continue;
+    }
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      flushPara();
+      blocks.push({
+        type: "heading",
+        level: headingMatch[1].length,
+        runs: parseInlineMarkdownRuns(headingMatch[2].trim()),
+      });
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      flushPara();
+      if (!listItems) listItems = [];
+      listItems.push(parseInlineMarkdownRuns(bulletMatch[1].trim()));
+      continue;
+    }
+    flushList();
+    if (!paraLines) paraLines = [];
+    paraLines.push(line);
+  }
+  flushList();
+  flushPara();
+  return blocks;
 }
 
 

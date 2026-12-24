@@ -814,6 +814,87 @@ function formatBytesMb(bytes) {
   return `${(n / 1_048_576).toFixed(1)} MB`;
 }
 
+function tr(key, vars = null) {
+  let s = t(key, state.lang || "en");
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+  }
+  return s;
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const raw = match[0];
+    if (raw.startsWith("**") && raw.endsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = raw.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (raw.startsWith("`") && raw.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = raw.slice(1, -1);
+      code.style.cssText = "font-size:0.9em; padding:1px 5px; border-radius:4px; background:var(--surface-2, rgba(255,255,255,0.08));";
+      parent.appendChild(code);
+    }
+    lastIdx = match.index + raw.length;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function renderReleaseNotesMarkdown(container, markdownText) {
+  container.textContent = "";
+  const lines = String(markdownText || "").replace(/\r\n/g, "\n").split("\n");
+  let listEl = null;
+  const flushList = () => {
+    if (listEl) {
+      container.appendChild(listEl);
+      listEl = null;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      const h = document.createElement("div");
+      h.style.cssText = "font-weight:700; margin:8px 0 4px; font-size:13px;";
+      appendInlineMarkdown(h, headingMatch[1]);
+      container.appendChild(h);
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      if (!listEl) {
+        listEl = document.createElement("ul");
+        listEl.style.cssText = "margin:4px 0 8px; padding-left:18px; display:flex; flex-direction:column; gap:4px;";
+      }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, bulletMatch[1]);
+      listEl.appendChild(li);
+      continue;
+    }
+    flushList();
+    const p = document.createElement("p");
+    p.style.cssText = "margin:0 0 6px;";
+    appendInlineMarkdown(p, line);
+    container.appendChild(p);
+  }
+  flushList();
+}
+
 function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
   const banner = $("home-app-update-banner");
   if (!banner) return;
@@ -822,16 +903,22 @@ function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
     banner.innerHTML = "";
     return;
   }
+  const version = info.latestVersion ? `v${info.latestVersion}` : info.latestTag;
   const sizeHint = formatBytesMb(info.assetSizeBytes);
+  const titleText = tr("updateBannerTitle", { version });
+  const subText = tr("updateBannerSub", {
+    current: info.currentVersion || "",
+    size: sizeHint ? ` · ${sizeHint}` : "",
+  });
   banner.hidden = false;
   banner.innerHTML = `
     <div style="min-width:0; flex:1 1 200px;">
-      <div style="font-weight:700; font-size:13.5px;">Komikumo ${escapeHtml(info.latestVersion ? `v${info.latestVersion}` : info.latestTag)} is available</div>
-      <div class="muted" style="font-size:12px; margin-top:2px;">Installed v${escapeHtml(info.currentVersion || "")}${sizeHint ? ` · ${escapeHtml(sizeHint)}` : ""} · Tap to see what's new &amp; update</div>
+      <div style="font-weight:700; font-size:13.5px;">${escapeHtml(titleText)}</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">${escapeHtml(subText)}</div>
     </div>
     <div class="row" style="gap:6px; flex-shrink:0;">
-      <button class="btn btn-primary btn-sm" type="button" data-app-upd-open="1">What's New</button>
-      <button class="btn btn-ghost btn-sm" type="button" data-app-upd-skip="1" aria-label="Skip version">×</button>
+      <button class="btn btn-primary btn-sm" type="button" data-app-upd-open="1">${escapeHtml(tr("updateWhatsNewBtn"))}</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-app-upd-skip="1" aria-label="${escapeHtml(tr("updateSkipBtn"))}">×</button>
     </div>
   `;
   banner.querySelector("[data-app-upd-open]")?.addEventListener("click", () => {
@@ -997,24 +1084,28 @@ function openAppUpdateSheet(info = pendingUpdateInfo) {
   if (!modal || !info) return;
   const verLabel = info.latestVersion ? `v${info.latestVersion}` : info.latestTag || "New Version";
   const sizeHint = formatBytesMb(info.assetSizeBytes);
-  if ($("app-update-title")) $("app-update-title").textContent = `Komikumo ${verLabel} Available`;
+  if ($("app-update-title")) $("app-update-title").textContent = tr("updateModalTitle", { version: verLabel });
   if ($("app-update-subtitle")) {
-    $("app-update-subtitle").textContent = `Current: v${info.currentVersion || ""}${sizeHint ? ` · Download size: ${sizeHint}` : ""}`;
+    const curText = tr("updateModalCurrent", { current: info.currentVersion || "" });
+    const sizeText = sizeHint ? ` · ${tr("updateModalSize", { size: sizeHint })}` : "";
+    $("app-update-subtitle").textContent = `${curText}${sizeText}`;
   }
   if ($("app-update-notes")) {
     const rawNotes = String(info.releaseNotes || "").trim();
-    $("app-update-notes").textContent =
-      rawNotes || "Includes performance improvements, bug fixes, and smoother reading & sync.";
+    renderReleaseNotesMarkdown($("app-update-notes"), rawNotes || tr("updateNotesFallback"));
   }
-  const canInApp = Boolean(window.__MSYNC_ANDROID_BRIDGE__?.canInstallInAppUpdate?.());
+  const hasDirectApk = Boolean(info.downloadUrl);
+  const canInApp = hasDirectApk && Boolean(window.__MSYNC_ANDROID_BRIDGE__?.canInstallInAppUpdate?.());
   const installBtn = $("btn-app-update-install");
   if (installBtn) {
     installBtn.disabled = appUpdateDownloading;
     installBtn.textContent = appUpdateDownloading
-      ? "Downloading…"
+      ? tr("updateDownloading")
       : canInApp
-        ? "Download & Install"
-        : "Download APK";
+        ? tr("updateDownloadInstallBtn")
+        : hasDirectApk
+          ? tr("updateDownloadApkBtn")
+          : tr("updateOpenReleaseBtn");
   }
   const progWrap = $("app-update-progress-wrap");
   if (progWrap && !appUpdateDownloading) progWrap.hidden = true;
@@ -1022,9 +1113,10 @@ function openAppUpdateSheet(info = pendingUpdateInfo) {
 }
 
 function startAppUpdateInstall(info = pendingUpdateInfo) {
-  if (!info?.downloadUrl) return;
+  const targetUrl = info?.downloadUrl || info?.releaseUrl || "";
+  if (!targetUrl) return;
   const bridge = window.__MSYNC_ANDROID_BRIDGE__;
-  if (typeof bridge?.startInAppUpdate === "function" && bridge?.canInstallInAppUpdate?.()) {
+  if (info?.downloadUrl && typeof bridge?.startInAppUpdate === "function" && bridge?.canInstallInAppUpdate?.()) {
     if (appUpdateDownloading) return;
     appUpdateDownloading = true;
     const progWrap = $("app-update-progress-wrap");
@@ -1033,10 +1125,10 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
     const installBtn = $("btn-app-update-install");
     if (progWrap) progWrap.hidden = false;
     if (progFill) progFill.style.width = "4%";
-    if (progLabel) progLabel.textContent = `Starting download (${info.latestTag || ""})…`;
+    if (progLabel) progLabel.textContent = tr("updateStartingDownload", { tag: info.latestTag || "" });
     if (installBtn) {
       installBtn.disabled = true;
-      installBtn.textContent = "Downloading…";
+      installBtn.textContent = tr("updateDownloading");
     }
     window.__MSYNC_ANDROID_APP_UPDATE_PROGRESS__ = (jsonStr) => {
       try {
@@ -1056,23 +1148,23 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
           triggerHaptic("confirm");
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Install Again";
+            installBtn.textContent = tr("updateInstallAgain");
           }
         } else if (phase === "permission_required") {
           appUpdateDownloading = false;
           triggerHaptic("threshold");
-          showToast(msg || "Allow Komikumo to install updates in Settings, then tap Download & Install again.");
+          showToast(msg || tr("updatePermToast"));
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Download & Install";
+            installBtn.textContent = tr("updateDownloadInstallBtn");
           }
         } else if (phase === "error" || phase === "unsupported") {
           appUpdateDownloading = false;
           triggerHaptic("reject");
-          showToast(msg || "In-app update failed.");
+          showToast(msg || tr("updateFailedToast"));
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Retry Update";
+            installBtn.textContent = tr("updateRetryBtn");
           }
         }
       } catch {
@@ -1082,16 +1174,16 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
     bridge.startInAppUpdate(info.downloadUrl, info.latestTag || info.latestVersion || "update");
     return;
   }
-  bridge?.openExternalUrl?.(info.downloadUrl);
+  bridge?.openExternalUrl?.(targetUrl);
 }
 
 function checkNativeAppUpdate({ silent = false } = {}) {
   try {
     if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
-      if (!silent) showToast("App update checker is available in Komikumo Exp.");
+      if (!silent) showToast(tr("updateCheckerUnavailable"));
       return;
     }
-    if (!silent) showToast("Checking for Komikumo Exp updates…");
+    if (!silent) showToast(tr("updateCheckingToast"));
     window.__MSYNC_ANDROID_UPDATE_RESULT__ = (jsonStr) => {
       try {
         const res = JSON.parse(jsonStr);
@@ -1109,23 +1201,23 @@ function checkNativeAppUpdate({ silent = false } = {}) {
             renderHomeAppUpdateBanner(res);
             openAppUpdateSheet(res);
           } else if (getSkippedUpdateTag() !== res.latestTag) {
-            showToast(`Update available: ${res.latestTag}`);
+            showToast(tr("updateAvailableToast", { tag: res.latestTag }));
           }
         } else {
           if (badge) {
-            badge.textContent = res?.currentVersion ? `v${res.currentVersion}` : "Up to date";
+            badge.textContent = res?.currentVersion ? `v${res.currentVersion}` : tr("updateUpToDateBadge");
             badge.className = "tag-badge";
             badge.hidden = false;
           }
-          if (!silent) showToast(`Komikumo Exp v${res?.currentVersion || ""} is up to date`);
+          if (!silent) showToast(tr("updateUpToDateToast", { version: res?.currentVersion || "" }));
         }
       } catch {
-        if (!silent) showToast("Could not check for app updates right now.");
+        if (!silent) showToast(tr("updateCheckErrorToast"));
       }
     };
     window.__MSYNC_ANDROID_BRIDGE__.checkAppUpdate(Boolean(silent));
   } catch {
-    if (!silent) showToast("Could not check for app updates right now.");
+    if (!silent) showToast(tr("updateCheckErrorToast"));
   }
 }
 
@@ -1322,19 +1414,25 @@ function bindEvents() {
         btn.setAttribute("aria-pressed", String(btn.dataset.appIconPick === activeId));
       });
     };
-    const currentIcon =
+    let activeIconId =
       typeof androidIconBridge.getAppIcon === "function"
         ? String(androidIconBridge.getAppIcon() || "default")
         : "default";
-    syncAppIconButtons(currentIcon);
+    syncAppIconButtons(activeIconId);
     document.querySelectorAll("[data-app-icon-pick]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const nextId = btn.dataset.appIconPick || "default";
+        if (nextId === activeIconId) return;
         const ok = Boolean(androidIconBridge.setAppIcon(nextId));
         if (ok) {
+          activeIconId = nextId;
           syncAppIconButtons(nextId);
+          triggerHaptic("light");
           const label = btn.querySelector("span")?.textContent || nextId;
-          showToast(`App icon updated to ${label}`);
+          showToast(tr("appIconUpdated", { name: label }));
+        } else {
+          triggerHaptic("reject");
+          showToast(tr("appIconUpdateFailed"));
         }
       });
     });
