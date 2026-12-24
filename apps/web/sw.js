@@ -48,6 +48,8 @@ const APP_SHELL = [
   "./src/modules/updateDiagnostics.mjs",
   "./src/modules/coverTheme.mjs",
   "./src/modules/searchGroups.mjs",
+  "./src/modules/sharedLists.mjs",
+  "./src/modules/usageStats.mjs",
   "./wasm/msync_wasm.js",
   "./wasm/msync_wasm_bg.wasm",
 ];

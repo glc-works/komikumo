@@ -7,16 +7,35 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { USAGE_STATS_META_NAME, parseWebsiteId } from "../apps/web/src/modules/usageStats.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const DIST_DIR = path.join(ROOT, "dist-web");
 
-export function buildWebPages(outDir = DIST_DIR) {
+/**
+ * `usageStatsWebsiteId` turns on anonymous page counting for this bundle. Only the web deploy
+ * passes it; the Android and Desktop assemblers never do.
+ */
+export function buildWebPages(outDir = DIST_DIR, { usageStatsWebsiteId = "" } = {}) {
+  const websiteId = parseWebsiteId(usageStatsWebsiteId);
+  if (String(usageStatsWebsiteId || "").trim() && !websiteId) {
+    throw new Error("UMAMI_WEBSITE_ID is set but is not a valid Umami website ID (UUID).");
+  }
+
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
   fs.cpSync(path.join(ROOT, "apps", "web"), outDir, { recursive: true });
+  if (websiteId) {
+    const indexPath = path.join(outDir, "index.html");
+    const html = fs.readFileSync(indexPath, "utf8");
+    fs.writeFileSync(
+      indexPath,
+      html.replace("</head>", `  <meta name="${USAGE_STATS_META_NAME}" content="${websiteId}" />\n</head>`),
+      "utf8",
+    );
+  }
   fs.mkdirSync(path.join(outDir, "packages", "core-ts"), { recursive: true });
   fs.cpSync(
     path.join(ROOT, "packages", "core-ts", "src"),
@@ -76,6 +95,6 @@ export function buildWebPages(outDir = DIST_DIR) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const out = buildWebPages();
+  const out = buildWebPages(DIST_DIR, { usageStatsWebsiteId: process.env.UMAMI_WEBSITE_ID });
   console.log(`Assembled Komikumo Web PWA bundle at ${out}`);
 }
