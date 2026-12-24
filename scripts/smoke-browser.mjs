@@ -431,6 +431,8 @@ async function main() {
         expanded: btn.getAttribute("aria-expanded"),
         sheetOpen: sheet.classList.contains("open"),
       });
+      // Titles merged from several sources show this extra item, which makes the menu its tallest.
+      document.getElementById("btn-detail-split").hidden = false;
       btn.click();
       const opened = snap();
       const blocked = [...menu.querySelectorAll('[role="menuitem"]')]
