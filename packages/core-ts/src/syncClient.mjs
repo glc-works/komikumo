@@ -1,3 +1,10 @@
+// A peer file that stays missing or unreadable is retried for at least this long and this often, then skipped so one
+// bad file can't fail that peer's sync forever. The peer's next snapshot still carries the skipped changes.
+export const FAILED_FILE_GRACE_MS = 24 * 60 * 60 * 1000;
+export const FAILED_FILE_MIN_ATTEMPTS = 5;
+
+class UnreadableSyncFileError extends Error {}
+
 /**
  * Platform-agnostic Sync v1 HTTP orchestrator interoperable with `mihon-sync` Android peers.
  *
@@ -137,7 +144,7 @@ export class MsyncSyncClient {
 
     const b64 = gzipBase64 ?? uint8ArrayToBase64(gzipBytes);
     const opsEnv = JSON.parse(this.bridge.decodeSyncOpsGzipBase64(b64));
-    if (!opsEnv.ok) throw new Error(opsEnv.error || `Failed to decode ${fileName}`);
+    if (!opsEnv.ok) throw new UnreadableSyncFileError(opsEnv.error || `Failed to decode ${fileName}`);
     return opsEnv.data || [];
   }
 
@@ -229,6 +236,69 @@ export class MsyncSyncClient {
       }
     }
     return files;
+  }
+
+  /**
+   * Downloads and decodes the files of one peer that weren't merged yet, including those that failed on earlier syncs.
+   * `failedFiles` lists what is still missing or unreadable, to be stored with the peer's head for the next sync.
+   * `fetchFile` resolves to the file's HTTP response.
+   */
+  async _pullPeerFiles({ peerId, head, prevKnown, fetchFile, e2eOptions, nowMs }) {
+    const ops = [];
+    const failedFiles = [];
+    const previousFailures = new Map((prevKnown?.failedFiles || []).map((f) => [f.file, f]));
+
+    const download = async (fileName) => {
+      const res = await fetchFile(fileName);
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(`Download of ${fileName} from peer ${peerId} failed: HTTP ${res.status}`);
+      }
+      return { fileName, rawBytes: res.ok ? new Uint8Array(await res.arrayBuffer()) : null };
+    };
+    const pull = async (fileNames) => {
+      const failed = new Set();
+      const FETCH_BATCH = 4;
+      for (let i = 0; i < fileNames.length; i += FETCH_BATCH) {
+        for (const { fileName, rawBytes } of await Promise.all(fileNames.slice(i, i + FETCH_BATCH).map(download))) {
+          let fileOps = null;
+          if (rawBytes) {
+            try {
+              fileOps = await this._decodePayloadFileToOps(rawBytes, fileName, peerId, e2eOptions);
+            } catch (err) {
+              if (!(err instanceof UnreadableSyncFileError)) throw err;
+            }
+          }
+          if (fileOps) {
+            for (const op of fileOps) ops.push(op);
+            continue;
+          }
+          failed.add(fileName);
+          const previous = previousFailures.get(fileName);
+          const attempts = (previous?.attempts || 0) + 1;
+          const firstFailedAtMs = previous?.firstFailedAtMs ?? nowMs;
+          if (attempts < FAILED_FILE_MIN_ATTEMPTS || nowMs - firstFailedAtMs < FAILED_FILE_GRACE_MS) {
+            failedFiles.push({ file: fileName, attempts, firstFailedAtMs });
+          }
+        }
+      }
+      return failed;
+    };
+
+    let newFiles = this._extractHeadFiles(head, prevKnown);
+    // A new snapshot replaces every older file, so earlier failures no longer matter.
+    if (previousFailures.size > 0 && !newFiles.includes(head.snapshotFile)) {
+      const allFiles = this._extractHeadFiles(head);
+      const retryFiles = allFiles.filter((f) => previousFailures.has(f));
+      const stillFailed = await pull(retryFiles);
+      const firstRecovered = allFiles.findIndex((f) => previousFailures.has(f) && !stillFailed.has(f));
+      // Later files were merged without the recovered one. Merge them again so its older changes don't win.
+      newFiles = allFiles.filter(
+        (f, i) =>
+          !previousFailures.has(f) && (newFiles.includes(f) || (firstRecovered !== -1 && i > firstRecovered)),
+      );
+    }
+    await pull(newFiles);
+    return { ops, failedFiles };
   }
 
   async _ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId, subDir = "" }) {
@@ -439,6 +509,7 @@ export class MsyncSyncClient {
     initialState = { manga: {}, chapters: {}, history: {}, categories: {}, tombstones: {} },
     e2eOptions = null,
     knownPeerHeads = null,
+    nowMs = Date.now(),
   }) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const listUrl = `${cleanBase}/${devicesPrefix}/`;
@@ -461,6 +532,7 @@ export class MsyncSyncClient {
         skippedStale: 0,
         skippedTombstoned: 0,
         ops: [],
+        incompletePeers: [],
         portableRepos: {},
         portablePlugins: {},
         extensionStores: {},
@@ -511,6 +583,7 @@ export class MsyncSyncClient {
     let skippedStale = 0;
     let skippedTombstoned = 0;
     let changedPeers = 0;
+    const incompletePeers = [];
     let latestWebProviderConfig = null;
 
     for (const { peerId, head } of peerHeadEntries) {
@@ -529,39 +602,36 @@ export class MsyncSyncClient {
       }
 
       const prevKnown = knownPeerHeads?.[peerId];
-      if (
+      const deviceName = head.deviceName || peerId;
+      const unchanged = Boolean(
         prevKnown &&
-        headSeq <= (Number(prevKnown.headSeq) || 0) &&
-        updatedAt <= (Number(prevKnown.updatedAt) || 0)
-      ) {
-        peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq, unchanged: true });
+          headSeq <= (Number(prevKnown.headSeq) || 0) &&
+          updatedAt <= (Number(prevKnown.updatedAt) || 0),
+      );
+      if (unchanged && !prevKnown.failedFiles?.length) {
+        peersSynced.push({ deviceId: peerId, deviceName, headSeq, unchanged });
         continue;
       }
 
-      changedPeers += 1;
-      const files = this._extractHeadFiles(head, prevKnown);
-      const FETCH_BATCH = 4;
-      for (let i = 0; i < files.length; i += FETCH_BATCH) {
-        const batch = files.slice(i, i + FETCH_BATCH);
-        const downloaded = await Promise.all(
-          batch.map(async (fileName) => {
-            const fileRes = await this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
-              method: "GET",
-              headers: authHeader ? { Authorization: authHeader } : {},
-            });
-            if (!fileRes.ok) return null;
-            return { fileName, rawBytes: new Uint8Array(await fileRes.arrayBuffer()) };
+      const { ops, failedFiles } = await this._pullPeerFiles({
+        peerId,
+        head,
+        prevKnown,
+        e2eOptions,
+        nowMs,
+        fetchFile: (fileName) =>
+          this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
+            method: "GET",
+            headers: authHeader ? { Authorization: authHeader } : {},
           }),
-        );
-        for (const item of downloaded) {
-          if (!item) continue;
-          const fileOps = await this._decodePayloadFileToOps(item.rawBytes, item.fileName, peerId, e2eOptions);
-          for (let j = 0; j < fileOps.length; j += 1) {
-            collectedOps.push(fileOps[j]);
-          }
-        }
+      });
+      for (const op of ops) collectedOps.push(op);
+      if (failedFiles.length > 0) {
+        peerHeads[peerId].failedFiles = failedFiles;
+        incompletePeers.push({ deviceId: peerId, deviceName, failedFileCount: failedFiles.length });
       }
-      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
+      if (!unchanged || ops.length > 0) changedPeers += 1;
+      peersSynced.push({ deviceId: peerId, deviceName, headSeq, ...(unchanged ? { unchanged } : {}) });
     }
 
     if (collectedOps.length > 0) {
@@ -583,6 +653,7 @@ export class MsyncSyncClient {
       skippedStale,
       skippedTombstoned,
       ops: collectedOps,
+      incompletePeers,
       portableRepos,
       portablePlugins,
       extensionStores,
@@ -814,6 +885,7 @@ export class MsyncSyncClient {
     initialState = { manga: {}, chapters: {}, history: {}, categories: {}, tombstones: {} },
     e2eOptions = null,
     knownPeerHeads = null,
+    nowMs = Date.now(),
   }) {
     const cleanBase = baseUrl.replace(/\/+$/, "");
     const baseParsed = new URL(cleanBase);
@@ -853,6 +925,7 @@ export class MsyncSyncClient {
         skippedStale: 0,
         skippedTombstoned: 0,
         ops: [],
+        incompletePeers: [],
         portableRepos: {},
         portablePlugins: {},
         extensionStores: {},
@@ -905,6 +978,7 @@ export class MsyncSyncClient {
     let skippedStale = 0;
     let skippedTombstoned = 0;
     let changedPeers = 0;
+    const incompletePeers = [];
     let latestWebProviderConfig = null;
 
     for (const { peerId, head } of peerHeadEntries) {
@@ -923,41 +997,38 @@ export class MsyncSyncClient {
       }
 
       const prevKnown = knownPeerHeads?.[peerId];
-      if (
+      const deviceName = head.deviceName || peerId;
+      const unchanged = Boolean(
         prevKnown &&
-        headSeq <= (Number(prevKnown.headSeq) || 0) &&
-        updatedAt <= (Number(prevKnown.updatedAt) || 0)
-      ) {
-        peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq, unchanged: true });
+          headSeq <= (Number(prevKnown.headSeq) || 0) &&
+          updatedAt <= (Number(prevKnown.updatedAt) || 0),
+      );
+      if (unchanged && !prevKnown.failedFiles?.length) {
+        peersSynced.push({ deviceId: peerId, deviceName, headSeq, unchanged });
         continue;
       }
 
-      changedPeers += 1;
-      const files = this._extractHeadFiles(head, prevKnown);
-      const FETCH_BATCH = 4;
-      for (let i = 0; i < files.length; i += FETCH_BATCH) {
-        const batch = files.slice(i, i + FETCH_BATCH);
-        const downloaded = await Promise.all(
-          batch.map(async (fileName) => {
-            const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
-            const fileHeaders = this._signS3("GET", fileUrl, region, accessKey, secretKey);
-            const fileRes = await this.httpFetch(fileUrl.toString(), {
-              method: "GET",
-              headers: fileHeaders,
-            });
-            if (!fileRes.ok) return null;
-            return { fileName, rawBytes: new Uint8Array(await fileRes.arrayBuffer()) };
-          }),
-        );
-        for (const item of downloaded) {
-          if (!item) continue;
-          const fileOps = await this._decodePayloadFileToOps(item.rawBytes, item.fileName, peerId, e2eOptions);
-          for (let j = 0; j < fileOps.length; j += 1) {
-            collectedOps.push(fileOps[j]);
-          }
-        }
+      const { ops, failedFiles } = await this._pullPeerFiles({
+        peerId,
+        head,
+        prevKnown,
+        e2eOptions,
+        nowMs,
+        fetchFile: (fileName) => {
+          const fileUrl = new URL(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName));
+          return this.httpFetch(fileUrl.toString(), {
+            method: "GET",
+            headers: this._signS3("GET", fileUrl, region, accessKey, secretKey),
+          });
+        },
+      });
+      for (const op of ops) collectedOps.push(op);
+      if (failedFiles.length > 0) {
+        peerHeads[peerId].failedFiles = failedFiles;
+        incompletePeers.push({ deviceId: peerId, deviceName, failedFileCount: failedFiles.length });
       }
-      peersSynced.push({ deviceId: peerId, deviceName: head.deviceName || peerId, headSeq });
+      if (!unchanged || ops.length > 0) changedPeers += 1;
+      peersSynced.push({ deviceId: peerId, deviceName, headSeq, ...(unchanged ? { unchanged } : {}) });
     }
 
     if (collectedOps.length > 0) {
@@ -979,6 +1050,7 @@ export class MsyncSyncClient {
       skippedStale,
       skippedTombstoned,
       ops: collectedOps,
+      incompletePeers,
       portableRepos,
       portablePlugins,
       extensionStores,
