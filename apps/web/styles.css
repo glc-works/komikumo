@@ -3001,8 +3001,15 @@ body.privacy-shield .privacy-curtain {
 .detail-hero {
   position: relative;
   padding: 14px 18px 18px;
-  overflow: hidden;
   border-bottom: 1px solid var(--hairline);
+}
+
+/* Clips only the blurred cover: clipping the whole hero also cut off its dropdown menu. */
+.detail-hero-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 .detail-hero::after {

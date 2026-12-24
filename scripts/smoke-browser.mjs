@@ -420,6 +420,46 @@ async function main() {
       throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);
     }
 
+    // Verify the title options menu is fully reachable (its last item was once clipped by the hero)
+    // and that Escape or a press outside closes only the menu, not the sheet.
+    const menuCheck = await cdp.eval(`(() => {
+      const sheet = document.getElementById("modal-work-detail");
+      const btn = document.getElementById("btn-detail-more");
+      const menu = document.getElementById("detail-dropdown");
+      const snap = () => ({
+        menuOpen: !menu.hidden,
+        expanded: btn.getAttribute("aria-expanded"),
+        sheetOpen: sheet.classList.contains("open"),
+      });
+      btn.click();
+      const opened = snap();
+      const blocked = [...menu.querySelectorAll('[role="menuitem"]')]
+        .filter((item) => !item.hidden)
+        .filter((item) => {
+          const r = item.getBoundingClientRect();
+          return [r.top + 3, r.bottom - 3].some(
+            (y) => !item.contains(document.elementFromPoint(r.left + r.width / 2, y)),
+          );
+        })
+        .map((item) => item.id);
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      const afterEscape = snap();
+      btn.click();
+      document.getElementById("detail-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const afterOutside = snap();
+      return { opened, blocked, afterEscape, afterOutside };
+    })()`);
+    const menuClosedSheetOpen = (s) => !s.menuOpen && s.expanded === "false" && s.sheetOpen;
+    if (
+      !menuCheck.opened.menuOpen ||
+      menuCheck.opened.expanded !== "true" ||
+      menuCheck.blocked.length ||
+      !menuClosedSheetOpen(menuCheck.afterEscape) ||
+      !menuClosedSheetOpen(menuCheck.afterOutside)
+    ) {
+      throw new Error(`Title options menu check failed: ${JSON.stringify(menuCheck)}`);
+    }
+
     // Verify Search view layout geometry (guards against flex-column flex-basis void,
     // misaligned search/clear icons, and bogus localhost Suwayomi hints).
     const searchCheck = await cdp.eval(`(() => {
