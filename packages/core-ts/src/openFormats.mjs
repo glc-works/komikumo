@@ -1264,8 +1264,32 @@ export function validateJsSandboxBundle(bundle) {
 }
 
 function buildSandboxWrapperSource(script, fnName, ctxJson) {
+  const shadowedParams = [
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
+    "importScripts",
+    "indexedDB",
+    "caches",
+    "BroadcastChannel",
+    "navigator",
+    "storage",
+    "require",
+    "process",
+    "globalThis",
+    "window",
+    "self",
+    "document",
+    "localStorage",
+    "sessionStorage",
+    "Function",
+    "Deno",
+    "Bun",
+  ];
+  const undefinedArgs = shadowedParams.map(() => "undefined").join(", ");
   return `
-    (function(fetch, XMLHttpRequest, WebSocket, importScripts, require, process, globalThis, window, self, document, localStorage, sessionStorage, indexedDB, navigator, Deno, Bun) {
+    (function(${shadowedParams.join(", ")}) {
       "use strict";
       var exports = {};
       var module = { exports: exports };
@@ -1284,7 +1308,7 @@ function buildSandboxWrapperSource(script, fnName, ctxJson) {
       }
       var __out = __target(JSON.parse(${JSON.stringify(ctxJson)}));
       return JSON.stringify(__out === undefined ? null : __out);
-    })(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+    })(${undefinedArgs});
   `;
 }
 
@@ -1318,10 +1342,32 @@ function invokeSandboxedJsSync(script, fnName, ctx, timeoutMs = DEFAULT_JS_SANDB
 async function invokeSandboxedJsInWebWorker(script, fnName, ctxJson, timeoutMs) {
   const workerSource = `
     "use strict";
-    try { delete self.fetch; } catch (_) {}
-    try { delete self.XMLHttpRequest; } catch (_) {}
-    try { delete self.WebSocket; } catch (_) {}
-    try { delete self.importScripts; } catch (_) {}
+    (function() {
+      var blocked = [
+        "fetch",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "importScripts",
+        "indexedDB",
+        "caches",
+        "BroadcastChannel",
+        "navigator",
+        "storage"
+      ];
+      for (var i = 0; i < blocked.length; i++) {
+        var name = blocked[i];
+        try {
+          Object.defineProperty(self, name, {
+            value: undefined,
+            configurable: false,
+            writable: false
+          });
+        } catch (_) {
+          try { delete self[name]; } catch (__) {}
+        }
+      }
+    })();
     self.onmessage = function(ev) {
       try {
         var res = ${buildSandboxWrapperSource(script, fnName, ctxJson)}

@@ -99,7 +99,7 @@
 
       <div class="rail-footer">
         <button class="profile-pill" id="btn-open-account-rail" title="Account, Cloud Sync &amp; Settings">
-          <div class="avatar-badge sm" id="rail-avatar-initial">M</div>
+          <div class="avatar-badge sm" id="rail-avatar-initial">K</div>
           <div class="profile-pill-meta">
             <span class="profile-pill-name" id="active-profile-name">Main</span>
             <span class="profile-pill-ns" id="active-profile-ns">Offline</span>
@@ -961,39 +961,42 @@
             </div>
           </div>
           <div class="account-row static" id="account-app-icon-row" hidden style="flex-direction:column; align-items:stretch; gap:8px;">
-            <span class="account-row-text">App Icon</span>
+            <div>
+              <span class="account-row-text" data-i18n="accountAppIcon">App Icon</span>
+              <div class="muted" style="font-size:11.5px; margin-top:2px;" data-i18n="accountAppIconHint">Your Android launcher may take a few seconds to refresh the icon.</div>
+            </div>
             <div class="app-icon-grid" role="group" aria-label="App Icon">
               <button class="app-icon-choice" type="button" data-app-icon-pick="default" aria-pressed="true">
                 <img src="./assets/icons/preset-default.webp" alt="Default" loading="lazy" />
-                <span>Default</span>
+                <span data-i18n="appIconDefault">Default</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="ink" aria-pressed="false">
                 <img src="./assets/icons/preset-ink.webp" alt="Ink" loading="lazy" />
-                <span>Ink</span>
+                <span data-i18n="appIconInk">Ink</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="cream" aria-pressed="false">
                 <img src="./assets/icons/preset-cream.webp" alt="Cream" loading="lazy" />
-                <span>Cream</span>
+                <span data-i18n="appIconCream">Cream</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="gold" aria-pressed="false">
                 <img src="./assets/icons/preset-gold.webp" alt="Gold" loading="lazy" />
-                <span>Gold</span>
+                <span data-i18n="appIconGold">Gold</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="navy" aria-pressed="false">
                 <img src="./assets/icons/preset-navy.webp" alt="Navy" loading="lazy" />
-                <span>Navy</span>
+                <span data-i18n="appIconNavy">Navy</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="kumo" aria-pressed="false">
                 <img src="./assets/icons/preset-kumo.webp" alt="Kumo" loading="lazy" />
-                <span>Kumo</span>
+                <span data-i18n="appIconKumo">Kumo</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="bookworm" aria-pressed="false">
                 <img src="./assets/icons/preset-bookworm.webp" alt="Bookworm" loading="lazy" />
-                <span>Bookworm</span>
+                <span data-i18n="appIconBookworm">Bookworm</span>
               </button>
               <button class="app-icon-choice" type="button" data-app-icon-pick="night" aria-pressed="false">
                 <img src="./assets/icons/preset-night.webp" alt="Night" loading="lazy" />
-                <span>Night</span>
+                <span data-i18n="appIconNight">Night</span>
               </button>
             </div>
           </div>
@@ -2007,21 +2010,21 @@
       <div class="sheet-handle" aria-hidden="true"></div>
       <div class="row-between">
         <div style="min-width:0;">
-          <h3 id="app-update-title" style="margin:0; font-size:18px;">Komikumo Update Available</h3>
+          <h3 id="app-update-title" style="margin:0; font-size:18px;" data-i18n="updateModalDefaultTitle">Komikumo Update Available</h3>
           <div class="muted" id="app-update-subtitle" style="font-size:12px;"></div>
         </div>
         <button class="icon-close-circle" id="btn-close-app-update" type="button" aria-label="Close update sheet">×</button>
       </div>
-      <div id="app-update-notes" class="panel" style="padding:12px 14px; font-size:12.5px; line-height:1.5; max-height:36vh; overflow-y:auto; white-space:pre-wrap;"></div>
+      <div id="app-update-notes" class="panel" style="padding:12px 14px; font-size:12.5px; line-height:1.5; max-height:36vh; overflow-y:auto;"></div>
       <div id="app-update-progress-wrap" class="stack" style="gap:6px;" hidden>
-        <div class="muted" id="app-update-progress-label" style="font-size:12px;">Downloading…</div>
+        <div class="muted" id="app-update-progress-label" style="font-size:12px;" data-i18n="updateDownloading">Downloading…</div>
         <div class="source-assistant-progress"><div class="source-assistant-progress-fill" id="app-update-progress-fill"></div></div>
       </div>
       <div class="row-between" style="gap:8px; flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" id="btn-app-update-skip" type="button">Skip Version</button>
+        <button class="btn btn-ghost btn-sm" id="btn-app-update-skip" type="button" data-i18n="updateSkipBtn">Skip Version</button>
         <div class="row" style="gap:8px;">
-          <button class="btn btn-ghost btn-sm" id="btn-app-update-later" type="button">Later</button>
-          <button class="btn btn-primary btn-sm" id="btn-app-update-install" type="button">Update Now</button>
+          <button class="btn btn-ghost btn-sm" id="btn-app-update-later" type="button" data-i18n="updateLaterBtn">Later</button>
+          <button class="btn btn-primary btn-sm" id="btn-app-update-install" type="button" data-i18n="updateInstallBtn">Update Now</button>
         </div>
       </div>
     </div>

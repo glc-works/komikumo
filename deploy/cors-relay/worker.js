@@ -144,7 +144,7 @@ function buildUpstreamHeaders(request) {
     }
   }
   if (!out.has("User-Agent")) {
-    out.set("User-Agent", "MSync-Relay/1.0 (+https://msync-app.glcode.id)");
+    out.set("User-Agent", "Komikumo-Relay/1.0 (+https://app.komikumo.com)");
   }
   return out;
 }

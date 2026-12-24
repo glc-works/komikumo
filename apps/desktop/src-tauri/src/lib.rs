@@ -1,14 +1,14 @@
-//! MSync Native Desktop (Tauri v2) backend.
+//! Komikumo Native Desktop (Tauri v2) backend.
 //!
 //! Provides `msync_native_fetch` — a CORS-free HTTP(S) client for Suwayomi, Komga, WebDAV,
-//! GLC Drive, S3/R2, and BYOR source plugins with redirect SSRF protection.
+//! GLC Drive, S3/R2, and BYOR source plugins with pooled TLS/HTTP2 connections and redirect SSRF protection.
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +32,9 @@ pub struct NativeFetchResponse {
 const MAX_REQUEST_BODY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RESPONSE_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
+
+static PUBLIC_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static LAN_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn normalize_host(host: &str) -> String {
     host.trim()
@@ -96,23 +99,16 @@ async fn resolve_host_addrs(host: String) -> Result<Vec<SocketAddr>, std::io::Er
     .map_err(|e| std::io::Error::other(e.to_string()))?
 }
 
-struct PublicOnlyResolver {
-    pinned_initial_host: String,
-    pinned_initial_addrs: Vec<SocketAddr>,
-}
+struct PublicOnlyResolver;
 
 impl reqwest::dns::Resolve for PublicOnlyResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let target_host = normalize_host(name.as_str());
-        if target_host == self.pinned_initial_host {
-            let addrs = self.pinned_initial_addrs.clone();
-            return Box::pin(async move { Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs) });
-        }
         Box::pin(async move {
             if is_private_host(&target_host) {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    format!("Blocked redirect to private host: {target_host}"),
+                    format!("Blocked connection to private host: {target_host}"),
                 ))
                     as Box<dyn std::error::Error + Send + Sync>);
             }
@@ -129,13 +125,34 @@ impl reqwest::dns::Resolve for PublicOnlyResolver {
             if addrs.iter().any(|addr| is_private_ip(addr.ip())) {
                 return Err(Box::new(std::io::Error::new(
                     std::io::ErrorKind::PermissionDenied,
-                    "Blocked redirect to DNS alias resolving to private/loopback address",
+                    "Blocked connection to DNS alias resolving to private/loopback address",
                 ))
                     as Box<dyn std::error::Error + Send + Sync>);
             }
             Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
         })
     }
+}
+
+fn public_http_client() -> &'static reqwest::Client {
+    PUBLIC_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(PublicOnlyResolver))
+            .build()
+            .expect("failed to initialize pooled public HTTP client")
+    })
+}
+
+fn lan_http_client() -> &'static reqwest::Client {
+    LAN_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("failed to initialize pooled LAN HTTP client")
+    })
 }
 
 fn validate_http_url(url: &str) -> Result<reqwest::Url, String> {
@@ -174,62 +191,27 @@ async fn msync_native_fetch(req: NativeFetchRequest) -> Result<NativeFetchRespon
     );
 
     // Resolve non-LAN hostnames upfront so explicitly configured split-horizon LAN domains remain
-    // reachable, while public endpoints pin their validated IPs and block private redirect targets.
-    let public_resolver = if is_private_host(&initial_host) {
-        None
+    // reachable, while public endpoints use the pooled PublicOnlyResolver client to block private redirects.
+    let initial_was_public = if is_private_host(&initial_host) {
+        false
     } else {
         let initial_addrs = resolve_host_addrs(initial_host.clone())
             .await
             .map_err(|e| format!("DNS resolution failed for {initial_host}: {e}"))?;
-        if !initial_addrs.is_empty() && initial_addrs.iter().all(|a| !is_private_ip(a.ip())) {
-            Some(Arc::new(PublicOnlyResolver {
-                pinned_initial_host: initial_host,
-                pinned_initial_addrs: initial_addrs,
-            }))
-        } else {
-            None
-        }
+        !initial_addrs.is_empty() && initial_addrs.iter().all(|a| !is_private_ip(a.ip()))
     };
-    let initial_was_public = public_resolver.is_some();
 
-    let method = reqwest::Method::from_bytes(req.method.trim().to_ascii_uppercase().as_bytes())
-        .map_err(|e| format!("Invalid HTTP method: {e}"))?;
+    let mut current_method =
+        reqwest::Method::from_bytes(req.method.trim().to_ascii_uppercase().as_bytes())
+            .map_err(|e| format!("Invalid HTTP method: {e}"))?;
 
-    let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() > MAX_REDIRECTS {
-            return attempt.error("Too many redirects");
-        }
-        let target = attempt.url();
-        if !matches!(target.scheme(), "http" | "https") {
-            return attempt.error("Blocked redirect to non-HTTP(S) scheme");
-        }
-        let previous_was_https = attempt
-            .previous()
-            .last()
-            .is_some_and(|previous| previous.scheme() == "https");
-        if previous_was_https && target.scheme() != "https" {
-            return attempt.error("Blocked HTTPS-to-HTTP redirect downgrade");
-        }
-        if initial_was_public && target.host_str().is_none_or(is_private_host) {
-            return attempt.error("Blocked redirect from public host to private/loopback address");
-        }
-        attempt.follow()
-    });
-
-    let mut client_builder = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(60))
-        .redirect(redirect_policy);
-    if let Some(resolver) = public_resolver {
-        client_builder = client_builder.dns_resolver(resolver);
-    }
-    let client = client_builder.build().map_err(|e| e.to_string())?;
-
-    let mut builder = client.request(method, initial_url);
+    let mut validated_headers: Vec<(String, String)> = Vec::with_capacity(req.headers.len());
     for (k, v) in &req.headers {
         validate_header(k, v)?;
-        builder = builder.header(k.as_str(), v.as_str());
+        validated_headers.push((k.clone(), v.clone()));
     }
-    if let Some(ref b64) = req.body_base64 {
+
+    let mut current_body: Option<Vec<u8>> = if let Some(ref b64) = req.body_base64 {
         let raw = BASE64
             .decode(b64.trim())
             .map_err(|e| format!("Invalid body base64: {e}"))?;
@@ -240,10 +222,76 @@ async fn msync_native_fetch(req: NativeFetchRequest) -> Result<NativeFetchRespon
                 MAX_REQUEST_BODY_BYTES
             ));
         }
-        builder = builder.body(raw);
+        Some(raw)
+    } else {
+        None
+    };
+
+    let client = if initial_was_public {
+        public_http_client()
+    } else {
+        lan_http_client()
+    };
+
+    let initial_origin = initial_url.origin().ascii_serialization();
+    let mut current_url = initial_url;
+    let mut final_resp = None;
+
+    for hop in 0..=MAX_REDIRECTS {
+        let same_origin = current_url.origin().ascii_serialization() == initial_origin;
+        let mut builder = client.request(current_method.clone(), current_url.clone());
+        for (k, v) in &validated_headers {
+            if !same_origin
+                && (k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("cookie"))
+            {
+                continue;
+            }
+            builder = builder.header(k.as_str(), v.as_str());
+        }
+        if let Some(ref body) = current_body {
+            builder = builder.body(body.clone());
+        }
+
+        let resp = builder.send().await.map_err(|e| e.to_string())?;
+        if resp.status().is_redirection() {
+            if let Some(loc_val) = resp.headers().get(reqwest::header::LOCATION) {
+                if hop == MAX_REDIRECTS {
+                    return Err("Too many redirects".into());
+                }
+                let loc_str = loc_val
+                    .to_str()
+                    .map_err(|_| "Invalid redirect Location header".to_string())?;
+                let next_url = current_url
+                    .join(loc_str.trim())
+                    .map_err(|e| format!("Invalid redirect URL: {e}"))?;
+                if !matches!(next_url.scheme(), "http" | "https") {
+                    return Err("Blocked redirect to non-HTTP(S) scheme".into());
+                }
+                if current_url.scheme() == "https" && next_url.scheme() != "https" {
+                    return Err("Blocked HTTPS-to-HTTP redirect downgrade".into());
+                }
+                if initial_was_public && next_url.host_str().is_none_or(is_private_host) {
+                    return Err(
+                        "Blocked redirect from public host to private/loopback address".into(),
+                    );
+                }
+                let code = resp.status().as_u16();
+                if matches!(code, 301 | 302 | 303)
+                    && current_method != reqwest::Method::GET
+                    && current_method != reqwest::Method::HEAD
+                {
+                    current_method = reqwest::Method::GET;
+                    current_body = None;
+                }
+                current_url = next_url;
+                continue;
+            }
+        }
+        final_resp = Some(resp);
+        break;
     }
 
-    let mut resp = builder.send().await.map_err(|e| e.to_string())?;
+    let mut resp = final_resp.ok_or_else(|| "Too many redirects".to_string())?;
     let status = resp.status().as_u16();
     let content_type = resp
         .headers()
@@ -279,5 +327,5 @@ pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![msync_native_fetch])
         .run(tauri::generate_context!())
-        .expect("error while running MSync Desktop");
+        .expect("error while running Komikumo Desktop");
 }

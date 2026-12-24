@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -153,24 +155,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           TAG="${{ steps.pkg.outputs.tag }}"
           CERT_SHA256="${{ steps.sig.outputs.cert_sha256 }}"
-          NOTES="Experimental standalone **Komikumo Exp** (**id.glcode.msync**) — installs side-by-side safely alongside the main **Komikumo** Android app (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`). Launcher name: **Komikumo Exp**.
+          VARIANT_NOTES="Experimental standalone **Komikumo Exp** (\`id.glcode.msync\`) — installs side-by-side safely alongside the main **Komikumo** Android app (\`id.glcode.mihonsync\`) and official Mihon (\`app.mihon\`). Launcher name: **Komikumo Exp**.
 
           ### Choose Your Variant
-          - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes **opt-in third-party \`.apk\` extension support** (1-tap private install inside app storage + auto-detects already-installed shared extensions on your phone), plus Komikumo Portable Plugins, OPDS, WebDAV, and RSS/Atom.
-          - **\`msync-${TAG}-store.apk\` & \`.aab\` (Clean Store Edition ~2 MB)**: Portable Plugins + Offline CBZ only, zero \`QUERY_ALL_PACKAGES\` and zero dynamic DEX loader — Play Store & AppGallery policy clean.
-
-          ### Highlights in ${TAG}
-          - **Komikumo Brand & 7-Language Casual Onboarding**: Brand Kit v2.2 icons, Kumo mascot, Ink/Gold/Cream theme, EN/ID/zh-CN/zh-TW/JA/KO/AR support, and 2-step onboarding with clipboard auto-detect.
-          - **Dual-Host \`komikumo.com\` & \`api.komikumo.com\`**: Seamless App Links on \`komikumo.com\` and \`msync.glcode.id\`, plus \`komikumo://\` & \`msync://\` deep links.
-          - **Community Ratings, In-Reader Chapter Comments & Offline Downloader**
+          - **\`msync-${TAG}-full.apk\` (Recommended for Sideload / Obtainium)**: Includes opt-in third-party \`.apk\` extension support and in-app updater, plus Komikumo Portable Plugins, OPDS, WebDAV, and RSS/Atom.
+          - **\`msync-${TAG}-store.apk\` & \`.aab\` (Clean Store Edition)**: Portable Plugins + Offline CBZ only, zero \`QUERY_ALL_PACKAGES\` and zero dynamic DEX loader — Play Store & AppGallery policy clean.
           - Signed with GLC Works production release keystore (v2+v3 APK signature; cert SHA-256: \`${CERT_SHA256}\`)"
+
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* \
-              --prerelease \
-              --title "Komikumo Exp Android ${TAG}" \
-              --notes "$NOTES"
+            git fetch --force origin "refs/tags/${TAG}:refs/tags/${TAG}" >/dev/null 2>&1 || true
+            TAG_NOTES="$(git tag -l --format='%(contents)' "$TAG" || true)"
+            LINE_COUNT="$(printf '%s\n' "$TAG_NOTES" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')"
+            if [ "$LINE_COUNT" -gt 1 ]; then
+              NOTES="${TAG_NOTES}
+
+          ---
+
+          ${VARIANT_NOTES}"
+              gh release create "$TAG" dist/* \
+                --prerelease \
+                --target "${{ github.sha }}" \
+                --title "Komikumo Exp Android ${TAG}" \
+                --notes "$NOTES"
+            else
+              gh release create "$TAG" dist/* \
+                --prerelease \
+                --target "${{ github.sha }}" \
+                --title "Komikumo Exp Android ${TAG}" \
+                --notes "$VARIANT_NOTES" \
+                --generate-notes
+            fi
           fi
