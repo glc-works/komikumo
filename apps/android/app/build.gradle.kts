@@ -28,8 +28,8 @@ android {
         applicationId = "id.glcode.msync"
         minSdk = 26
         targetSdk = 35
-        versionCode = 31
-        versionName = "0.9.16"
+        versionCode = 32
+        versionName = "0.9.17"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

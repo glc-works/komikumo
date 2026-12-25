@@ -15,6 +15,7 @@ export const DEFAULT_GLC_OAUTH_CONFIG = {
   panelUrl: "https://panel.glcode.id",
   drivePairEndpoint: "https://panel.glcode.id/api/drive/devices/oidc",
   driveDeviceRevokeEndpoint: "https://panel.glcode.id/api/drive/devices/current",
+  driveAppApiEndpoint: "https://panel.glcode.id/api/drive/app/v1",
   driveDavEndpoint: "https://drive.glcode.id/apps/mihon-sync-efd3f074",
   remotePrefix: "apps/mihon-sync-efd3f074",
   legacyRemotePrefix: "MihonSync",
@@ -183,12 +184,16 @@ export class GlcOAuthPkceClient {
     if (res.status === 201 && payload?.token && payload?.username) {
       const webdavRoot = String(payload.webdav_url || "https://drive.glcode.id/");
       const scopedPath = payload.scoped_path ? String(payload.scoped_path).trim() : null;
+      const appApiUrl = payload.app_api_url
+        ? String(payload.app_api_url).trim()
+        : this.config.driveAppApiEndpoint || DEFAULT_GLC_OAUTH_CONFIG.driveAppApiEndpoint;
       return {
         status: "connected",
         token: String(payload.token),
         username: String(payload.username),
         email: payload.email ? String(payload.email) : String(payload.username),
         webdavUrl: webdavRoot,
+        appApiUrl,
         syncBaseUrl: joinDriveSyncUrl(webdavRoot, scopedPath || this.config.remotePrefix),
         scopedPath,
         sub: payload.sub ? String(payload.sub) : "",
