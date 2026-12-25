@@ -337,9 +337,47 @@ export class MsyncSyncClient {
     }
   }
 
+  _buildGlDriveEndpointUrl(apiBaseUrl, endpoint, relPath) {
+    const cleanApi = String(apiBaseUrl || "").replace(/\/+$/, "");
+    const cleanPath = String(relPath || "").replace(/^\/+|\/+$/g, "");
+    return cleanPath
+      ? `${cleanApi}/${endpoint}?path=${encodeURIComponent(cleanPath)}`
+      : `${cleanApi}/${endpoint}`;
+  }
+
+  async _fetchWithRetry(url, init) {
+    const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
+    const retryDelaysMs = Array.isArray(this.propfindRetryDelaysMs)
+      ? this.propfindRetryDelaysMs
+      : [300, 900];
+    let res = null;
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+      try {
+        res = await this.httpFetch(url, init);
+        if (attempt < retryDelaysMs.length && transientStatuses.has(res.status)) {
+          const retryAfterSec = Number.parseInt(res.headers?.get?.("Retry-After") || "", 10);
+          const delayMs =
+            Number.isFinite(retryAfterSec) && retryAfterSec > 0
+              ? Math.min(retryAfterSec * 1000, 3000)
+              : retryDelaysMs[attempt];
+          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        if (attempt >= retryDelaysMs.length) throw err;
+        const delayMs = retryDelaysMs[attempt];
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+    return res;
+  }
+
   async pushSingleSnapshot({
     baseUrl,
     authHeader,
+    glDriveApiUrl = null,
+    glDriveBearerToken = null,
     devicesPrefix,
     deviceId,
     deviceName,
@@ -352,22 +390,47 @@ export class MsyncSyncClient {
     nowMs = Date.now(),
   }) {
     const { bodyBytes, snapshotFile } = await this._encodeSnapshotPayload(ops, headSeq, e2eOptions);
-    const snapshotUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, snapshotFile);
-    const putInit = {
-      method: "PUT",
-      headers: {
-        ...(authHeader ? { Authorization: authHeader } : {}),
-        "Content-Type": "application/octet-stream",
-      },
-      body: bodyBytes,
-    };
-    let snapRes = await this.httpFetch(snapshotUrl, putInit);
-    if (!snapRes.ok && (snapRes.status === 404 || snapRes.status === 409)) {
-      await this._ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId });
-      snapRes = await this.httpFetch(snapshotUrl, putInit);
+    const cleanPrefix = String(devicesPrefix || "devices").replace(/^\/+|\/+$/g, "");
+    const relDeviceDir = `${cleanPrefix}/${deviceId}`;
+    let useGlDriveApi = Boolean(glDriveApiUrl && glDriveBearerToken);
+    const glAuthHeader = useGlDriveApi ? `Bearer ${glDriveBearerToken}` : "";
+
+    if (useGlDriveApi) {
+      const snapUrl = this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${relDeviceDir}/${snapshotFile}`);
+      const snapRes = await this._fetchWithRetry(snapUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: glAuthHeader,
+          Accept: "application/json",
+          "Content-Type": "application/octet-stream",
+        },
+        body: bodyBytes,
+      });
+      if (snapRes.status === 404 || snapRes.status === 405) {
+        useGlDriveApi = false;
+      } else if (!snapRes.ok) {
+        throw new Error(`Snapshot upload failed: HTTP ${snapRes.status}`);
+      }
     }
-    if (!snapRes.ok) {
-      throw new Error(`Snapshot upload failed: HTTP ${snapRes.status}`);
+
+    if (!useGlDriveApi) {
+      const snapshotUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, snapshotFile);
+      const putInit = {
+        method: "PUT",
+        headers: {
+          ...(authHeader ? { Authorization: authHeader } : {}),
+          "Content-Type": "application/octet-stream",
+        },
+        body: bodyBytes,
+      };
+      let snapRes = await this.httpFetch(snapshotUrl, putInit);
+      if (!snapRes.ok && (snapRes.status === 404 || snapRes.status === 409)) {
+        await this._ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId });
+        snapRes = await this.httpFetch(snapshotUrl, putInit);
+      }
+      if (!snapRes.ok) {
+        throw new Error(`Snapshot upload failed: HTTP ${snapRes.status}`);
+      }
     }
 
     const head = {
@@ -382,17 +445,33 @@ export class MsyncSyncClient {
       ...(webProviderConfig ? { webProviderConfig } : {}),
     };
 
-    const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
-    const headRes = await this.httpFetch(headUrl, {
-      method: "PUT",
-      headers: {
-        ...(authHeader ? { Authorization: authHeader } : {}),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(head),
-    });
-    if (!headRes.ok) {
-      throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+    if (useGlDriveApi) {
+      const headUrl = this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${relDeviceDir}/head.json`);
+      const headRes = await this._fetchWithRetry(headUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: glAuthHeader,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(head),
+      });
+      if (!headRes.ok) {
+        throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+      }
+    } else {
+      const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
+      const headRes = await this.httpFetch(headUrl, {
+        method: "PUT",
+        headers: {
+          ...(authHeader ? { Authorization: authHeader } : {}),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(head),
+      });
+      if (!headRes.ok) {
+        throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+      }
     }
 
     // Best-effort cleanup of replaced snapshot & superseded op files so Drive storage stays lean.
@@ -408,8 +487,10 @@ export class MsyncSyncClient {
       await Promise.all(
         toDelete.map((rel) =>
           this._deleteWebdavFileBestEffort(
-            this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, rel),
-            authHeader,
+            useGlDriveApi
+              ? this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${relDeviceDir}/${rel}`)
+              : this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, rel),
+            useGlDriveApi ? glAuthHeader : authHeader,
           ),
         ),
       );
@@ -425,6 +506,8 @@ export class MsyncSyncClient {
   async pushDeltaOps({
     baseUrl,
     authHeader,
+    glDriveApiUrl = null,
+    glDriveBearerToken = null,
     devicesPrefix,
     deviceId,
     deviceName,
@@ -442,22 +525,47 @@ export class MsyncSyncClient {
     const endPad = String(endSeq).padStart(8, "0");
     const { bodyBytes, fileName } = await this._encodePayloadFile(ops, `${startPad}-${endPad}`, e2eOptions);
     const relPath = `ops/${fileName}`;
-    const opUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, relPath);
-    const putInit = {
-      method: "PUT",
-      headers: {
-        ...(authHeader ? { Authorization: authHeader } : {}),
-        "Content-Type": "application/octet-stream",
-      },
-      body: bodyBytes,
-    };
-    let opRes = await this.httpFetch(opUrl, putInit);
-    if (!opRes.ok && (opRes.status === 404 || opRes.status === 409)) {
-      await this._ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId, subDir: "ops" });
-      opRes = await this.httpFetch(opUrl, putInit);
+    const cleanPrefix = String(devicesPrefix || "devices").replace(/^\/+|\/+$/g, "");
+    const relDeviceDir = `${cleanPrefix}/${deviceId}`;
+    let useGlDriveApi = Boolean(glDriveApiUrl && glDriveBearerToken);
+    const glAuthHeader = useGlDriveApi ? `Bearer ${glDriveBearerToken}` : "";
+
+    if (useGlDriveApi) {
+      const opUrl = this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${relDeviceDir}/${relPath}`);
+      const opRes = await this._fetchWithRetry(opUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: glAuthHeader,
+          Accept: "application/json",
+          "Content-Type": "application/octet-stream",
+        },
+        body: bodyBytes,
+      });
+      if (opRes.status === 404 || opRes.status === 405) {
+        useGlDriveApi = false;
+      } else if (!opRes.ok) {
+        throw new Error(`Delta op upload failed: HTTP ${opRes.status}`);
+      }
     }
-    if (!opRes.ok) {
-      throw new Error(`Delta op upload failed: HTTP ${opRes.status}`);
+
+    if (!useGlDriveApi) {
+      const opUrl = this.buildSnapshotUrl(baseUrl, devicesPrefix, deviceId, relPath);
+      const putInit = {
+        method: "PUT",
+        headers: {
+          ...(authHeader ? { Authorization: authHeader } : {}),
+          "Content-Type": "application/octet-stream",
+        },
+        body: bodyBytes,
+      };
+      let opRes = await this.httpFetch(opUrl, putInit);
+      if (!opRes.ok && (opRes.status === 404 || opRes.status === 409)) {
+        await this._ensureWebdavCollections({ baseUrl, authHeader, devicesPrefix, deviceId, subDir: "ops" });
+        opRes = await this.httpFetch(opUrl, putInit);
+      }
+      if (!opRes.ok) {
+        throw new Error(`Delta op upload failed: HTTP ${opRes.status}`);
+      }
     }
 
     const opFiles = [
@@ -481,29 +589,47 @@ export class MsyncSyncClient {
       ...(webProviderConfig ? { webProviderConfig } : {}),
     };
 
-    const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
-    const headRes = await this.httpFetch(headUrl, {
-      method: "PUT",
-      headers: {
-        ...(authHeader ? { Authorization: authHeader } : {}),
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(head),
-    });
-    if (!headRes.ok) {
-      throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+    if (useGlDriveApi) {
+      const headUrl = this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${relDeviceDir}/head.json`);
+      const headRes = await this._fetchWithRetry(headUrl, {
+        method: "PUT",
+        headers: {
+          Authorization: glAuthHeader,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(head),
+      });
+      if (!headRes.ok) {
+        throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+      }
+    } else {
+      const headUrl = this.buildDeviceHeadUrl(baseUrl, devicesPrefix, deviceId);
+      const headRes = await this.httpFetch(headUrl, {
+        method: "PUT",
+        headers: {
+          ...(authHeader ? { Authorization: authHeader } : {}),
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(head),
+      });
+      if (!headRes.ok) {
+        throw new Error(`DeviceHead upload failed: HTTP ${headRes.status}`);
+      }
     }
     return head;
   }
 
   /**
-   * Discovers peer devices via WebDAV PROPFIND, checks peer head.json concurrently, downloads ONLY
-   * unseen delta opFiles (or snapshot if peer compacted past lastSeenSeq), auto-decrypts `.mse2`/`.mse1`,
-   * and merges operations via `msync-core` LWW engine.
+   * Discovers peer devices via GL Drive App REST API (preferred for GLC Drive) or WebDAV PROPFIND,
+   * checks peer head.json concurrently, downloads ONLY unseen delta opFiles (or snapshot if peer compacted
+   * past lastSeenSeq), auto-decrypts `.mse2`/`.mse1`, and merges operations via `msync-core` LWW engine.
    */
   async pullAndMergeWebdavPeers({
     baseUrl,
     authHeader,
+    glDriveApiUrl = null,
+    glDriveBearerToken = null,
     devicesPrefix,
     localDeviceId,
     initialState = { manga: {}, chapters: {}, history: {}, categories: {}, tombstones: {} },
@@ -511,75 +637,86 @@ export class MsyncSyncClient {
     knownPeerHeads = null,
     nowMs = Date.now(),
   }) {
-    const cleanBase = baseUrl.replace(/\/+$/, "");
-    const listUrl = `${cleanBase}/${devicesPrefix}/`;
-    const transientStatuses = new Set([408, 429, 500, 502, 503, 504]);
-    const retryDelaysMs = Array.isArray(this.propfindRetryDelaysMs)
-      ? this.propfindRetryDelaysMs
-      : [300, 900];
-    let propRes = null;
-    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
-      try {
-        propRes = await this.httpFetch(listUrl, {
-          method: "PROPFIND",
-          headers: {
-            ...(authHeader ? { Authorization: authHeader } : {}),
-            Depth: "1",
-            "Content-Type": "application/xml; charset=utf-8",
-          },
-          body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`,
-        });
-        if (attempt < retryDelaysMs.length && transientStatuses.has(propRes.status)) {
-          const retryAfterSec = Number.parseInt(propRes.headers?.get?.("Retry-After") || "", 10);
-          const delayMs =
-            Number.isFinite(retryAfterSec) && retryAfterSec > 0
-              ? Math.min(retryAfterSec * 1000, 3000)
-              : retryDelaysMs[attempt];
-          if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-          continue;
+    const cleanBase = String(baseUrl || "").replace(/\/+$/, "");
+    const cleanPrefix = String(devicesPrefix || "devices").replace(/^\/+|\/+$/g, "");
+    let useGlDriveApi = Boolean(glDriveApiUrl && glDriveBearerToken);
+    const glAuthHeader = useGlDriveApi ? `Bearer ${glDriveBearerToken}` : "";
+
+    const emptyResult = () => ({
+      state: initialState,
+      peersSynced: [],
+      peerHeads: {},
+      changedPeers: 0,
+      totalApplied: 0,
+      skippedStale: 0,
+      skippedTombstoned: 0,
+      ops: [],
+      incompletePeers: [],
+      portableRepos: {},
+      portablePlugins: {},
+      extensionStores: {},
+      tracks: {},
+      webProviderConfig: null,
+    });
+
+    const peerIds = new Set();
+    if (useGlDriveApi) {
+      const listApiUrl = this._buildGlDriveEndpointUrl(glDriveApiUrl, "list", cleanPrefix);
+      const listRes = await this._fetchWithRetry(listApiUrl, {
+        method: "GET",
+        headers: {
+          Authorization: glAuthHeader,
+          Accept: "application/json",
+        },
+      });
+      if (listRes.status === 404 || listRes.status === 405) {
+        useGlDriveApi = false;
+      } else if (!listRes.ok) {
+        throw new Error(`GL Drive list failed: HTTP ${listRes.status}`);
+      } else {
+        const listing = await listRes.json();
+        if (!listing?.exists) {
+          return emptyResult();
         }
-        break;
-      } catch (err) {
-        if (attempt >= retryDelaysMs.length) throw err;
-        const delayMs = retryDelaysMs[attempt];
-        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+        for (const dir of listing.directories || []) {
+          if (typeof dir === "string" && dir && dir !== localDeviceId) {
+            peerIds.add(dir);
+          }
+        }
       }
     }
-    if (propRes.status === 404 || propRes.status === 410) {
-      return {
-        state: initialState,
-        peersSynced: [],
-        peerHeads: {},
-        changedPeers: 0,
-        totalApplied: 0,
-        skippedStale: 0,
-        skippedTombstoned: 0,
-        ops: [],
-        incompletePeers: [],
-        portableRepos: {},
-        portablePlugins: {},
-        extensionStores: {},
-        tracks: {},
-        webProviderConfig: null,
-      };
-    }
-    if (!propRes.ok && propRes.status !== 207) {
-      throw new Error(`WebDAV PROPFIND failed: HTTP ${propRes.status}`);
-    }
 
-    const xml = await propRes.text();
-    const hrefsEnv = JSON.parse(this.bridge.parseWebdavHrefs(xml));
-    if (!hrefsEnv.ok) throw new Error(hrefsEnv.error || "Failed to parse WebDAV PROPFIND XML");
+    if (!useGlDriveApi) {
+      const listUrl = `${cleanBase}/${cleanPrefix}/`;
+      const propRes = await this._fetchWithRetry(listUrl, {
+        method: "PROPFIND",
+        headers: {
+          ...(authHeader ? { Authorization: authHeader } : {}),
+          Depth: "1",
+          "Content-Type": "application/xml; charset=utf-8",
+        },
+        body: `<?xml version="1.0" encoding="utf-8"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>`,
+      });
+      if (propRes.status === 404 || propRes.status === 410) {
+        return emptyResult();
+      }
+      if (!propRes.ok && propRes.status !== 207) {
+        throw new Error(`WebDAV PROPFIND failed: HTTP ${propRes.status}`);
+      }
 
-    const prefixSegment = `/${devicesPrefix.replace(/^\/+|\/+$/g, "")}/`;
-    const peerIds = new Set();
-    for (const rawHref of hrefsEnv.data || []) {
-      const idx = rawHref.indexOf(prefixSegment);
-      if (idx === -1) continue;
-      const remainder = rawHref.slice(idx + prefixSegment.length).replace(/^\/+|\/+$/g, "");
-      if (!remainder || remainder.includes("/")) continue;
-      if (remainder !== localDeviceId) {
-        peerIds.add(decodeURIComponent(remainder));
+      const xml = await propRes.text();
+      const hrefsEnv = JSON.parse(this.bridge.parseWebdavHrefs(xml));
+      if (!hrefsEnv.ok) throw new Error(hrefsEnv.error || "Failed to parse WebDAV PROPFIND XML");
+
+      const prefixSegment = `/${cleanPrefix}/`;
+      for (const rawHref of hrefsEnv.data || []) {
+        const idx = rawHref.indexOf(prefixSegment);
+        if (idx === -1) continue;
+        const remainder = rawHref.slice(idx + prefixSegment.length).replace(/^\/+|\/+$/g, "");
+        if (!remainder || remainder.includes("/")) continue;
+        if (remainder !== localDeviceId) {
+          peerIds.add(decodeURIComponent(remainder));
+        }
       }
     }
 
@@ -587,9 +724,16 @@ export class MsyncSyncClient {
     const peerHeadEntries = (
       await Promise.all(
         Array.from(peerIds).map(async (peerId) => {
-          const headRes = await this.httpFetch(this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId), {
+          const headUrl = useGlDriveApi
+            ? this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${cleanPrefix}/${peerId}/head.json`)
+            : this.buildDeviceHeadUrl(cleanBase, devicesPrefix, peerId);
+          const headRes = await this.httpFetch(headUrl, {
             method: "GET",
-            headers: authHeader ? { Authorization: authHeader } : {},
+            headers: useGlDriveApi
+              ? { Authorization: glAuthHeader }
+              : authHeader
+                ? { Authorization: authHeader }
+                : {},
           });
           if (!headRes.ok) return null;
           const head = await headRes.json();
@@ -642,11 +786,19 @@ export class MsyncSyncClient {
         prevKnown,
         e2eOptions,
         nowMs,
-        fetchFile: (fileName) =>
-          this.httpFetch(this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName), {
+        fetchFile: (fileName) => {
+          const fileUrl = useGlDriveApi
+            ? this._buildGlDriveEndpointUrl(glDriveApiUrl, "file", `${cleanPrefix}/${peerId}/${fileName}`)
+            : this.buildSnapshotUrl(cleanBase, devicesPrefix, peerId, fileName);
+          return this.httpFetch(fileUrl, {
             method: "GET",
-            headers: authHeader ? { Authorization: authHeader } : {},
-          }),
+            headers: useGlDriveApi
+              ? { Authorization: glAuthHeader }
+              : authHeader
+                ? { Authorization: authHeader }
+                : {},
+          });
+        },
       });
       for (const op of ops) collectedOps.push(op);
       if (failedFiles.length > 0) {

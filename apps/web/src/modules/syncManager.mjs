@@ -564,6 +564,7 @@ export function createSyncManager(ctx) {
       const cfg = loadProfileSyncConfig(targetProfileId);
       cfg.backend = "glc";
       cfg.baseUrl = paired.syncBaseUrl || DEFAULT_GLC_OAUTH_CONFIG.driveDavEndpoint;
+      cfg.glcAppApiUrl = paired.appApiUrl || DEFAULT_GLC_OAUTH_CONFIG.driveAppApiEndpoint;
       cfg.scopedPath = paired.scopedPath || null;
       cfg.username = paired.username;
       cfg.password = paired.token;
@@ -741,6 +742,20 @@ export function createSyncManager(ctx) {
       return token ? `Bearer ${token}` : "";
     }
     return "";
+  }
+
+  function buildGlDriveApiOptions(cfg) {
+    if (!cfg || (cfg.backend !== "glc" && cfg.backend !== "glc_drive")) {
+      return {};
+    }
+    const token = String(cfg.password || "").trim();
+    if (!token) return {};
+    const apiUrl = String(cfg.glcAppApiUrl || DEFAULT_GLC_OAUTH_CONFIG.driveAppApiEndpoint || "").trim();
+    if (!apiUrl) return {};
+    return {
+      glDriveApiUrl: apiUrl,
+      glDriveBearerToken: token,
+    };
   }
 
   function buildSnapshotOpsFromLibrary() {
@@ -1213,6 +1228,7 @@ export function createSyncManager(ctx) {
             : await client.pushDeltaOps({
                 baseUrl: activeCfg.baseUrl,
                 authHeader: buildWebdavAuthHeader(activeCfg),
+                ...buildGlDriveApiOptions(activeCfg),
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
                 deviceName: "Komikumo Web PWA",
@@ -1249,6 +1265,7 @@ export function createSyncManager(ctx) {
             : await client.pushSingleSnapshot({
                 baseUrl: activeCfg.baseUrl,
                 authHeader: buildWebdavAuthHeader(activeCfg),
+                ...buildGlDriveApiOptions(activeCfg),
                 devicesPrefix: state.session.activeSyncDevicesPrefix,
                 deviceId: state.deviceId,
                 deviceName: "Komikumo Web PWA",
@@ -1427,6 +1444,7 @@ export function createSyncManager(ctx) {
           : await client.pullAndMergeWebdavPeers({
               baseUrl: activeCfg.baseUrl,
               authHeader: buildWebdavAuthHeader(activeCfg),
+              ...buildGlDriveApiOptions(activeCfg),
               devicesPrefix: state.session.activeSyncDevicesPrefix,
               localDeviceId: state.deviceId,
               e2eOptions,

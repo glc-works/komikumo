@@ -992,6 +992,118 @@ test("MsyncSyncClient retries transient WebDAV PROPFIND 503/429 responses cleanl
   assert.deepEqual(res.peersSynced, []);
 });
 
+test("MsyncSyncClient uses native GL Drive App REST API for pull/push and falls back to WebDAV on 404", async () => {
+  const seen = [];
+  const stored = new Map();
+  const mockFetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    const parsed = new URL(String(url));
+    const qPath = parsed.searchParams.get("path") || "";
+    seen.push(`${method} ${parsed.pathname}${qPath ? `?path=${qPath}` : ""}`);
+    assert.equal(init.headers?.Authorization, "Bearer gld_rest_tok");
+    if (method === "PUT" && parsed.pathname === "/api/drive/app/v1/file") {
+      stored.set(qPath, init.body);
+      return new Response(JSON.stringify({ ok: true, path: qPath }), { status: 200 });
+    }
+    if (method === "GET" && parsed.pathname === "/api/drive/app/v1/list") {
+      return new Response(
+        JSON.stringify({ exists: true, path: qPath, directories: ["web-1", "android-peer"], files: [] }),
+        { status: 200 },
+      );
+    }
+    if (method === "GET" && parsed.pathname === "/api/drive/app/v1/file") {
+      if (qPath === "devices/android-peer/head.json") {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            deviceId: "android-peer",
+            deviceName: "Pixel 9",
+            headSeq: 1,
+            snapshotSeq: 1,
+            snapshotFile: "snapshot-00000001.jsonl.gz",
+            opFiles: [],
+            updatedAt: 1000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (qPath === "devices/android-peer/snapshot-00000001.jsonl.gz") {
+        const snap = stored.get("devices/web-1/snapshot-00000001.jsonl.gz");
+        return new Response(snap, { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+
+  const mockBridge = {
+    encodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: Buffer.from("[]").toString("base64") }),
+    decodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: [] }),
+    applySyncBatch: (raw) => {
+      const { state } = JSON.parse(raw);
+      return JSON.stringify({ ok: true, data: { state, applied: 0, skippedStale: 0, skippedTombstoned: 0 } });
+    },
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: [] }),
+  };
+
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  client.propfindRetryDelaysMs = [0];
+
+  await client.pushSingleSnapshot({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic ignored",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    deviceId: "web-1",
+    deviceName: "Komikumo Web",
+    ops: [],
+    headSeq: 1,
+  });
+
+  const pulled = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic ignored",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+
+  assert.equal(pulled.peersSynced.length, 1);
+  assert.equal(pulled.peersSynced[0].deviceId, "android-peer");
+  assert.ok(seen.includes("PUT /api/drive/app/v1/file?path=devices/web-1/head.json"));
+  assert.ok(seen.includes("GET /api/drive/app/v1/list?path=devices"));
+  assert.ok(!seen.some((s) => s.startsWith("PROPFIND")));
+
+  const fallbackSeen = [];
+  const fallbackClient = new MsyncSyncClient({
+    bridge: { parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/apps/mihon-sync/devices/"] }) },
+    httpFetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      fallbackSeen.push(`${init.method || "GET"} ${parsed.pathname}`);
+      if (parsed.pathname === "/api/drive/app/v1/list") {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/apps/mihon-sync/devices/</d:href></d:response></d:multistatus>`,
+        { status: 207 },
+      );
+    },
+  });
+  fallbackClient.propfindRetryDelaysMs = [0];
+  const fbRes = await fallbackClient.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic dGVzdDp0ZXN0",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+  assert.deepEqual(fbRes.peersSynced, []);
+  assert.deepEqual(fallbackSeen, ["GET /api/drive/app/v1/list", "PROPFIND /apps/mihon-sync/devices/"]);
+});
+
 
 
 
