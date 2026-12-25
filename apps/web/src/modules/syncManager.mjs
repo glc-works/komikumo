@@ -489,7 +489,7 @@ export function createSyncManager(ctx) {
       });
       window.location.assign(req.authorizeUrl);
     } catch (err) {
-      showToast(`GLC OAuth sign-in error: ${err.message}`);
+      showToast(`GL ID sign-in error: ${err.message}`);
     }
   }
 
@@ -519,11 +519,11 @@ export function createSyncManager(ctx) {
     const pending = consumePendingPkceSession();
     if (!pending) {
       setSyncLoadingStage("");
-      showToast("GLC OAuth session expired — please sign in again.");
+      showToast("GL ID session expired — please sign in again.");
       return;
     }
 
-    setSyncLoadingStage("Completing GLC Account sign-in…");
+    setSyncLoadingStage("Completing GL Account sign-in…");
     try {
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
       const tokens = await oauth.exchangeAuthorizationCode({
@@ -593,7 +593,7 @@ export function createSyncManager(ctx) {
       }
       return true;
     } catch (err) {
-      showToast(`GLC OAuth callback failed: ${err.message}`);
+      showToast(`GL ID sign-in failed: ${err.message}`);
       return true;
     } finally {
       setSyncLoadingStage("");

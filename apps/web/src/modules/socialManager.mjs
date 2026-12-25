@@ -600,7 +600,7 @@ export function createSocialManager(ctx) {
 
     const initialToken = await obtainFreshAccessToken({ forceRefresh: false });
     if (requireAuth && !initialToken) {
-      throw new Error("Sign in with your GLC Account to rate or comment.");
+      throw new Error("Sign in with your GL Account to rate or comment.");
     }
     let resp = await run(initialToken);
     if (resp.status === 401 && initialToken) {
@@ -1364,7 +1364,7 @@ export function createSocialManager(ctx) {
     const cleanName = String(categoryName || "").trim();
     if (!cleanName) return null;
     if (!hasSignedInGlcAccount()) {
-      showToast("Sign in with GLC Account to share categories as lists.");
+      showToast("Sign in with GL Account to share categories as lists.");
       startGlcOAuthSignIn?.();
       return null;
     }

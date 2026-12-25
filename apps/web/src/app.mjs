@@ -3353,7 +3353,7 @@ async function boot() {
   const bootParams = new URLSearchParams(window.location.search);
   const hasOAuthCode = bootParams.has("code");
   if (hasOAuthCode) {
-    state.syncLoadingMessage = "Completing GLC Account sign-in…";
+    state.syncLoadingMessage = "Completing GL Account sign-in…";
   } else if (getLibrary().length === 0 && isSyncConfiguredForProfile(bootProfileId)) {
     state.syncLoadingMessage = "Syncing your library from GLC Drive…";
   }
