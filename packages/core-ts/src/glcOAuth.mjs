@@ -136,11 +136,11 @@ export class GlcOAuthPkceClient {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`GLC OAuth token exchange failed: HTTP ${res.status}`);
+      throw new Error(`GL ID token exchange failed: HTTP ${res.status}`);
     }
     const payload = await res.json();
     if (!payload?.access_token) {
-      throw new Error("GLC OAuth token response missing access_token");
+      throw new Error("GL ID token response missing access_token");
     }
     const expiresInSec = Number(payload.expires_in) || 3600;
     return {
@@ -244,11 +244,11 @@ export class GlcOAuthPkceClient {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`GLC OAuth token refresh failed: HTTP ${res.status}`);
+      throw new Error(`GL ID token refresh failed: HTTP ${res.status}`);
     }
     const payload = await res.json();
     if (!payload?.access_token) {
-      throw new Error("GLC OAuth refresh response missing access_token");
+      throw new Error("GL ID refresh response missing access_token");
     }
     const expiresInSec = Number(payload.expires_in) || 3600;
     return {
