@@ -27,7 +27,7 @@ Panduan lengkap untuk mendaftarkan **MSync Exp** ke **Huawei AppGallery Connect*
 |---|---|
 | **Privacy Policy URL** | `https://msync-app.glcode.id/privacy.html` |
 | **In-App Privacy Policy Link** | Tab **Vault** → kartu **About & Privacy** → tombol **Privacy Policy** |
-| **Personal Data Collected** | Detail judul di pustaka, lewat Smart Library Normalization (semua pengguna ditanya dulu, bisa dimatikan). Rating, komentar, dan daftar jika pengguna masuk Akun GLC. Tidak ada analitik, iklan, atau SDK pelacak. Ini berlaku untuk flavor `store` saja: jangan pernah mengunggah APK `full`, karena flavor itu bisa memuat Firebase dan Umami. Isi formulir AppGallery sesuai bagian 3 dan 4 di kebijakan privasi |
+| **Personal Data Collected** | Detail judul di pustaka, lewat Smart Library Normalization (semua pengguna ditanya dulu, bisa dimatikan). Rating, komentar, dan daftar jika pengguna masuk Akun GL. Tidak ada analitik, iklan, atau SDK pelacak. Ini berlaku untuk flavor `store` saja: jangan pernah mengunggah APK `full`, karena flavor itu bisa memuat Firebase dan Umami. Isi formulir AppGallery sesuai bagian 3 dan 4 di kebijakan privasi |
 | **Permissions Declared** | `INTERNET`, `ACCESS_NETWORK_STATE`, `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` |
 | **Storage / Package Installer Permissions** | **Tidak ada** (`REQUEST_INSTALL_PACKAGES`, `QUERY_ALL_PACKAGES`, `WRITE_EXTERNAL_STORAGE` = 0) |
 | **GMS Dependency** | **None** (100% HMS/EMUI/AOSP compatible) |
@@ -81,5 +81,5 @@ Fitur Utama:
 ## 5. Content Rating & Copyright Notes untuk Reviewer
 
 - **Zero Bundled Content**: Aplikasi tidak menyertakan situs komik, katalog, atau konten berhak cipta bawaan. Pengguna membaca arsip `.cbz` lokal milik mereka sendiri atau menghubungkan server/repositori pribadi (BYOR).
-- **Test Account**: Tidak diperlukan untuk membaca (login Akun GLC hanya untuk sinkronisasi, rating, komentar, dan daftar).
+- **Test Account**: Tidak diperlukan untuk membaca (login Akun GL hanya untuk sinkronisasi, rating, komentar, dan daftar).
 - **Catatan Backup Keystore**: Production keystore (`msync-release`) sudah terpasang aman di GitHub Secrets repo `glc-works/komikumo` (`MSYNC_KEYSTORE_BASE64`, `MSYNC_KEYSTORE_PASSWORD`, `MSYNC_KEY_ALIAS`, `MSYNC_KEY_PASSWORD`). Build rilis otomatis telah dinonaktifkan karena pengembangan Android dipusatkan di `glc-works/komikumo-android`; untuk rilis historis/darurat, jalankan workflow `Android Release` secara manual melalui `workflow_dispatch` di GitHub Actions.

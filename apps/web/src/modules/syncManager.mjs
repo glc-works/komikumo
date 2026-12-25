@@ -523,7 +523,7 @@ export function createSyncManager(ctx) {
       return;
     }
 
-    setSyncLoadingStage("Completing GLC Account sign-in…");
+    setSyncLoadingStage("Completing GL Account sign-in…");
     try {
       const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
       const tokens = await oauth.exchangeAuthorizationCode({

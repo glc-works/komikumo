@@ -204,7 +204,7 @@ export class GlcOAuthPkceClient {
       const reason = payload?.reason || payload?.error;
       throw new Error(
         !reason || reason === "no_drive_access" || reason === "denied"
-          ? "This GLC account does not have an active Drive mailbox"
+          ? "This GL account does not have an active Drive mailbox"
           : `Drive access denied (${reason})`,
       );
     }
