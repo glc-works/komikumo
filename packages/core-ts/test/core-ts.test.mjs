@@ -692,7 +692,13 @@ test("CORS Relay worker blocks SSRF targets, enforces Bearer auth, and handles /
 
   const preflight = await worker.fetch(new Request("https://relay.example.workers.dev/", { method: "OPTIONS" }), {});
   assert.equal(preflight.status, 204);
-  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "*");
+  assert.equal(preflight.headers.get("Access-Control-Allow-Origin"), "https://app.komikumo.com");
+
+  const wildcardPreflight = await worker.fetch(
+    new Request("https://relay.example.workers.dev/", { method: "OPTIONS" }),
+    { ALLOWED_ORIGINS: "*" },
+  );
+  assert.equal(wildcardPreflight.headers.get("Access-Control-Allow-Origin"), "*");
 
   const healthOk = await worker.fetch(
     new Request("https://relay.example.workers.dev/health", {
