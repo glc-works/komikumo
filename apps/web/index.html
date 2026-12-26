@@ -1103,6 +1103,18 @@
           </div>
         </div>
 
+        <!-- Private profile sync: reuse Main's account, and the passphrase shared with the other devices -->
+        <div class="panel stack" style="padding:10px 12px; gap:10px;">
+          <div class="stack" id="sync-link-main-wrap" style="gap:6px;" hidden>
+            <button class="btn btn-primary btn-sm" id="btn-sync-link-main" type="button">Use Main's sync account</button>
+            <span class="muted" style="font-size:12px;">Syncs this profile to its own folder in the account Main already uses.</span>
+          </div>
+          <div class="field" id="sync-e2e-wrap">
+            <label for="sync-e2e-secret">E2E Passphrase (Private/NSFW profiles)</label>
+            <input class="input" id="sync-e2e-secret" type="password" autocomplete="off" placeholder="Must match Android Komikumo profile passphrase" />
+          </div>
+        </div>
+
         <!-- Active 2-Way External Trackers (AniList & MyAnimeList) -->
         <details class="advanced-tools" id="tracker-integrations-panel">
           <summary>External Trackers (AniList &amp; MyAnimeList) <span class="tag-badge" id="tracker-connected-count" style="margin-left:6px;">0 connected</span></summary>
@@ -1199,10 +1211,6 @@
                 <label for="sync-pass" id="sync-pass-label">Password / Secret Key</label>
                 <input class="input" id="sync-pass" type="password" autocomplete="off" />
               </div>
-            </div>
-            <div class="field" id="sync-e2e-wrap">
-              <label for="sync-e2e-secret">E2E Passphrase (Private/NSFW profiles)</label>
-              <input class="input" id="sync-e2e-secret" type="password" placeholder="Must match Android Komikumo profile passphrase" />
             </div>
             <div class="row">
               <button class="btn btn-sm" id="btn-sync-save" type="button">Save</button>
