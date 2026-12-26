@@ -2811,7 +2811,13 @@ body.privacy-shield .privacy-curtain {
 #btn-account-back {
   grid-column: 1;
   justify-self: start;
+  gap: 4px;
   padding-left: 4px;
+}
+
+#btn-account-back svg {
+  width: 16px;
+  height: 16px;
 }
 
 #btn-close-account {
@@ -2898,11 +2904,19 @@ body.privacy-shield .privacy-curtain {
   justify-content: space-between;
 }
 
+.account-row.stacked {
+  flex-wrap: wrap;
+}
+
+.account-row.stacked > :last-child {
+  flex: 1 0 100%;
+}
+
 .account-row-icon {
-  width: 22px;
-  text-align: center;
-  font-size: 15px;
-  color: var(--accent-text);
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  color: var(--ink-muted);
   flex-shrink: 0;
 }
 
@@ -2918,9 +2932,10 @@ body.privacy-shield .privacy-curtain {
 }
 
 .account-chev {
-  font-size: 18px;
-  line-height: 1;
+  width: 16px;
+  height: 16px;
   color: var(--ink-faint);
+  flex-shrink: 0;
 }
 
 .mini-seg {
