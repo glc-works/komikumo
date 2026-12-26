@@ -672,7 +672,7 @@ async function triggerQuickSync() {
   }
 }
 
-function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
+function onActiveProfileChanged({ skipInitialActiveRender = false, isBoot = false } = {}) {
   const profileId = getActiveProfile().profileId;
   state.searchQuery = "";
   state.selectedCategory = "";
@@ -722,6 +722,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
       else if (state.activeView === "library") renderLibrary();
       else if (state.activeView === "search") renderSearchView();
     }
+    if (!isBoot && getActiveProfile().profileId === profileId) sync.syncOpenedProfile();
   });
 }
 
@@ -3087,6 +3088,8 @@ function bindEvents() {
     renderStatusFooter();
     showToast("Sync settings saved for active profile");
   });
+  $("sync-e2e-secret")?.addEventListener("input", (ev) => sync.rememberE2eSecret(ev.target.value));
+  $("btn-sync-link-main")?.addEventListener("click", () => sync.linkActiveProfileToMain());
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
@@ -3409,11 +3412,12 @@ async function boot() {
           // ignore outside native Android
         }
       },
+      () => sync.flushPendingAutoPush(),
     );
     $("wasm-dot")?.classList.add("ready");
     if ($("wasm-label")) $("wasm-label").textContent = "Engine ready";
     const sameBootProfile = getActiveProfile().profileId === bootProfileId;
-    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile });
+    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile, isBoot: true });
     renderStatusFooter();
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
