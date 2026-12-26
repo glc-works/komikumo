@@ -1,0 +1,217 @@
+{
+  "format": 1,
+  "domain": "title-normalization",
+  "about": "Raw work title to the key used for matching and deduplication.",
+  "source": {
+    "core": "WorkMatcher::normalize_title (msync-canon)",
+    "kotlin": "CanonicalMetadataMapper.normalizeTitleForFingerprint (komikumo-android, :sync)",
+    "cloud": "normalize_text (komikumo-cloud, services/api)"
+  },
+  "cases": [
+    {
+      "id": "plain",
+      "input": "Solo Leveling",
+      "expected": "solo leveling"
+    },
+    {
+      "id": "surrounding-space",
+      "input": "  Solo   Leveling ",
+      "expected": "solo leveling"
+    },
+    {
+      "id": "full-width-latin",
+      "input": "Ｓｏｌｏ Ｌｅｖｅｌｉｎｇ",
+      "expected": "solo leveling"
+    },
+    {
+      "id": "half-width-kana",
+      "input": "ﾜﾝﾋﾟｰｽ",
+      "expected": "ワンピース"
+    },
+    {
+      "id": "kanji",
+      "input": "進撃の巨人",
+      "expected": "進撃の巨人"
+    },
+    {
+      "id": "hangul",
+      "input": "나 혼자만 레벨업",
+      "expected": "나 혼자만 레벨업"
+    },
+    {
+      "id": "decomposed-accent",
+      "input": "Pokémon Adventures",
+      "expected": "pokémon adventures"
+    },
+    {
+      "id": "trailing-period",
+      "input": "Dr. Stone",
+      "expected": "dr stone"
+    },
+    {
+      "id": "symbol-between-spaces",
+      "input": "Love ❤ Story",
+      "expected": "love story"
+    },
+    {
+      "id": "year-in-brackets",
+      "input": "Hunter x Hunter (2011)",
+      "expected": "hunter x hunter 2011"
+    },
+    {
+      "id": "only-punctuation",
+      "input": "!!!",
+      "expected": ""
+    },
+    {
+      "id": "colon-inside-word",
+      "input": "Re:Zero",
+      "expectedBy": {
+        "core": "rezero",
+        "kotlin": "re zero",
+        "cloud": "re zero"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "hyphen-inside-word",
+      "input": "One-Piece",
+      "expectedBy": {
+        "core": "onepiece",
+        "kotlin": "one piece",
+        "cloud": "one piece"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "honorific-hyphen",
+      "input": "Kaguya-sama: Love Is War",
+      "expectedBy": {
+        "core": "kaguyasama love is war",
+        "kotlin": "kaguya sama love is war",
+        "cloud": "kaguya sama love is war"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "apostrophe",
+      "input": "JoJo's Bizarre Adventure",
+      "expectedBy": {
+        "core": "jojos bizarre adventure",
+        "kotlin": "jojo s bizarre adventure",
+        "cloud": "jojo s bizarre adventure"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "slash",
+      "input": "Fate/stay night",
+      "expectedBy": {
+        "core": "fatestay night",
+        "kotlin": "fate stay night",
+        "cloud": "fate stay night"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "multiplication-sign",
+      "input": "SPY×FAMILY",
+      "expectedBy": {
+        "core": "spyfamily",
+        "kotlin": "spy family",
+        "cloud": "spy family"
+      },
+      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+    },
+    {
+      "id": "label-official",
+      "input": "Solo Leveling (Official)",
+      "expectedBy": {
+        "core": "solo leveling official",
+        "kotlin": "solo leveling",
+        "cloud": "solo leveling"
+      },
+      "why": "Edition label in brackets: Kotlin and cloud remove it, core keeps the word."
+    },
+    {
+      "id": "label-stack",
+      "input": "Solo Leveling (Official) [Full Color]",
+      "expectedBy": {
+        "core": "solo leveling official full color",
+        "kotlin": "solo leveling",
+        "cloud": "solo leveling"
+      },
+      "why": "Edition label in brackets: Kotlin and cloud remove it, core keeps the words."
+    },
+    {
+      "id": "label-manhwa",
+      "input": "Solo Leveling (Manhwa)",
+      "expectedBy": {
+        "core": "solo leveling manhwa",
+        "kotlin": "solo leveling",
+        "cloud": "solo leveling manhwa"
+      },
+      "why": "Only the Kotlin label list has manga, manhwa, manhua and remastered."
+    },
+    {
+      "id": "label-leading",
+      "input": "(Raw) Berserk",
+      "expectedBy": {
+        "core": "raw berserk",
+        "kotlin": "berserk",
+        "cloud": "raw berserk"
+      },
+      "why": "Kotlin removes a label anywhere in the title, cloud only at the end, core never."
+    },
+    {
+      "id": "label-inside-word",
+      "input": "Bleach (Drawn Edition)",
+      "expectedBy": {
+        "core": "bleach drawn edition",
+        "kotlin": "bleach drawn edition",
+        "cloud": "bleach"
+      },
+      "why": "Cloud tests whether the bracket contains a label, so \"drawn\" matches \"raw\" and a real part of the title is lost."
+    },
+    {
+      "id": "label-with-extra-words",
+      "input": "Bleach (Digital Colored Comics)",
+      "expectedBy": {
+        "core": "bleach digital colored comics",
+        "kotlin": "bleach digital colored comics",
+        "cloud": "bleach"
+      },
+      "why": "Cloud tests whether the bracket contains a label. Kotlin needs the whole bracket to be a label."
+    },
+    {
+      "id": "devanagari-vowel-signs",
+      "input": "नारुतो",
+      "expectedBy": {
+        "core": "नारुतो",
+        "kotlin": "न र त",
+        "cloud": "नारुतो"
+      },
+      "why": "Kotlin keeps only letters and numbers, so combining vowel signs (category M) become spaces and the word breaks up."
+    },
+    {
+      "id": "thai-vowel-signs",
+      "input": "นารูโตะ",
+      "expectedBy": {
+        "core": "นารูโตะ",
+        "kotlin": "นาร โตะ",
+        "cloud": "นารูโตะ"
+      },
+      "why": "Kotlin keeps only letters and numbers, so combining vowel signs (category M) become spaces and the word breaks up."
+    },
+    {
+      "id": "greek-final-sigma",
+      "input": "ΟΔΥΣΣΕΥΣ",
+      "expectedBy": {
+        "core": "οδυσσευσ",
+        "kotlin": "οδυσσευς",
+        "cloud": "οδυσσευσ"
+      },
+      "why": "Rust lowercases one character at a time, so a word-final sigma becomes σ. Kotlin lowercases the whole string and gets ς."
+    }
+  ]
+}

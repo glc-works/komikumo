@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "domain": "mse2-envelope",
+  "about": "Decrypt a fixed MSE2 envelope (\"MSE2\" + salt(16) + nonce(12) + AES-256-GCM ciphertext and tag, key from PBKDF2-HMAC-SHA256 with 120000 rounds). null means decryption must fail.",
+  "source": {
+    "core": "decrypt_sync_payload_mse2 (msync-profile)",
+    "kotlin": "SyncE2eCipher.decrypt (komikumo-android, :sync)"
+  },
+  "keys": "Envelopes were made with Node crypto from made-up passphrases and text, independent of both implementations.",
+  "cases": [
+    {
+      "id": "ascii",
+      "input": {
+        "passphrase": "correct horse battery staple",
+        "envelopeBase64": "TVNFMpzgaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIUIpNokmQAQ5ADzGdeWFf4HG0yxvlHXMIFrEb4lhTlQDLml0WrZblzo"
+      },
+      "expected": "{\"opId\":\"op-1\",\"type\":\"MANGA_FAVORITE\"}"
+    },
+    {
+      "id": "non-ascii-passphrase",
+      "input": {
+        "passphrase": "kunci-rahasia-日本語-🔐",
+        "envelopeBase64": "TVNFMvvG/YLkyp+ckE/G5Bpp60e2dnQpVWkuuAAYvLkedrgIrKU86mekIXM2NkxiDkn+guZFarX//Myw"
+      },
+      "expected": "Halo 世界!"
+    },
+    {
+      "id": "empty-plaintext",
+      "input": {
+        "passphrase": "made-up-passphrase",
+        "envelopeBase64": "TVNFMmDELjlTtT+CYP3EuDIHgMN7Pp2BWAJo3rHWJb975FfvfUNdyIKIYzNiSh1X"
+      },
+      "expected": ""
+    },
+    {
+      "id": "wrong-passphrase",
+      "input": {
+        "passphrase": "wrong passphrase",
+        "envelopeBase64": "TVNFMpzgaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIUIpNokmQAQ5ADzGdeWFf4HG0yxvlHXMIFrEb4lhTlQDLml0WrZblzo"
+      },
+      "expected": null
+    },
+    {
+      "id": "tampered-tag",
+      "input": {
+        "passphrase": "correct horse battery staple",
+        "envelopeBase64": "TVNFMpzgaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIUIpNokmQAQ5ADzGdeWFf4HG0yxvlHXMIFrEb4lhTlQDLml0WrZblzp"
+      },
+      "expected": null
+    },
+    {
+      "id": "tampered-salt",
+      "input": {
+        "passphrase": "correct horse battery staple",
+        "envelopeBase64": "TVNFMp3gaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIUIpNokmQAQ5ADzGdeWFf4HG0yxvlHXMIFrEb4lhTlQDLml0WrZblzo"
+      },
+      "expected": null
+    },
+    {
+      "id": "truncated",
+      "input": {
+        "passphrase": "correct horse battery staple",
+        "envelopeBase64": "TVNFMpzgaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIU="
+      },
+      "expected": null
+    },
+    {
+      "id": "unknown-magic",
+      "input": {
+        "passphrase": "correct horse battery staple",
+        "envelopeBase64": "TVNFOZzgaotgrcwF+ONRfV0neQegeGZq2C0ZDZOQh6665QIov5rYCqWduSmxeIUIpNokmQAQ5ADzGdeWFf4HG0yxvlHXMIFrEb4lhTlQDLml0WrZblzo"
+      },
+      "expected": null
+    }
+  ]
+}

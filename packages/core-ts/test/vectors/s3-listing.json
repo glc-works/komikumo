@@ -1,0 +1,79 @@
+{
+  "format": 1,
+  "domain": "s3-listing",
+  "about": "ListObjectsV2 response to the device folders below prefix. coreKeys is what core itself returns.",
+  "source": {
+    "coreKeys": "parse_s3_list_objects_keys (msync-engine)",
+    "web": "MsyncSyncClient.pullAndMergeS3Peers (komikumo, packages/core-ts)",
+    "kotlin": "S3Storage.parseCommonPrefixes (komikumo-android, :sync)"
+  },
+  "cases": [
+    {
+      "id": "common-prefixes",
+      "input": {
+        "prefix": "MihonSync/devices/",
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>demo-bucket</Name><Prefix>MihonSync/devices/</Prefix><CommonPrefixes><Prefix>MihonSync/devices/device-a/</Prefix></CommonPrefixes><CommonPrefixes><Prefix>MihonSync/devices/device-b/</Prefix></CommonPrefixes></ListBucketResult>"
+      },
+      "coreKeys": [
+        "MihonSync/devices/",
+        "MihonSync/devices/device-a/",
+        "MihonSync/devices/device-b/"
+      ],
+      "expected": [
+        "device-a",
+        "device-b"
+      ]
+    },
+    {
+      "id": "no-devices",
+      "input": {
+        "prefix": "MihonSync/devices/",
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>demo-bucket</Name><Prefix>MihonSync/devices/</Prefix></ListBucketResult>"
+      },
+      "coreKeys": [
+        "MihonSync/devices/"
+      ],
+      "expected": []
+    },
+    {
+      "id": "escaped-ampersand",
+      "input": {
+        "prefix": "MihonSync/devices/",
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>demo-bucket</Name><Prefix>MihonSync/devices/</Prefix><CommonPrefixes><Prefix>MihonSync/devices/tom&amp;ana/</Prefix></CommonPrefixes></ListBucketResult>"
+      },
+      "coreKeys": [
+        "MihonSync/devices/",
+        "MihonSync/devices/tom&ana/"
+      ],
+      "expectedBy": {
+        "web": [
+          "tom&ana"
+        ],
+        "kotlin": [
+          "tom&amp;ana"
+        ]
+      },
+      "why": "Kotlin does not unescape XML entities, so it looks for a folder that does not exist."
+    },
+    {
+      "id": "keys-without-delimiter",
+      "input": {
+        "prefix": "MihonSync/devices/",
+        "xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?><ListBucketResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Name>demo-bucket</Name><Prefix>MihonSync/devices/</Prefix><Contents><Key>MihonSync/devices/device-a/head.json</Key></Contents><Contents><Key>MihonSync/devices/device-b/head.json</Key></Contents></ListBucketResult>"
+      },
+      "coreKeys": [
+        "MihonSync/devices/device-a/head.json",
+        "MihonSync/devices/device-b/head.json",
+        "MihonSync/devices/"
+      ],
+      "expectedBy": {
+        "web": [
+          "device-a",
+          "device-b"
+        ],
+        "kotlin": []
+      },
+      "why": "The web client lists without a delimiter and reads device ids from keys. Kotlin lists with a delimiter and reads only CommonPrefixes, so it never sees this shape from its own request."
+    }
+  ]
+}

@@ -1,0 +1,578 @@
+{
+  "format": 1,
+  "domain": "compaction",
+  "about": "Operation log of one device to the opIds that survive compaction, in output order.",
+  "source": {
+    "core": "compact_operations (msync-engine)",
+    "kotlin": "DeltaCodec.compactOperations (komikumo-android, :sync)"
+  },
+  "cases": [
+    {
+      "id": "latest-progress-wins",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 3
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 9
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "id": "chapters-stay-separate",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 1
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/2",
+            "name": "Chapter 2",
+            "chapterNumber": 2,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 1
+        }
+      ],
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "favorite-then-unfavorite",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "MANGA_FAVORITE",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "favorite": true,
+          "favoriteAtMs": 1000
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "MANGA_FAVORITE",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "favorite": false,
+          "favoriteAtMs": 2000
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "id": "history-delete-replaces-upsert",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "HISTORY_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "readAtMs": 1000,
+          "readDurationMs": 1000
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "HISTORY_DELETE",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          }
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "id": "categories-of-manga",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "MANGA_CATEGORIES",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "categoryNames": [
+            "Reading"
+          ]
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "MANGA_CATEGORIES",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "categoryNames": [
+            "Done"
+          ]
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "id": "category-delete-after-upsert",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "CATEGORY_UPSERT",
+          "categoryName": "Reading",
+          "categoryOrder": 0,
+          "categoryFlags": 0
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "CATEGORY_DELETE",
+          "categoryName": "Reading"
+        }
+      ],
+      "expected": [
+        "b"
+      ]
+    },
+    {
+      "id": "clock-went-backwards",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 2000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 3
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 1000,
+          "type": "CHAPTER_PROGRESS",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "read": false,
+          "bookmark": false,
+          "lastPageRead": 9
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a"
+        ],
+        "kotlin": [
+          "b"
+        ]
+      },
+      "why": "Device clock moved back between two writes. Core keeps the higher timestamp, Kotlin keeps the higher seq."
+    },
+    {
+      "id": "clear-all-drops-older-history",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "HISTORY_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "readAtMs": 1000,
+          "readDurationMs": 1000
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "HISTORY_CLEAR_ALL"
+        },
+        {
+          "opId": "c",
+          "deviceId": "device-a",
+          "seq": 3,
+          "timestamp": 3000,
+          "type": "HISTORY_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "chapter": {
+            "url": "/chapter/2",
+            "name": "Chapter 2",
+            "chapterNumber": 2,
+            "sourceOrder": 0
+          },
+          "readAtMs": 3000,
+          "readDurationMs": 1000
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a",
+          "b",
+          "c"
+        ],
+        "kotlin": [
+          "b",
+          "c"
+        ]
+      },
+      "why": "Kotlin drops history that a later clear already covers. Core keeps it and leaves the clear to win at merge time."
+    },
+    {
+      "id": "manga-history-delete",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "HISTORY_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "mangaMeta": {
+            "title": "Demo"
+          },
+          "chapter": {
+            "url": "/chapter/1",
+            "name": "Chapter 1",
+            "chapterNumber": 1,
+            "sourceOrder": 0
+          },
+          "readAtMs": 1000,
+          "readDurationMs": 1000
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "HISTORY_DELETE",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          }
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a",
+          "b"
+        ],
+        "kotlin": [
+          "b"
+        ]
+      },
+      "why": "Kotlin drops chapter history that a later whole-manga delete covers, core keeps it."
+    },
+    {
+      "id": "category-rename",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "CATEGORY_UPSERT",
+          "categoryName": "Reading",
+          "categoryOrder": 0,
+          "categoryFlags": 0
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "CATEGORY_UPSERT",
+          "categoryName": "Now Reading",
+          "categoryOrder": 0,
+          "categoryFlags": 0,
+          "previousCategoryName": "Reading"
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a",
+          "b"
+        ],
+        "kotlin": [
+          "b"
+        ]
+      },
+      "why": "Kotlin removes the old name on a rename, core keeps both names."
+    },
+    {
+      "id": "category-recreated",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "CATEGORY_DELETE",
+          "categoryName": "Reading"
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "CATEGORY_UPSERT",
+          "categoryName": "Reading",
+          "categoryOrder": 0,
+          "categoryFlags": 0
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "b"
+        ],
+        "kotlin": [
+          "a",
+          "b"
+        ]
+      },
+      "why": "Core uses one key for upsert and delete, so the tombstone goes. Kotlin keeps the older tombstone next to the new category."
+    },
+    {
+      "id": "extension-store",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "EXTENSION_STORE_UPSERT",
+          "extensionStoreUrl": "https://ext.example.com",
+          "extensionStoreName": "Demo"
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "EXTENSION_STORE_DELETE",
+          "extensionStoreUrl": "https://ext.example.com"
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a",
+          "b"
+        ],
+        "kotlin": [
+          "b"
+        ]
+      },
+      "why": "Core passes this operation type through untouched, Kotlin keeps only the latest one."
+    },
+    {
+      "id": "track",
+      "input": [
+        {
+          "opId": "a",
+          "deviceId": "device-a",
+          "seq": 1,
+          "timestamp": 1000,
+          "type": "TRACK_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "trackerId": 1,
+          "track": {
+            "trackerId": 1,
+            "remoteId": 42,
+            "title": "Demo"
+          }
+        },
+        {
+          "opId": "b",
+          "deviceId": "device-a",
+          "seq": 2,
+          "timestamp": 2000,
+          "type": "TRACK_UPSERT",
+          "manga": {
+            "source": 1,
+            "url": "/manga/demo"
+          },
+          "trackerId": 1,
+          "track": {
+            "trackerId": 1,
+            "remoteId": 42,
+            "title": "Demo",
+            "lastChapterRead": 5
+          }
+        }
+      ],
+      "expectedBy": {
+        "core": [
+          "a",
+          "b"
+        ],
+        "kotlin": [
+          "b"
+        ]
+      },
+      "why": "Core passes this operation type through untouched, Kotlin keeps only the latest one."
+    }
+  ]
+}
