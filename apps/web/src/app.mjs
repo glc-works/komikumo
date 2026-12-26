@@ -277,18 +277,14 @@ const usageStats = createUsageStats({
 
 function renderUsageStatsRow() {
   if ($("btn-toggle-usage-stats")) $("btn-toggle-usage-stats").hidden = !usageStats.isAvailable;
-  if ($("account-usage-stats-badge")) {
-    $("account-usage-stats-badge").textContent = loadUsageStatsEnabled() ? "On" : "Off";
-  }
+  $("btn-toggle-usage-stats")?.setAttribute("aria-checked", String(loadUsageStatsEnabled()));
 }
 
 function setIncognitoMode(enabled) {
   state.incognitoMode = Boolean(enabled);
   usageStats.syncNativeTelemetry();
   if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
-  if ($("account-incognito-badge")) {
-    $("account-incognito-badge").textContent = state.incognitoMode ? "On" : "Off";
-  }
+  $("btn-toggle-incognito")?.setAttribute("aria-checked", String(state.incognitoMode));
   try {
     if (state.incognitoMode) {
       window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(true);
@@ -332,6 +328,10 @@ function setAccountSubPane(subPane = "main") {
     sync: { el: $("account-pane-sync"), title: t("accountCloudSync", lang) },
     vault: { el: $("account-pane-vault"), title: t("accountProfiles", lang) },
     backup: { el: $("account-pane-backup"), title: t("accountBackup", lang) },
+    privacy: { el: $("account-pane-privacy"), title: t("accountPrivacy", lang) },
+    appearance: { el: $("account-pane-appearance"), title: t("accountAppearance", lang) },
+    general: { el: $("account-pane-general"), title: t("accountGeneral", lang) },
+    about: { el: $("account-pane-about"), title: t("accountHelpAbout", lang) },
   };
   const target = panes[subPane] ? subPane : "main";
   for (const [key, cfg] of Object.entries(panes)) {
@@ -341,7 +341,10 @@ function setAccountSubPane(subPane = "main") {
   if (titleEl) titleEl.textContent = panes[target].title;
   const backBtn = $("btn-account-back");
   if (backBtn) backBtn.hidden = target === "main";
-  if (target === "sync") {
+  if (target === "main") {
+    const activeTheme = document.querySelector('[data-theme-pick][aria-pressed="true"] .account-row-text');
+    if ($("account-theme-meta")) $("account-theme-meta").textContent = activeTheme?.textContent || "";
+  } else if (target === "sync") {
     void appCtx.sync?.renderDiagnosticsPanel?.();
   } else if (target === "backup") {
     void appCtx.backups?.renderAutoBackupPanel?.();
@@ -684,7 +687,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
-  renderSyncWifiOnlyBadge();
+  renderSyncWifiOnlySwitch();
   usageStats.syncNativeTelemetry();
   usageStats.countView(state.activeView);
 
@@ -1341,7 +1344,7 @@ const {
   startLiveSyncPolling,
   isSyncWifiOnlyEnabled,
   setSyncWifiOnlyEnabled,
-  renderSyncWifiOnlyBadge,
+  renderSyncWifiOnlySwitch,
 } = sync;
 
 const {
@@ -1517,6 +1520,7 @@ function bindEvents() {
   const onPickLanguage = (rawLang) => {
     const meta = getLanguageMeta(rawLang);
     applyLanguage(meta.code);
+    if ($("account-pane-general")?.hidden === false) setAccountSubPane("general");
     showToast(meta.toast);
   };
   $("select-language")?.addEventListener("change", (ev) => {
@@ -1929,7 +1933,6 @@ function bindEvents() {
       showToast(`Export failed: ${err.message}`);
     }
   };
-  $("btn-export-tachibk").addEventListener("click", exportActiveProfileTachibk);
   $("btn-migrate-export").addEventListener("click", exportActiveProfileTachibk);
 
   $("btn-add-manual-work").addEventListener("click", () => {
@@ -2559,15 +2562,14 @@ function bindEvents() {
   });
 
   // Haptic feedback preference toggle
-  const renderHapticsBadge = () => {
-    const badge = $("account-haptics-badge");
-    if (badge) badge.textContent = isHapticsEnabled() ? "On" : "Off";
+  const renderHapticsSwitch = () => {
+    $("btn-toggle-haptics")?.setAttribute("aria-checked", String(isHapticsEnabled()));
   };
-  renderHapticsBadge();
+  renderHapticsSwitch();
   $("btn-toggle-haptics")?.addEventListener("click", () => {
     const next = !isHapticsEnabled();
     setHapticsEnabled(next);
-    renderHapticsBadge();
+    renderHapticsSwitch();
     if (next) triggerHaptic("confirm");
     showToast(next ? "Haptic feedback enabled" : "Haptic feedback muted");
   });
@@ -3165,7 +3167,7 @@ function bindEvents() {
   };
   const answerNormalizeQuestion = (accepted) => {
     setCatalogAutoContributeEnabled(accepted);
-    social.renderCatalogContribBadge();
+    social.renderCatalogContribSwitch();
     if (accepted) social.scheduleLibraryCatalogContribution(3000);
     closeOnboarding();
   };
@@ -3290,6 +3292,7 @@ function bindEvents() {
       if (el?.classList.contains("open")) {
         triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
+        else if (id === "modal-account" && $("account-pane-main")?.hidden) setAccountSubPane("main");
         else if (id === "modal-account") closeAccountSheet();
         else el.classList.remove("open");
         return true;
