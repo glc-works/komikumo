@@ -295,6 +295,8 @@ async function main() {
 
       document.getElementById("btn-topbar-account")?.click();
       const accountOpen = Boolean(document.getElementById("modal-account")?.classList.contains("open"));
+      const accountPage = document.querySelector("#modal-account .modal");
+      const accountFillsScreen = accountPage.offsetWidth === innerWidth && accountPage.offsetHeight === innerHeight;
       // Every Settings sub-page opens from its row, and Android back returns to the main list first.
       const isShown = (id) => document.getElementById(id)?.hidden === false;
       const brokenAccountPages = [...document.querySelectorAll("#account-pane-main [data-account-sub]")]
@@ -313,6 +315,7 @@ async function main() {
         homeVisible,
         navChecks,
         accountOpen,
+        accountFillsScreen,
         brokenAccountPages,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
@@ -342,6 +345,9 @@ async function main() {
     }
     if (!report.accountOpen) {
       throw new Error("Account modal did not open when clicking #btn-topbar-account");
+    }
+    if (!report.accountFillsScreen) {
+      throw new Error("Account & Settings must open as a full page on phones");
     }
     if (report.brokenAccountPages.length) {
       throw new Error(`Account sub-pages failed to open or go back: ${report.brokenAccountPages.join(", ")}`);

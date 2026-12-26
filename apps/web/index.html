@@ -844,14 +844,12 @@
     </button>
   </nav>
 
-  <!-- Account & Sync Sheet (Apple Books-style — replaces cluttered More tab) -->
-  <div class="backdrop backdrop-sheet" id="modal-account" role="dialog" aria-modal="true" aria-labelledby="account-sheet-title">
+  <!-- Account & Settings: a full page above the current view -->
+  <div class="backdrop account-page" id="modal-account" role="dialog" aria-labelledby="account-sheet-title">
     <div class="modal account-modal stack">
-      <div class="sheet-handle" aria-hidden="true"></div>
       <div class="account-header">
-        <button class="btn btn-ghost btn-sm" id="btn-account-back" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span data-i18n="accountTitle">Account</span></button>
+        <button class="btn btn-ghost btn-sm" id="btn-account-back" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span id="account-back-label">Home</span></button>
         <h3 id="account-sheet-title" data-i18n="accountTitle">Account</h3>
-        <button class="icon-close-circle" id="btn-close-account" type="button" aria-label="Close Account">×</button>
       </div>
 
       <!-- Account Pane: Main Overview -->

@@ -339,8 +339,10 @@ function setAccountSubPane(subPane = "main") {
   }
   const titleEl = $("account-sheet-title");
   if (titleEl) titleEl.textContent = panes[target].title;
-  const backBtn = $("btn-account-back");
-  if (backBtn) backBtn.hidden = target === "main";
+  const backLabel = $("account-back-label");
+  if (backLabel) {
+    backLabel.textContent = target === "main" ? getLocalizedViewTitle(state.activeView) : t("accountTitle", lang);
+  }
   if (target === "main") {
     const activeTheme = document.querySelector('[data-theme-pick][aria-pressed="true"] .account-row-text');
     if ($("account-theme-meta")) $("account-theme-meta").textContent = activeTheme?.textContent || "";
@@ -364,6 +366,11 @@ function openAccountSheet(subPane = "main") {
 
 function closeAccountSheet() {
   $("modal-account")?.classList.remove("open");
+}
+
+function goBackInAccount() {
+  if ($("account-pane-main")?.hidden) setAccountSubPane("main");
+  else closeAccountSheet();
 }
 
 function openDownloadsModal() {
@@ -1388,11 +1395,9 @@ function bindEvents() {
   $("btn-topbar-sync")?.addEventListener("click", triggerQuickSync);
   $("btn-topbar-account")?.addEventListener("click", () => openAccountSheet("main"));
   $("btn-open-account-rail")?.addEventListener("click", () => openAccountSheet("main"));
-  $("btn-close-account")?.addEventListener("click", closeAccountSheet);
-  $("btn-account-back")?.addEventListener("click", () => setAccountSubPane("main"));
-  $("modal-account")?.addEventListener("click", (ev) => {
-    if (ev.target === $("modal-account")) closeAccountSheet();
-  });
+  $("btn-account-back")?.addEventListener("click", goBackInAccount);
+  // The desktop rail stays reachable beside the page.
+  document.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", closeAccountSheet));
   document.querySelectorAll("[data-account-sub]").forEach((btn) => {
     btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
@@ -1808,9 +1813,10 @@ function bindEvents() {
   // Global keyboard shortcuts (1-4 tabs, / -> Search, Escape -> close sheets/reader)
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      const accountOnTop = !document.querySelector(".backdrop.open:not(#modal-account)");
+      if (accountOnTop && $("modal-account")?.classList.contains("open")) goBackInAccount();
       $("modal-library-filter")?.classList.remove("open");
       $("modal-work-detail")?.classList.remove("open");
-      $("modal-account")?.classList.remove("open");
       $("modal-downloads")?.classList.remove("open");
       $("modal-pin")?.classList.remove("open");
       $("modal-create-profile")?.classList.remove("open");
@@ -2227,7 +2233,6 @@ function bindEvents() {
 
   // Profile & Stealth PIN events
   $("btn-open-downloads")?.addEventListener("click", () => {
-    closeAccountSheet();
     openDownloadsModal();
   });
   $("btn-close-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.remove("open"));
@@ -2767,7 +2772,6 @@ function bindEvents() {
   const statsModal = $("modal-reading-stats");
   let lastComputedStats = null;
   const openReadingStatsModal = () => {
-    closeAccountSheet();
     const profile = getActiveProfile();
     const works = getLibrary();
     const progress = loadProfileProgress(profile.profileId);
@@ -3018,7 +3022,6 @@ function bindEvents() {
   // Download Queue & floating status bar events
   const dlQueueModal = $("modal-download-queue");
   const openDownloadQueueModal = () => {
-    closeAccountSheet();
     downloads.updateDownloadUi();
     dlQueueModal?.classList.add("open");
   };
@@ -3062,7 +3065,6 @@ function bindEvents() {
     appUpdateBtn.hidden = false;
     appUpdateBtn.addEventListener("click", () => {
       if (pendingUpdateInfo?.hasUpdate && pendingUpdateInfo.downloadUrl) {
-        closeAccountSheet();
         openAppUpdateSheet(pendingUpdateInfo);
         return;
       }
@@ -3237,6 +3239,7 @@ function bindEvents() {
     "modal-work-detail",
     "modal-profile",
     "modal-pin",
+    "modal-create-profile",
     "modal-account",
     "modal-reader-display",
   ];
@@ -3292,8 +3295,7 @@ function bindEvents() {
       if (el?.classList.contains("open")) {
         triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
-        else if (id === "modal-account" && $("account-pane-main")?.hidden) setAccountSubPane("main");
-        else if (id === "modal-account") closeAccountSheet();
+        else if (id === "modal-account") goBackInAccount();
         else el.classList.remove("open");
         return true;
       }
