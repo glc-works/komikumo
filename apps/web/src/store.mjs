@@ -197,10 +197,12 @@ export function clearProfileDataMemoryCache(profileId = null) {
   const pid = String(profileId);
   const libK = libraryKey(pid);
   const progK = progressKey(pid);
+  const sigK = syncOpSigsKey(pid);
   profileDataCache.delete(libK);
   profileDataCache.delete(progK);
+  profileDataCache.delete(sigK);
   hydratedProfiles.delete(pid);
-  for (const k of [libK, progK]) {
+  for (const k of [libK, progK, sigK]) {
     const tm = pendingMirrorTimers.get(k);
     if (tm) clearTimeout(tm);
     pendingMirrorTimers.delete(k);

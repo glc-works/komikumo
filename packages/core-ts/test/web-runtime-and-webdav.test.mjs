@@ -1248,6 +1248,64 @@ test("Wave 3: computeDeltaOpsWithTombstones emits delta tombstones for unfavorit
   assert.equal(unknownRes.requiresCompaction, true);
 });
 
+test("63-bit Mihon/Portable sourceIds survive JSON/WASM round-trip and Source Assistant matching losslessly", async () => {
+  const {
+    quoteLargeSourceIdsInJson,
+    unquoteLargeSourceIdsInJson,
+    normalizeSourceId,
+    computePortableSourceId,
+  } = await import("../src/index.mjs");
+  const { computeDeltaOpsWithTombstones } = await import(
+    "../../../apps/web/src/modules/syncManager.mjs"
+  );
+  const { analyzeMissingLibrarySources } = await import(
+    "../../../apps/web/src/modules/sourceAssistant.mjs"
+  );
+  const crypto = await import("node:crypto");
+
+  const exact63Bit = "2499283573021220255";
+  const rawJsonl = `{"type":"MANGA_FAVORITE","manga":{"source":${exact63Bit},"url":"/manga/abc"},"favorite":true}`;
+  // Prove raw JSON.parse would have rounded this ID
+  assert.notEqual(String(JSON.parse(rawJsonl).manga.source), exact63Bit);
+
+  // Lossless quote -> parse -> unquote preserves every single bit
+  const parsed = JSON.parse(quoteLargeSourceIdsInJson(rawJsonl));
+  assert.equal(parsed.manga.source, exact63Bit);
+  assert.equal(normalizeSourceId(parsed.manga.source), exact63Bit);
+  const wireBack = unquoteLargeSourceIdsInJson(JSON.stringify(parsed));
+  assert.ok(wireBack.includes(`"source":${exact63Bit}`), `Expected unquoted exact 63-bit sourceId, got: ${wireBack}`);
+
+  // computePortableSourceId matches Node crypto SHA-256 & 0x7fffffffffffffffn (same as Android PortableHttpSource)
+  const expectedDigest = crypto.createHash("sha256").update("portable:demo.plugin/en/1").digest();
+  const expectedId = (expectedDigest.readBigUInt64BE(0) & 0x7fffffffffffffffn).toString();
+  assert.equal(computePortableSourceId("Demo.Plugin", "EN"), expectedId);
+
+  // Tombstone delta preserves exact 63-bit sourceId string
+  const res = computeDeltaOpsWithTombstones({
+    ops: [],
+    prevSigs: { [`MANGA_FAVORITE|${exact63Bit}|/manga/abc`]: "old-sig" },
+    buildOpKeyAndSig: () => ["", ""],
+    deviceId: "web-1",
+    nowMs: 1_800_000_000_000,
+  });
+  assert.equal(res.changedOps[0]?.manga?.source, exact63Bit);
+
+  // Source Assistant matches exact 63-bit APK sourceId without false-positive missing-source banner
+  const report = analyzeMissingLibrarySources({
+    works: [
+      {
+        workId: "w-1",
+        canonicalTitle: "Test 63-bit Manga",
+        sourceBindings: [{ sourceId: exact63Bit, url: "/manga/abc" }],
+      },
+    ],
+    installedPlugins: [],
+    installedApkSources: [{ id: exact63Bit, name: "MangaDex" }],
+    providerConfig: {},
+  });
+  assert.equal(report.missingWorks.length, 0);
+});
+
 
 
 

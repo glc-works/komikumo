@@ -262,10 +262,21 @@ export function createCanonicalLibraryController(ctx) {
     const firstBinding = (work.sourceBindings || [])[0] || {};
     const key = firstUnread?.key || `${work.canonicalTitle} — Ch. ${nextCh}`;
     const existing = typeof progressMap[key] === "object" && progressMap[key] ? progressMap[key] : {};
+    const bindingSource =
+      existing.mangaSource ?? existing.manga?.source ?? firstBinding.sourceId ?? "0";
+    const resolvedSource =
+      typeof bindingSource === "string" && /^\d{1,19}$/.test(bindingSource.trim())
+        ? bindingSource.trim()
+        : Number.isFinite(Number(bindingSource)) && Number(bindingSource) >= 0
+          ? String(Math.trunc(Number(bindingSource)))
+          : "0";
+    const resolvedUrl = existing.mangaUrl || existing.manga?.url || firstBinding.url || work.workId;
     progressMap[key] = {
       ...existing,
       workId: work.workId,
-      mangaUrl: existing.mangaUrl || firstBinding.url || work.workId,
+      mangaSource: resolvedSource,
+      mangaUrl: resolvedUrl,
+      manga: existing.manga || { source: resolvedSource, url: resolvedUrl },
       chapterNumber: nextCh,
       chapterName: existing.chapterName || `Ch. ${nextCh}`,
       page: existing.page || 0,

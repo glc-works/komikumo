@@ -391,6 +391,7 @@ export class SourcePluginClient {
           abiVersion: 1,
           isNsfw: false,
           allowedHosts: hosts,
+          ...(parsed.iconUrl ? { iconUrl: parsed.iconUrl } : {}),
         };
         return buildOpenSourceResult({
           format: "rss_feed",
@@ -406,6 +407,7 @@ export class SourcePluginClient {
             feedUrl: cleanUrl,
             title,
             siteUrl: parsed.siteUrl || null,
+            iconUrl: parsed.iconUrl || null,
           },
         });
       }

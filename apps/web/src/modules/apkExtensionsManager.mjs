@@ -206,11 +206,20 @@ export function createApkExtensionsManager(ctx) {
       row.className = "profile-item";
       const badge = ext.isShared ? "Shared App" : "Private";
       const configurableSrc = (ext.sources || []).find((s) => s?.isConfigurable);
+      const catMatch = catalogItems.find((c) => c.pkg === ext.pkgName);
+      const extIconUrl = ext.iconUrl || catMatch?.iconUrl || "";
+      const initial = String(ext.name || "?").trim().charAt(0).toUpperCase() || "?";
+      const iconHtml = extIconUrl
+        ? `<img src="${escapeHtml(extIconUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:7px;object-fit:cover;flex-shrink:0;background:var(--surface-2);" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"><span class="tag-badge" style="display:none;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`
+        : `<span class="tag-badge" style="display:inline-flex;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`;
       row.innerHTML = `
-        <div style="min-width:0; flex:1;">
-          <div style="font-weight:600; font-size:13px;">${escapeHtml(ext.name)} <span class="tag-badge">${escapeHtml(badge)}</span> ${ext.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
-          <div class="muted mono" style="font-size:11.5px;">${escapeHtml(ext.pkgName)} · v${escapeHtml(ext.versionName || "?")} · ${ext.sources?.length || 0} source(s)</div>
-          ${ext.error ? `<div style="color:var(--accent); font-size:11.5px; margin-top:2px;">${escapeHtml(ext.error)}</div>` : ""}
+        <div class="row" style="gap:10px; align-items:center; min-width:0; flex:1;">
+          ${iconHtml}
+          <div style="min-width:0; flex:1;">
+            <div style="font-weight:600; font-size:13px;">${escapeHtml(ext.name)} <span class="tag-badge">${escapeHtml(badge)}</span> ${ext.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
+            <div class="muted mono" style="font-size:11.5px;">${escapeHtml(ext.pkgName)} · v${escapeHtml(ext.versionName || "?")} · ${ext.sources?.length || 0} source(s)</div>
+            ${ext.error ? `<div style="color:var(--accent); font-size:11.5px; margin-top:2px;">${escapeHtml(ext.error)}</div>` : ""}
+          </div>
         </div>
         <div class="row" style="gap:6px; flex-shrink:0;">
           ${configurableSrc ? `<button class="btn btn-sm" type="button" data-apk-prefs="1" title="Source settings">⚙</button>` : ""}
@@ -400,10 +409,17 @@ export function createApkExtensionsManager(ctx) {
       const isInstalled = installedPkgs.has(item.pkg);
       const row = document.createElement("div");
       row.className = "profile-item";
+      const initial = String(item.name || "?").trim().charAt(0).toUpperCase() || "?";
+      const iconHtml = item.iconUrl
+        ? `<img src="${escapeHtml(item.iconUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:7px;object-fit:cover;flex-shrink:0;background:var(--surface-2);" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"><span class="tag-badge" style="display:none;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`
+        : `<span class="tag-badge" style="display:inline-flex;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`;
       row.innerHTML = `
-        <div style="min-width:0; flex:1;">
-          <div style="font-weight:600; font-size:13px;">${escapeHtml(item.name)} <span class="tag-badge">${escapeHtml(String(item.lang || "all").toUpperCase())}</span> ${item.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
-          <div class="muted mono" style="font-size:11.5px;">v${escapeHtml(item.version)} · ${escapeHtml(item.pkg)}</div>
+        <div class="row" style="gap:10px; align-items:center; min-width:0; flex:1;">
+          ${iconHtml}
+          <div style="min-width:0; flex:1;">
+            <div style="font-weight:600; font-size:13px;">${escapeHtml(item.name)} <span class="tag-badge">${escapeHtml(String(item.lang || "all").toUpperCase())}</span> ${item.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
+            <div class="muted mono" style="font-size:11.5px;">v${escapeHtml(item.version)} · ${escapeHtml(item.pkg)}</div>
+          </div>
         </div>
         <button class="btn btn-sm ${isInstalled ? "btn-ghost" : "btn-primary"}" type="button" data-apk-install="1">${isInstalled ? "Reinstall" : "Install"}</button>
       `;

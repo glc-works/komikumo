@@ -3,6 +3,8 @@ import {
   GlcOAuthPkceClient,
   DEFAULT_GLC_OAUTH_CONFIG,
   formatSyncDiagnostics,
+  normalizeSourceId,
+  unquoteLargeSourceIdsInJson,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -195,7 +197,7 @@ export function computeDeltaOpsWithTombstones({
       const rest = key.slice("MANGA_FAVORITE|".length);
       const sep = rest.indexOf("|");
       if (sep > 0) {
-        const source = Number(rest.slice(0, sep)) || 0;
+        const source = normalizeSourceId(rest.slice(0, sep));
         const url = rest.slice(sep + 1);
         if (url) {
           unfavoritedMangaKeys.add(rest);
@@ -246,7 +248,7 @@ export function computeDeltaOpsWithTombstones({
       const firstSep = rest.indexOf("|");
       const lastSep = rest.lastIndexOf("|");
       if (firstSep > 0 && lastSep > firstSep) {
-        const source = Number(rest.slice(0, firstSep)) || 0;
+        const source = normalizeSourceId(rest.slice(0, firstSep));
         const url = rest.slice(firstSep + 1, lastSep);
         const trackerId = Number(rest.slice(lastSep + 1)) || 0;
         if (url && trackerId > 0) {
@@ -279,7 +281,7 @@ export function computeDeltaOpsWithTombstones({
     if (unfavoritedMangaKeys.has(rest)) continue;
     const sep = rest.indexOf("|");
     if (sep > 0) {
-      const source = Number(rest.slice(0, sep)) || 0;
+      const source = normalizeSourceId(rest.slice(0, sep));
       const url = rest.slice(sep + 1);
       if (url) {
         tombstoneOps.push({
@@ -599,7 +601,9 @@ export function createSyncManager(ctx) {
     renderConnectedPeersList(cfg);
     try {
       const bridge = window.__MSYNC_ANDROID_BRIDGE__;
-      if (typeof bridge?.configureBackgroundSync === "function") {
+      const activeProfile = getActiveProfile();
+      const isDefaultProfile = !activeProfile?.profileId || activeProfile.profileId === "default";
+      if (typeof bridge?.configureBackgroundSync === "function" && isDefaultProfile) {
         const enabled = Boolean(cfg?.baseUrl && (cfg?.password || cfg?.username) && (cfg?.backend === "glc" || cfg?.backend === "webdav"));
         const isDeviceToken = String(cfg?.password || "").startsWith("gld_");
         const canRefreshOAuth = Boolean(enabled && cfg?.backend === "glc" && !isDeviceToken && cfg?.glcRefreshToken);
@@ -614,7 +618,7 @@ export function createSyncManager(ctx) {
             enabled,
             baseUrl: enabled ? String(cfg.baseUrl || "") : "",
             authHeader: enabled ? buildWebdavAuthHeader(cfg) : "",
-            devicesPrefix: state.session?.activeSyncDevicesPrefix || "devices",
+            devicesPrefix: "devices",
             localDeviceId: state.deviceId || "",
             lastKnownSyncMs: Number(cfg?.lastSyncedAtMs || lastPullAtMs || 0),
             wifiOnly: isSyncWifiOnlyEnabled(),
@@ -793,6 +797,8 @@ export function createSyncManager(ctx) {
     }
   }
 
+  const tokenRefreshInFlight = new Map();
+
   async function ensureFreshGlcAccessToken(profileId, cfg) {
     const hydrated = adoptRotatedAndroidBackgroundTokens(profileId, cfg);
     // Paired GLC Drive device tokens (gld_...) are long-lived WebDAV credentials and don't expire hourly.
@@ -803,18 +809,32 @@ export function createSyncManager(ctx) {
     if (expiresAt > Date.now() + 60_000 && hydrated.password) {
       return hydrated;
     }
-    const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
-    const rotated = await oauth.refreshTokens({ refreshToken: hydrated.glcRefreshToken });
-    const updated = {
-      ...hydrated,
-      password: rotated.accessToken,
-      glcOidcAccessToken: rotated.accessToken,
-      glcRefreshToken: rotated.refreshToken,
-      glcExpiresAtMs: rotated.expiresAtMs,
-    };
-    saveProfileSyncConfig(profileId, updated);
-    updateGlcOAuthStatusUi(updated);
-    return updated;
+    const existingRefresh = tokenRefreshInFlight.get(profileId);
+    if (existingRefresh) {
+      return existingRefresh;
+    }
+    const refreshPromise = (async () => {
+      const oauth = new GlcOAuthPkceClient({ httpFetch: getRuntimeHttpFetch() });
+      const rotated = await oauth.refreshTokens({ refreshToken: hydrated.glcRefreshToken });
+      const latestStored = loadProfileSyncConfig(profileId) || {};
+      const updated = {
+        ...latestStored,
+        ...hydrated,
+        password: rotated.accessToken,
+        glcOidcAccessToken: rotated.accessToken,
+        glcRefreshToken: rotated.refreshToken,
+        glcExpiresAtMs: rotated.expiresAtMs,
+      };
+      saveProfileSyncConfig(profileId, updated);
+      updateGlcOAuthStatusUi(updated);
+      return updated;
+    })();
+    tokenRefreshInFlight.set(profileId, refreshPromise);
+    try {
+      return await refreshPromise;
+    } finally {
+      tokenRefreshInFlight.delete(profileId);
+    }
   }
 
   async function signOutAndRevokeGlcOAuth() {
@@ -1067,7 +1087,7 @@ export function createSyncManager(ctx) {
     for (const w of works) {
       const primary = (w.sourceBindings || [])[0] || {};
       const mangaRef = {
-        source: Number(primary.sourceId) || 0,
+        source: normalizeSourceId(primary.sourceId),
         url: String(primary.url || `/work/${w.workId}`),
       };
       const mangaMeta = {
@@ -1079,17 +1099,18 @@ export function createSyncManager(ctx) {
         externalIds: w.externalIds || undefined,
         canonicalTags: w.canonicalTags || [],
       };
+      const favTs = Number(w.favoriteAtMs || w.addedAtMs || w.updatedAtMs) || now;
       seq += 1;
       ops.push({
-        opId: `op_${now}_${seq}`,
+        opId: `op_${favTs}_${seq}`,
         deviceId: state.deviceId,
         seq,
-        timestamp: now,
+        timestamp: favTs,
         type: "MANGA_FAVORITE",
         manga: mangaRef,
         mangaMeta,
         favorite: true,
-        favoriteAtMs: now,
+        favoriteAtMs: favTs,
       });
 
       if (Array.isArray(w.categories) && w.categories.length > 0) {
@@ -1098,7 +1119,7 @@ export function createSyncManager(ctx) {
           opId: `op_mcat_${now}_${seq}`,
           deviceId: state.deviceId,
           seq,
-          timestamp: Number(w.categoriesUpdatedTs) || now,
+          timestamp: Number(w.categoriesUpdatedTs) || favTs,
           type: "MANGA_CATEGORIES",
           manga: mangaRef,
           mangaMeta,
@@ -1118,10 +1139,10 @@ export function createSyncManager(ctx) {
       const ts = Number(entry.updatedAt) || Number(entry.readAtMs) || now;
       const mangaRef =
         entry.manga && typeof entry.manga.url === "string"
-          ? { source: Number(entry.manga.source) || 0, url: entry.manga.url }
+          ? { source: normalizeSourceId(entry.manga.source), url: entry.manga.url }
           : entry.mangaUrl
-            ? { source: Number(entry.mangaSource) || 0, url: String(entry.mangaUrl) }
-            : { source: 0, url: `/local/${chapterKey}` };
+            ? { source: normalizeSourceId(entry.mangaSource), url: String(entry.mangaUrl) }
+            : { source: "0", url: `/local/${chapterKey}` };
       const mangaMeta = {
         title: entry.mangaTitle || chapterKey.replace(/\.(cbz|zip)$/i, ""),
         status: 0,
@@ -1273,7 +1294,7 @@ export function createSyncManager(ctx) {
           seq,
           timestamp: ts,
           type: "TRACK_DELETE",
-          manga: { source: Number(tr.manga.source) || 0, url: String(tr.manga.url) },
+          manga: { source: normalizeSourceId(tr.manga.source), url: String(tr.manga.url) },
           trackerId: Number(tr.trackerId),
           remoteId: Number(tr.remoteId) || 0,
         });
@@ -1284,15 +1305,18 @@ export function createSyncManager(ctx) {
           seq,
           timestamp: ts,
           type: "TRACK_UPSERT",
-          manga: { source: Number(tr.manga.source) || 0, url: String(tr.manga.url) },
+          manga: { source: normalizeSourceId(tr.manga.source), url: String(tr.manga.url) },
           trackerId: Number(tr.trackerId),
-          remoteId: Number(tr.remoteId) || 0,
-          trackTitle: String(tr.title || ""),
-          lastChapterRead: Number(tr.lastChapterRead) || 0,
-          totalChapters: Number(tr.totalChapters) || 0,
-          trackStatus: Number(tr.status) || 1,
-          score: Number(tr.score) || 0,
-          remoteUrl: String(tr.remoteUrl || ""),
+          track: {
+            trackerId: Number(tr.trackerId),
+            remoteId: Number(tr.remoteId) || 0,
+            title: String(tr.title || ""),
+            lastChapterRead: Number(tr.lastChapterRead) || 0,
+            totalChapters: Number(tr.totalChapters) || 0,
+            status: Number(tr.status) || 1,
+            score: Number(tr.score) || 0,
+            remoteUrl: String(tr.remoteUrl || ""),
+          },
         });
       }
     }
@@ -1305,7 +1329,9 @@ export function createSyncManager(ctx) {
     const active = getActiveProfile();
     const cfg = readSyncForm();
     const ops = buildSnapshotOpsFromLibrary();
-    const encoded = unwrapEnvelope(state.bridge.encodeSyncOpsGzipBase64(JSON.stringify(ops)));
+    const encoded = unwrapEnvelope(
+      state.bridge.encodeSyncOpsGzipBase64(unquoteLargeSourceIdsInJson(JSON.stringify(ops))),
+    );
     const out = {
       profile: active.profileId,
       backend: cfg.backend,
@@ -1357,8 +1383,7 @@ export function createSyncManager(ctx) {
 
   function getEffectiveSyncConfig(profileId, { silent = false } = {}) {
     if (silent) {
-      const stored = loadProfileSyncConfig(profileId);
-      if (stored?.baseUrl) return stored;
+      return loadProfileSyncConfig(profileId) || {};
     }
     return readSyncForm();
   }
@@ -1577,10 +1602,19 @@ export function createSyncManager(ctx) {
       }
 
       activeCfg.lastSyncedAtMs = Date.now();
-      saveProfileSyncConfig(active.profileId, activeCfg);
+      const latestStoredCfg = loadProfileSyncConfig(active.profileId) || {};
+      const mergedCfg = {
+        ...latestStoredCfg,
+        headSeq: activeCfg.headSeq,
+        snapshotSeq: activeCfg.snapshotSeq,
+        snapshotFile: activeCfg.snapshotFile,
+        opFiles: activeCfg.opFiles,
+        lastSyncedAtMs: activeCfg.lastSyncedAtMs,
+      };
+      saveProfileSyncConfig(active.profileId, mergedCfg);
       saveProfileSyncOpSignatures(active.profileId, nextSigs);
-      await publishProfileInfo(client, active, activeCfg, e2eSecret);
-      setSyncFinishedPhase(active.profileId, activeCfg);
+      await publishProfileInfo(client, active, mergedCfg, e2eSecret);
+      setSyncFinishedPhase(active.profileId, mergedCfg);
       ctx.social?.scheduleLibraryCatalogContribution?.(2500);
       if (!silent) {
         if ($("sync-output")) {
@@ -1870,23 +1904,26 @@ export function createSyncManager(ctx) {
       const removedKeys = new Set();
       for (const mangaState of Object.values(merged.state?.manga || {})) {
         if (mangaState.favorite === false && mangaState.manga) {
-          removedKeys.add(`${mangaState.manga.source}|${mangaState.manga.url}`);
+          removedKeys.add(`${normalizeSourceId(mangaState.manga.source)}|${String(mangaState.manga.url || "")}`);
         }
       }
       const kept = existing.filter((w) => {
         const primary = (w.sourceBindings || [])[0];
         if (!primary) return true;
-        return !removedKeys.has(`${Number(primary.sourceId) || 0}|${String(primary.url || "")}`);
+        return !removedKeys.has(`${normalizeSourceId(primary.sourceId)}|${String(primary.url || "")}`);
       });
       const removedCount = existing.length - kept.length;
 
       const existingById = new Map();
       const existingByBinding = new Map();
-      const nextLibrary = kept.map((w) => ({ ...w }));
+      const nextLibrary = kept.map((w) => ({
+        ...w,
+        sourceBindings: Array.isArray(w.sourceBindings) ? w.sourceBindings.map((b) => ({ ...b })) : [],
+      }));
       for (const w of nextLibrary) {
         existingById.set(w.workId, w);
         for (const b of w.sourceBindings || []) {
-          if (b?.url) existingByBinding.set(`${Number(b.sourceId) || 0}|${String(b.url)}`, w);
+          if (b?.url) existingByBinding.set(`${normalizeSourceId(b.sourceId)}|${String(b.url)}`, w);
         }
       }
 
@@ -1895,15 +1932,36 @@ export function createSyncManager(ctx) {
       const newlyAdded = [];
       for (const mangaState of Object.values(merged.state?.manga || {})) {
         if (!mangaState.favorite || !mangaState.meta?.title || !mangaState.manga) continue;
-        const bindKey = `${Number(mangaState.manga.source) || 0}|${String(mangaState.manga.url || "")}`;
-        const workId = mangaState.meta.workId || `msw_sync_${mangaState.manga.source}_${mangaState.manga.url}`;
+        const normSource = normalizeSourceId(mangaState.manga.source);
+        const normUrl = String(mangaState.manga.url || "");
+        const bindKey = `${normSource}|${normUrl}`;
+        const workId = mangaState.meta.workId || `msw_sync_${normSource}_${normUrl}`;
         const remoteCats = Array.isArray(mangaState.categories)
           ? mangaState.categories.map((c) => String(c).trim()).filter(Boolean)
           : [];
         const remoteCatTs = Number(mangaState.categoriesTs);
+        const remoteFavTs = Number(mangaState.favoriteTs);
         const existingWork = existingById.get(workId) || existingByBinding.get(bindKey);
 
         if (existingWork) {
+          const bindings = Array.isArray(existingWork.sourceBindings) ? existingWork.sourceBindings : [];
+          const hasBinding = bindings.some(
+            (b) => normalizeSourceId(b?.sourceId) === normSource && String(b?.url || "") === normUrl,
+          );
+          if (!hasBinding && normUrl) {
+            const newBinding = { sourceId: normSource, url: normUrl };
+            if (normSource !== "0" && bindings.length > 0 && normalizeSourceId(bindings[0]?.sourceId) === "0") {
+              existingWork.sourceBindings = [newBinding, ...bindings];
+            } else {
+              existingWork.sourceBindings = [...bindings, newBinding];
+            }
+            existingByBinding.set(bindKey, existingWork);
+            libraryUpdated = true;
+          }
+          if (Number.isFinite(remoteFavTs) && remoteFavTs > 0 && !existingWork.favoriteAtMs) {
+            existingWork.favoriteAtMs = remoteFavTs;
+            libraryUpdated = true;
+          }
           if (Number.isFinite(remoteCatTs) && remoteCatTs >= (Number(existingWork.categoriesUpdatedTs) || 0)) {
             const prevCats = Array.isArray(existingWork.categories) ? existingWork.categories : [];
             if (JSON.stringify(prevCats) !== JSON.stringify(remoteCats)) {
@@ -1939,8 +1997,9 @@ export function createSyncManager(ctx) {
           canonicalTags: mangaState.meta.canonicalTags || [],
           categories: remoteCats,
           categoriesUpdatedTs: Number.isFinite(remoteCatTs) && remoteCatTs >= 0 ? remoteCatTs : 0,
+          favoriteAtMs: Number.isFinite(remoteFavTs) && remoteFavTs > 0 ? remoteFavTs : Date.now(),
           externalIds: mangaState.meta.externalIds || {},
-          sourceBindings: [{ sourceId: mangaState.manga.source, url: mangaState.manga.url }],
+          sourceBindings: [{ sourceId: normSource, url: normUrl }],
         };
         existingById.set(workId, newWork);
         existingByBinding.set(bindKey, newWork);
@@ -1952,16 +2011,29 @@ export function createSyncManager(ctx) {
         nextLibrary.unshift(...newlyAdded);
       }
 
-      // Hydrate profile categories from synced Android/peer category state
+      // Hydrate profile categories from synced Android/peer category state & respect CATEGORY_DELETE tombstones
+      const remoteTombstones = merged.state?.tombstones || {};
       const localCats = loadProfileCategories(active.profileId);
       const catMap = new Map(localCats.map((c) => [String(c.name), { ...c }]));
       let categoriesSynced = 0;
+      for (const [tKey, tTsRaw] of Object.entries(remoteTombstones)) {
+        if (!tKey.startsWith("category_deleted|")) continue;
+        const deletedName = tKey.slice("category_deleted|".length).trim();
+        const deletedTs = Number(tTsRaw) || 0;
+        const prev = catMap.get(deletedName);
+        if (prev && (Number(prev.updatedTs) || 0) <= deletedTs) {
+          catMap.delete(deletedName);
+          categoriesSynced += 1;
+        }
+      }
       for (const [catName, rawVal] of Object.entries(merged.state?.categories || {})) {
         const cleanName = String(catName || "").trim();
         if (!cleanName) continue;
         const order = Array.isArray(rawVal) ? Number(rawVal[0]) || 0 : Number(rawVal?.order) || 0;
         const flags = Array.isArray(rawVal) ? Number(rawVal[1]) || 0 : Number(rawVal?.flags) || 0;
         const updatedTs = Array.isArray(rawVal) ? Number(rawVal[2]) || 0 : Number(rawVal?.updatedTs) || 0;
+        const deletedTs = Number(remoteTombstones[`category_deleted|${cleanName}`]) || 0;
+        if (deletedTs > 0 && updatedTs <= deletedTs) continue;
         const prev = catMap.get(cleanName);
         if (!prev || updatedTs >= (Number(prev.updatedTs) || 0)) {
           catMap.set(cleanName, { name: cleanName, order, flags, updatedTs });
@@ -1971,6 +2043,8 @@ export function createSyncManager(ctx) {
       for (const w of nextLibrary) {
         for (const catName of w.categories || []) {
           if (catName && !catMap.has(catName)) {
+            const deletedTs = Number(remoteTombstones[`category_deleted|${catName}`]) || 0;
+            if (deletedTs > 0 && (Number(w.categoriesUpdatedTs) || 0) <= deletedTs) continue;
             catMap.set(catName, { name: catName, order: catMap.size, flags: 0, updatedTs: 0 });
             categoriesSynced += 1;
           }
@@ -2001,10 +2075,10 @@ export function createSyncManager(ctx) {
         if (origIdx < 0 || !ws.movedBinding) continue;
         if (nextLibrary.some((w) => w.workId === ws.newWorkId)) continue;
         const orig = nextLibrary[origIdx];
-        const movedSource = Number(ws.movedBinding.source) || 0;
+        const movedSource = normalizeSourceId(ws.movedBinding.source);
         const movedUrl = String(ws.movedBinding.url || "");
         const remainingBindings = (orig.sourceBindings || []).filter(
-          (b) => !((Number(b.sourceId) || 0) === movedSource && String(b.url || "") === movedUrl),
+          (b) => !(normalizeSourceId(b.sourceId) === movedSource && String(b.url || "") === movedUrl),
         );
         if (remainingBindings.length === (orig.sourceBindings || []).length) continue;
         nextLibrary[origIdx] = { ...orig, sourceBindings: remainingBindings };
@@ -2027,7 +2101,7 @@ export function createSyncManager(ctx) {
       for (const w of nextLibrary) {
         for (const b of w.sourceBindings || []) {
           if (!b?.url) continue;
-          workByBindingKey.set(`${Number(b.sourceId) || 0}|${String(b.url)}`, w);
+          workByBindingKey.set(`${normalizeSourceId(b.sourceId)}|${String(b.url)}`, w);
           if (!workByMangaUrl.has(String(b.url))) workByMangaUrl.set(String(b.url), w);
         }
       }
@@ -2035,7 +2109,7 @@ export function createSyncManager(ctx) {
       for (const mangaState of Object.values(merged.state?.manga || {})) {
         if (mangaState?.manga?.url && mangaState?.meta?.title) {
           metaByBindingKey.set(
-            `${Number(mangaState.manga.source) || 0}|${String(mangaState.manga.url)}`,
+            `${normalizeSourceId(mangaState.manga.source)}|${String(mangaState.manga.url)}`,
             mangaState.meta.title,
           );
         }
@@ -2045,7 +2119,7 @@ export function createSyncManager(ctx) {
       const historyByChapterKey = new Map();
       for (const hist of Object.values(merged.state?.history || {})) {
         if (!hist?.manga?.url || !hist?.chapterUrl) continue;
-        const hk = `${Number(hist.manga.source) || 0}|${String(hist.manga.url)}|${String(hist.chapterUrl)}`;
+        const hk = `${normalizeSourceId(hist.manga.source)}|${String(hist.manga.url)}|${String(hist.chapterUrl)}`;
         historyByChapterKey.set(hk, hist);
       }
 
@@ -2054,11 +2128,33 @@ export function createSyncManager(ctx) {
       let progressMerged = 0;
       let historyMerged = 0;
 
+      // Apply remote HISTORY_CLEAR_ALL / HISTORY_DELETE tombstones to existing local history timestamps
+      const histAllTs = Number(remoteTombstones["history_all|*"]) || 0;
+      for (const [pKey, pEntry] of Object.entries(localProgress)) {
+        if (!pEntry || typeof pEntry !== "object" || !Number(pEntry.readAtMs)) continue;
+        const pSource = normalizeSourceId(pEntry.manga?.source ?? pEntry.mangaSource);
+        const pUrl = String(pEntry.manga?.url ?? pEntry.mangaUrl ?? "");
+        const pChUrl = String(pEntry.chapterUrl ?? "");
+        const mKey = pUrl ? `${pSource}|${pUrl}` : "";
+        const cKey = mKey && pChUrl ? `${mKey}|${pChUrl}` : "";
+        const tombTs = Math.max(
+          histAllTs,
+          mKey ? Number(remoteTombstones[`history_manga|${mKey}`]) || 0 : 0,
+          cKey ? Number(remoteTombstones[`history_chapter|${cKey}`]) || 0 : 0,
+        );
+        if (tombTs > 0 && Number(pEntry.readAtMs) <= tombTs) {
+          const nextEntry = { ...pEntry };
+          delete nextEntry.readAtMs;
+          localProgress[pKey] = nextEntry;
+          historyMerged += 1;
+        }
+      }
+
       for (const chState of Object.values(merged.state?.chapters || {})) {
         const chapterUrl = chState.chapter?.url || "";
         const chapterName = chState.chapter?.name || chapterUrl;
         if (!chapterName) continue;
-        const mSource = Number(chState.manga?.source) || 0;
+        const mSource = normalizeSourceId(chState.manga?.source);
         const mUrl = String(chState.manga?.url || "");
         const bKey = `${mSource}|${mUrl}`;
         const progressKey = mUrl ? `${bKey}|${chapterUrl || chapterName}` : chapterName;
@@ -2088,7 +2184,7 @@ export function createSyncManager(ctx) {
             mangaUrl: mUrl || prev?.mangaUrl || null,
             mangaSource: mSource,
             mangaTitle: matchedTitle || prev?.mangaTitle || null,
-            manga: chState.manga || prev?.manga || null,
+            manga: chState.manga ? { source: mSource, url: mUrl } : prev?.manga || null,
             chapterUrl: chapterUrl || prev?.chapterUrl || null,
             chapterName,
             chapterNumber:
@@ -2108,7 +2204,7 @@ export function createSyncManager(ctx) {
 
       // Hydrate standalone Android HISTORY_UPSERT entries so Home -> History always reflects remote reading history
       for (const [hk, hist] of historyByChapterKey.entries()) {
-        const mSource = Number(hist.manga?.source) || 0;
+        const mSource = normalizeSourceId(hist.manga?.source);
         const mUrl = String(hist.manga?.url || "");
         const bKey = `${mSource}|${mUrl}`;
         const matchedWork = workByBindingKey.get(bKey) || workByMangaUrl.get(mUrl) || null;
@@ -2130,7 +2226,7 @@ export function createSyncManager(ctx) {
             mangaUrl: mUrl,
             mangaSource: mSource,
             mangaTitle: matchedTitle,
-            manga: hist.manga,
+            manga: { source: mSource, url: mUrl },
             chapterUrl: hist.chapterUrl,
             chapterName: decodeURIComponent(fallbackName),
             readAtMs: histReadAt,
@@ -2143,6 +2239,7 @@ export function createSyncManager(ctx) {
             ...prev,
             workId: matchedWork?.workId || prev.workId || null,
             mangaUrl: mUrl || prev.mangaUrl || null,
+            mangaSource: mSource,
             mangaTitle: matchedTitle || prev.mangaTitle || null,
             readAtMs: histReadAt,
             readDurationMs: Math.max(Number(hist.readDurationMs) || 0, Number(prev.readDurationMs) || 0),

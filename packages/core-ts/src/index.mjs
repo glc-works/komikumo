@@ -5,6 +5,10 @@ export {
   DEFAULT_STALE_DEVICE_AGE_MS,
   findStalePeerDevices,
   parseS3ContinuationToken,
+  quoteLargeSourceIdsInJson,
+  unquoteLargeSourceIdsInJson,
+  normalizeSourceId,
+  computePortableSourceId,
 } from "./syncClient.mjs";
 export { SuwayomiProvider, KomgaProvider } from "./providers.mjs";
 export {

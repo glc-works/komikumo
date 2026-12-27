@@ -1,6 +1,7 @@
 import {
   SourcePluginClient,
   matchChaptersForMigration,
+  normalizeSourceId,
 } from "../../../../packages/core-ts/src/index.mjs";
 import {
   loadProfileSyncedExtensionStores,
@@ -61,15 +62,15 @@ export function analyzeMissingLibrarySources({
       if (!b || typeof b !== "object") continue;
       const provider = String(b.provider || "").trim().toLowerCase();
       const pluginId = String(b.pluginId || "").trim();
-      const sourceIdStr = String(b.sourceId ?? "").trim();
-      const sourceIdNum = Number(sourceIdStr);
+      const sourceIdStr = normalizeSourceId(b.sourceId);
+      const hasNumericSourceId = sourceIdStr !== "0";
       const url = String(b.url || "").trim();
 
       if (
         provider === "local" ||
         provider === "local_cbz" ||
         url.startsWith("/local/") ||
-        (url.startsWith("/work/") && (!sourceIdNum || sourceIdNum <= 0) && !pluginId)
+        (url.startsWith("/work/") && !hasNumericSourceId && !pluginId)
       ) {
         continue;
       }
@@ -79,7 +80,7 @@ export function analyzeMissingLibrarySources({
         hasActiveBinding = true;
         break;
       }
-      if (Number.isFinite(sourceIdNum) && sourceIdNum > 0 && apkSourceIds.has(String(Math.trunc(sourceIdNum)))) {
+      if (hasNumericSourceId && apkSourceIds.has(sourceIdStr)) {
         hasActiveBinding = true;
         break;
       }
@@ -89,14 +90,13 @@ export function analyzeMissingLibrarySources({
       }
 
       if (!primaryMissing) {
-        if (Number.isFinite(sourceIdNum) && sourceIdNum > 0) {
-          const cleanSid = String(Math.trunc(sourceIdNum));
+        if (hasNumericSourceId) {
           primaryMissing = {
-            key: `mihon:${cleanSid}`,
+            key: `mihon:${sourceIdStr}`,
             kind: "apk",
-            sourceId: cleanSid,
+            sourceId: sourceIdStr,
             pluginId: "",
-            label: b.sourceName ? `${b.sourceName}` : `Mihon Source #${cleanSid.slice(-6)}`,
+            label: b.sourceName ? `${b.sourceName}` : `Mihon Source #${sourceIdStr.slice(-6)}`,
           };
         } else if (pluginId) {
           primaryMissing = {
