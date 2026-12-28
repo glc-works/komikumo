@@ -438,6 +438,7 @@ export class MsyncSyncClient {
     headSeq,
     e2eOptions = null,
     webProviderConfig = null,
+    installedExtensions = null,
     previousSnapshotFile = null,
     obsoleteOpFiles = [],
     nowMs = Date.now(),
@@ -486,6 +487,9 @@ export class MsyncSyncClient {
       }
     }
 
+    const normalizedInstalledExts = Array.isArray(installedExtensions)
+      ? normalizeSyncInstalledExtensions(installedExtensions)
+      : null;
     const head = {
       schemaVersion: 1,
       deviceId,
@@ -496,6 +500,7 @@ export class MsyncSyncClient {
       opFiles: [],
       updatedAt: nowMs,
       ...(webProviderConfig ? { webProviderConfig } : {}),
+      ...(normalizedInstalledExts !== null ? { installedExtensions: normalizedInstalledExts } : {}),
     };
 
     if (useGlDriveApi) {
@@ -585,6 +590,7 @@ export class MsyncSyncClient {
     existingOpFiles = [],
     e2eOptions = null,
     webProviderConfig = null,
+    installedExtensions = null,
     nowMs = Date.now(),
   }) {
     const startPad = String(startSeq).padStart(8, "0");
@@ -643,6 +649,9 @@ export class MsyncSyncClient {
         count: ops.length,
       },
     ];
+    const normalizedInstalledExts = Array.isArray(installedExtensions)
+      ? normalizeSyncInstalledExtensions(installedExtensions)
+      : null;
     const head = {
       schemaVersion: 1,
       deviceId,
@@ -653,6 +662,7 @@ export class MsyncSyncClient {
       opFiles,
       updatedAt: nowMs,
       ...(webProviderConfig ? { webProviderConfig } : {}),
+      ...(normalizedInstalledExts !== null ? { installedExtensions: normalizedInstalledExts } : {}),
     };
 
     if (useGlDriveApi) {
@@ -992,16 +1002,23 @@ export class MsyncSyncClient {
     let latestWebProviderConfig = null;
 
     for (const { peerId, head, headEtag, notModified } of peerHeadEntries) {
+      const prevKnown = knownPeerHeads?.[peerId];
       const headSeq = Number(head.headSeq) || 0;
       const snapshotSeq = Number(head.snapshotSeq) || 0;
       const updatedAt = Number(head.updatedAt) || 0;
       const deviceName = head.deviceName || peerId;
+      const peerInstalledExts = Array.isArray(head.installedExtensions)
+        ? normalizeSyncInstalledExtensions(head.installedExtensions)
+        : notModified && Array.isArray(prevKnown?.installedExtensions)
+          ? prevKnown.installedExtensions
+          : null;
       peerHeads[peerId] = {
         headSeq,
         snapshotSeq,
         updatedAt,
         deviceName,
         ...(headEtag ? { headEtag } : {}),
+        ...(peerInstalledExts !== null ? { installedExtensions: peerInstalledExts } : {}),
       };
       if (
         head.webProviderConfig &&
@@ -1013,7 +1030,6 @@ export class MsyncSyncClient {
         latestWebProviderConfig = head.webProviderConfig;
       }
 
-      const prevKnown = knownPeerHeads?.[peerId];
       const unchanged = Boolean(
         notModified ||
           (prevKnown &&
@@ -1130,6 +1146,7 @@ export class MsyncSyncClient {
     headSeq,
     e2eOptions = null,
     webProviderConfig = null,
+    installedExtensions = null,
     previousSnapshotFile = null,
     obsoleteOpFiles = [],
     nowMs = Date.now(),
@@ -1148,6 +1165,9 @@ export class MsyncSyncClient {
       throw new Error(`S3 snapshot upload failed: HTTP ${snapRes.status}`);
     }
 
+    const normalizedInstalledExts = Array.isArray(installedExtensions)
+      ? normalizeSyncInstalledExtensions(installedExtensions)
+      : null;
     const head = {
       schemaVersion: 1,
       deviceId,
@@ -1158,6 +1178,7 @@ export class MsyncSyncClient {
       opFiles: [],
       updatedAt: nowMs,
       ...(webProviderConfig ? { webProviderConfig } : {}),
+      ...(normalizedInstalledExts !== null ? { installedExtensions: normalizedInstalledExts } : {}),
     };
     const headJson = JSON.stringify(head);
     const headBytes = new TextEncoder().encode(headJson);
@@ -1222,6 +1243,7 @@ export class MsyncSyncClient {
     existingOpFiles = [],
     e2eOptions = null,
     webProviderConfig = null,
+    installedExtensions = null,
     nowMs = Date.now(),
   }) {
     const startPad = String(startSeq).padStart(8, "0");
@@ -1254,6 +1276,9 @@ export class MsyncSyncClient {
         count: ops.length,
       },
     ];
+    const normalizedInstalledExts = Array.isArray(installedExtensions)
+      ? normalizeSyncInstalledExtensions(installedExtensions)
+      : null;
     const head = {
       schemaVersion: 1,
       deviceId,
@@ -1264,6 +1289,7 @@ export class MsyncSyncClient {
       opFiles,
       updatedAt: nowMs,
       ...(webProviderConfig ? { webProviderConfig } : {}),
+      ...(normalizedInstalledExts !== null ? { installedExtensions: normalizedInstalledExts } : {}),
     };
     const headBytes = new TextEncoder().encode(JSON.stringify(head));
     const headBytesBase64 = uint8ArrayToBase64(headBytes);
@@ -1356,7 +1382,16 @@ export class MsyncSyncClient {
       const snapshotSeq = Number(head.snapshotSeq) || 0;
       const updatedAt = Number(head.updatedAt) || 0;
       const deviceName = head.deviceName || peerId;
-      peerHeads[peerId] = { headSeq, snapshotSeq, updatedAt, deviceName };
+      const peerInstalledExts = Array.isArray(head.installedExtensions)
+        ? normalizeSyncInstalledExtensions(head.installedExtensions)
+        : null;
+      peerHeads[peerId] = {
+        headSeq,
+        snapshotSeq,
+        updatedAt,
+        deviceName,
+        ...(peerInstalledExts !== null ? { installedExtensions: peerInstalledExts } : {}),
+      };
       if (
         head.webProviderConfig &&
         typeof head.webProviderConfig === "object" &&
@@ -1766,6 +1801,31 @@ export function findStalePeerDevices({
     }
   }
   return stale.sort((a, b) => a.updatedAt - b.updatedAt);
+}
+
+/**
+ * Normalizes the optional `installedExtensions` array on Sync v1 `head.json`
+ * so it matches Komikumo Android's `SyncInstalledExtension(pkgName, name, signatures)`.
+ */
+export function normalizeSyncInstalledExtensions(list = []) {
+  if (!Array.isArray(list)) return [];
+  const byPkg = new Map();
+  for (const item of list) {
+    if (!item || typeof item !== "object") continue;
+    const pkgName = String(item.pkgName || item.pkg || "").trim();
+    if (!pkgName) continue;
+    const name = String(item.name || pkgName).trim() || pkgName;
+    const signatures = Array.isArray(item.signatures)
+      ? Array.from(new Set(item.signatures.map((s) => String(s || "").trim()).filter(Boolean))).sort()
+      : [];
+    const existing = byPkg.get(pkgName);
+    if (!existing) {
+      byPkg.set(pkgName, { pkgName, name, signatures });
+    } else if (signatures.length > 0) {
+      existing.signatures = Array.from(new Set([...existing.signatures, ...signatures])).sort();
+    }
+  }
+  return Array.from(byPkg.values()).sort((a, b) => a.pkgName.localeCompare(b.pkgName));
 }
 
 function encodeS3Component(str) {

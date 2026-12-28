@@ -1306,6 +1306,150 @@ test("63-bit Mihon/Portable sourceIds survive JSON/WASM round-trip and Source As
   assert.equal(report.missingWorks.length, 0);
 });
 
+test("cross-device head.json installedExtensions syncs losslessly, preserves privacy, and matches peer extensions", async () => {
+  const { MsyncSyncClient, normalizeSyncInstalledExtensions } = await import("../src/index.mjs");
+  const { buildInstalledExtensionsSyncReport } = await import("../../../apps/web/src/modules/syncManager.mjs");
+  const { computeMissingPeerApkExtensions, matchMissingSourcesInApkCatalogs } = await import(
+    "../../../apps/web/src/modules/sourceAssistant.mjs"
+  );
+
+  // 1. Privacy filter: NSFW extensions stripped when a private/NSFW vault profile exists, kept otherwise
+  const localExts = [
+    { pkgName: "eu.kanade.tachiyomi.extension.en.mangadex", name: "MangaDex", nsfw: false, signatures: ["sigA"] },
+    { pkgName: "eu.kanade.tachiyomi.extension.en.adult", name: "AdultSrc", nsfw: true, signatures: ["sigB"] },
+  ];
+  const publicOnly = buildInstalledExtensionsSyncReport({
+    installed: localExts,
+    profiles: [{ profileId: "default", isDefault: true }],
+  });
+  assert.equal(publicOnly.length, 2);
+
+  const withVault = buildInstalledExtensionsSyncReport({
+    installed: localExts,
+    profiles: [
+      { profileId: "default", isDefault: true },
+      { profileId: "vault_1", isDefault: false, isNsfwVault: true },
+    ],
+  });
+  assert.deepEqual(
+    withVault.map((e) => e.pkgName),
+    ["eu.kanade.tachiyomi.extension.en.mangadex"],
+  );
+
+  // 2. Wire round-trip via WebDAV pushSingleSnapshot + pullAndMergeWebdavPeers (and 304 preservation)
+  const stored = new Map();
+  let headGetCount = 0;
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "PUT") {
+      stored.set(url, init.body);
+      return { ok: true, status: 201, headers: new Headers(), text: async () => "" };
+    }
+    if (method === "PROPFIND") {
+      const xml = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/devices/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/dav/devices/dev-peer/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>`;
+      return { ok: true, status: 207, headers: new Headers(), text: async () => xml };
+    }
+    if (method === "GET" && url.endsWith("/head.json")) {
+      headGetCount += 1;
+      if (headGetCount >= 2 && init.headers?.["If-None-Match"] === '"etag-1"') {
+        return { ok: false, status: 304, headers: new Headers({ ETag: '"etag-1"' }), text: async () => "" };
+      }
+      const body = stored.get(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ ETag: '"etag-1"' }),
+        text: async () => String(body),
+        json: async () => JSON.parse(String(body)),
+      };
+    }
+    if (method === "GET") {
+      const body = stored.get(url);
+      return {
+        ok: Boolean(body),
+        status: body ? 200 : 404,
+        headers: new Headers(),
+        arrayBuffer: async () => (body instanceof Uint8Array ? body.buffer : new Uint8Array(0).buffer),
+      };
+    }
+    return { ok: true, status: 200, headers: new Headers(), text: async () => "" };
+  };
+
+  const mockBridge = {
+    encodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: Buffer.from("[]").toString("base64") }),
+    decodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: [] }),
+    applySyncBatch: (raw) => {
+      const { state } = JSON.parse(raw);
+      return JSON.stringify({ ok: true, data: { state, applied: 0, skippedStale: 0, skippedTombstoned: 0 } });
+    },
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/dav/devices/dev-peer/"] }),
+  };
+
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  const pushedHead = await client.pushSingleSnapshot({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    deviceId: "dev-peer",
+    deviceName: "Komikumo Android",
+    ops: [],
+    headSeq: 1,
+    installedExtensions: withVault,
+  });
+  assert.deepEqual(pushedHead.installedExtensions, normalizeSyncInstalledExtensions(withVault));
+
+  const pulled1 = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    localDeviceId: "dev-exp",
+  });
+  assert.deepEqual(pulled1.peerHeads["dev-peer"].installedExtensions, withVault);
+
+  // Second pull gets 304 Not Modified and must preserve known installedExtensions
+  const pulled2 = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    localDeviceId: "dev-exp",
+    knownPeerHeads: pulled1.peerHeads,
+  });
+  assert.deepEqual(pulled2.peerHeads["dev-peer"].installedExtensions, withVault);
+
+  // 3. Peer extension missing computation + catalog matching
+  const missingPeers = computeMissingPeerApkExtensions({
+    peerInstalledExtensions: [
+      { pkgName: "eu.kanade.tachiyomi.extension.en.mangadex", name: "MangaDex", signatures: ["sigA"] },
+      { pkgName: "eu.kanade.tachiyomi.extension.en.already", name: "Already Installed", signatures: [] },
+    ],
+    installedApkExtensions: [{ pkgName: "eu.kanade.tachiyomi.extension.en.already", name: "Already Installed" }],
+  });
+  assert.deepEqual(
+    missingPeers.map((e) => e.pkgName),
+    ["eu.kanade.tachiyomi.extension.en.mangadex"],
+  );
+
+  const matched = matchMissingSourcesInApkCatalogs(
+    [],
+    [
+      {
+        pkg: "eu.kanade.tachiyomi.extension.en.mangadex",
+        name: "MangaDex",
+        apkUrl: "https://repo.example.org/apk/mangadex.apk",
+        lang: "en",
+        version: "1.4.200",
+        code: 200,
+        sources: [{ id: "2499283573021220255", name: "MangaDex", lang: "en" }],
+      },
+    ],
+    null,
+    missingPeers,
+  );
+  assert.equal(matched.matchedExtensions.length, 1);
+  assert.equal(matched.matchedExtensions[0].pkg, "eu.kanade.tachiyomi.extension.en.mangadex");
+  assert.equal(matched.matchedExtensions[0].fromPeer, true);
+});
+
 
 
 

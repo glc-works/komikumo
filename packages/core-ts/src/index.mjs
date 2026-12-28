@@ -9,6 +9,7 @@ export {
   unquoteLargeSourceIdsInJson,
   normalizeSourceId,
   computePortableSourceId,
+  normalizeSyncInstalledExtensions,
 } from "./syncClient.mjs";
 export { SuwayomiProvider, KomgaProvider } from "./providers.mjs";
 export {

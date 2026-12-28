@@ -845,6 +845,24 @@ export function createApkExtensionsManager(ctx) {
     };
   }
 
+  function getInstalledApkExtensions({ includeNsfw = false } = {}) {
+    if (!isApkExtensionsOptedIn()) return [];
+    const allowNsfw = includeNsfw || activeProfileAllowsNsfw();
+    return installedExtensions
+      .filter((ext) => allowNsfw || !ext.nsfw)
+      .map((ext) => ({
+        pkgName: String(ext.pkgName || "").trim(),
+        name: String(ext.name || ext.pkgName || "").trim(),
+        nsfw: Boolean(ext.nsfw),
+        signatures: Array.isArray(ext.signatures)
+          ? ext.signatures.map((s) => String(s || "").trim()).filter(Boolean)
+          : ext.signatureHash
+            ? [String(ext.signatureHash).trim()]
+            : [],
+      }))
+      .filter((ext) => ext.pkgName);
+  }
+
   return {
     bindEvents,
     refreshInstalled,
@@ -854,6 +872,7 @@ export function createApkExtensionsManager(ctx) {
     fetchApkPages,
     fetchApkImageBlob,
     getInstalledApkSources,
+    getInstalledApkExtensions,
     searchApkSource,
   };
 }

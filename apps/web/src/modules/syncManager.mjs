@@ -4,6 +4,7 @@ import {
   DEFAULT_GLC_OAUTH_CONFIG,
   formatSyncDiagnostics,
   normalizeSourceId,
+  normalizeSyncInstalledExtensions,
   unquoteLargeSourceIdsInJson,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
@@ -35,8 +36,31 @@ import {
   saveCorsRelayConfig,
   saveOnboardingSeen,
 } from "../store.mjs";
-import { GLC_PKCE_SESSION_KEY, escapeHtml, getRuntimeHttpFetch } from "./runtime.mjs";
+import {
+  GLC_PKCE_SESSION_KEY,
+  escapeHtml,
+  getRuntimeHttpFetch,
+  isApkExtensionsOptedIn,
+  isApkExtensionsSupported,
+} from "./runtime.mjs";
 import { triggerHaptic } from "./haptics.mjs";
+
+/**
+ * Mirrors Komikumo Android's InstalledExtensionsReporter.toSyncReport:
+ * because installedExtensions lives on the unencrypted default profile head.json,
+ * strip NSFW extensions whenever any private/hidden/locked/NSFW vault profile exists.
+ */
+export function buildInstalledExtensionsSyncReport({ installed = [], profiles = [] } = {}) {
+  const hasPrivateProfile = (profiles || []).some(
+    (p) =>
+      p &&
+      !p.isDefault &&
+      p.profileId !== "default" &&
+      Boolean(p.isNsfwVault || p.isHidden || p.requiresAuth || p.e2eEncryptedSync || p.pinHash),
+  );
+  const filtered = (installed || []).filter((ext) => !hasPrivateProfile || !ext?.nsfw);
+  return normalizeSyncInstalledExtensions(filtered);
+}
 
 export function isAutoSyncBlockedByNetwork(connection, wifiOnly = false) {
   if (connection?.saveData) return true;
@@ -434,13 +458,34 @@ export function createSyncManager(ctx) {
   }
 
   function updatePersistedPeerHeads(profileId, incoming) {
-    const merged = {
-      ...getPersistedPeerHeads(profileId),
-      ...(incoming && typeof incoming === "object" ? incoming : {}),
-    };
+    const prev = getPersistedPeerHeads(profileId);
+    const merged = { ...prev };
+    if (incoming && typeof incoming === "object") {
+      for (const [peerId, nextHead] of Object.entries(incoming)) {
+        if (!nextHead || typeof nextHead !== "object") continue;
+        const prevHead = prev[peerId];
+        merged[peerId] = {
+          ...nextHead,
+          ...(!Array.isArray(nextHead.installedExtensions) && Array.isArray(prevHead?.installedExtensions)
+            ? { installedExtensions: prevHead.installedExtensions }
+            : {}),
+        };
+      }
+    }
     peerHeadsByProfile.set(profileId, merged);
     saveProfilePeerHeads(profileId, merged);
     return merged;
+  }
+
+  function getPeerInstalledExtensions(profileId = "default") {
+    const heads = getPersistedPeerHeads(profileId);
+    const collected = [];
+    for (const head of Object.values(heads || {})) {
+      if (Array.isArray(head?.installedExtensions)) {
+        collected.push(...head.installedExtensions);
+      }
+    }
+    return normalizeSyncInstalledExtensions(collected);
   }
 
   const SYNC_WIFI_ONLY_KEY = "msync.v1.syncWifiOnly";
@@ -1502,8 +1547,18 @@ export function createSyncManager(ctx) {
       });
       const hasExistingSnapshot = Boolean(activeCfg.snapshotFile && Number(activeCfg.snapshotSeq) > 0);
       const existingOpFiles = Array.isArray(activeCfg.opFiles) ? activeCfg.opFiles : [];
+      const installedExtensions =
+        active.profileId === "default" && isApkExtensionsSupported() && isApkExtensionsOptedIn()
+          ? buildInstalledExtensionsSyncReport({
+              installed: ctx.apkExt?.getInstalledApkExtensions?.({ includeNsfw: true }) || [],
+              profiles: state.profiles || [],
+            })
+          : null;
+      const installedExtensionsJson = installedExtensions !== null ? JSON.stringify(installedExtensions) : "";
+      const extensionsChanged =
+        installedExtensions !== null && installedExtensionsJson !== String(activeCfg.lastInstalledExtsJson || "");
 
-      if (!forceSnapshot && hasExistingSnapshot && changedOps.length === 0 && removedCount === 0) {
+      if (!forceSnapshot && hasExistingSnapshot && changedOps.length === 0 && removedCount === 0 && !extensionsChanged) {
         await publishProfileInfo(client, active, activeCfg, e2eSecret);
         setSyncFinishedPhase(active.profileId, activeCfg);
         if (!silent) showToast("Already up to date (0 changes to upload)");
@@ -1543,6 +1598,7 @@ export function createSyncManager(ctx) {
                 existingOpFiles,
                 e2eOptions,
                 webProviderConfig,
+                installedExtensions,
               })
             : await client.pushDeltaOps({
                 baseUrl: activeCfg.baseUrl,
@@ -1559,6 +1615,7 @@ export function createSyncManager(ctx) {
                 existingOpFiles,
                 e2eOptions,
                 webProviderConfig,
+                installedExtensions,
               });
         activeCfg.headSeq = endSeq;
         activeCfg.opFiles = head.opFiles || [];
@@ -1578,6 +1635,7 @@ export function createSyncManager(ctx) {
                 headSeq: nextSeq,
                 e2eOptions,
                 webProviderConfig,
+                installedExtensions,
                 previousSnapshotFile: activeCfg.snapshotFile || null,
                 obsoleteOpFiles: existingOpFiles,
               })
@@ -1592,6 +1650,7 @@ export function createSyncManager(ctx) {
                 headSeq: nextSeq,
                 e2eOptions,
                 webProviderConfig,
+                installedExtensions,
                 previousSnapshotFile: activeCfg.snapshotFile || null,
                 obsoleteOpFiles: existingOpFiles,
               });
@@ -1610,6 +1669,7 @@ export function createSyncManager(ctx) {
         snapshotFile: activeCfg.snapshotFile,
         opFiles: activeCfg.opFiles,
         lastSyncedAtMs: activeCfg.lastSyncedAtMs,
+        ...(installedExtensions !== null ? { lastInstalledExtsJson: installedExtensionsJson } : {}),
       };
       saveProfileSyncConfig(active.profileId, mergedCfg);
       saveProfileSyncOpSignatures(active.profileId, nextSigs);
@@ -2573,6 +2633,7 @@ export function createSyncManager(ctx) {
     renderSyncWifiOnlyBadge,
     buildDiagnosticsText,
     renderDiagnosticsPanel,
+    getPeerInstalledExtensions,
   };
 }
 
