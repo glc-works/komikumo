@@ -107,4 +107,6 @@ export function createFindProfileModal({ state, $, showToast, onActiveProfileCha
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && found.length > 0) close();
   });
+
+  return { close };
 }

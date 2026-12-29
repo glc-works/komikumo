@@ -357,6 +357,18 @@ async function main() {
       throw new Error(`Horizontal overflow on mobile 390px: scrollWidth=${report.scrollWidth} > innerWidth=${report.innerWidth}`);
     }
 
+    // Android back closes the dialog on top of Settings, not Settings underneath it.
+    const findProfileBack = await cdp.eval(`(() => {
+      const isOpen = (id) => document.getElementById(id).classList.contains("open");
+      document.getElementById("btn-open-find-profile").click();
+      const opened = isOpen("modal-find-profile") && isOpen("modal-account");
+      window.__MSYNC_ANDROID_BACK__();
+      return opened && !isOpen("modal-find-profile") && isOpen("modal-account");
+    })()`);
+    if (!findProfileBack) {
+      throw new Error("Android back did not close the find-profile dialog above Settings");
+    }
+
     // Profile menu: an open profile switches at once, a PIN profile stays shut until its own PIN
     // is entered (two share one here), and an inactive hidden profile is never listed.
     await cdp.eval(`(() => {

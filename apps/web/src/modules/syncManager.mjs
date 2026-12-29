@@ -344,6 +344,7 @@ export function createSyncManager(ctx) {
     renderHome,
     renderStatusFooter,
     mergeWorksIntoPrimary,
+    openAccountSheet,
     upsertWorkWithCanonicalMatch,
   } = ctx;
 
@@ -569,7 +570,7 @@ export function createSyncManager(ctx) {
           }
         });
       } else {
-        $("btn-topbar-account")?.click();
+        openAccountSheet("sync");
       }
     });
   }

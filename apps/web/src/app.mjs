@@ -1255,6 +1255,7 @@ const appCtx = {
   syncFilterSheetControls: () => syncFilterSheetControls(),
   onActiveProfileChanged,
   switchView,
+  openAccountSheet,
   toCanonicalWorkPayload,
   mergeWorksIntoPrimary,
   upsertWorkWithCanonicalMatch,
@@ -2276,7 +2277,7 @@ function bindEvents() {
   });
   $("pin-submit")?.addEventListener("click", submitPinUnlock);
 
-  createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
+  const findProfileModal = createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
 
   $("btn-open-create-profile")?.addEventListener("click", () => {
     $("create-profile-error").hidden = true;
@@ -3254,6 +3255,7 @@ function bindEvents() {
     "modal-profile",
     "modal-pin",
     "modal-create-profile",
+    "modal-find-profile",
     "modal-account",
     "modal-reader-display",
   ];
@@ -3310,6 +3312,7 @@ function bindEvents() {
         triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
         else if (id === "modal-account") goBackInAccount();
+        else if (id === "modal-find-profile") findProfileModal.close();
         else el.classList.remove("open");
         return true;
       }
