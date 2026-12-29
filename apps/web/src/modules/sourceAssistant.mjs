@@ -1,6 +1,7 @@
 import {
   SourcePluginClient,
   matchChaptersForMigration,
+  normalizeSourceId,
 } from "../../../../packages/core-ts/src/index.mjs";
 import {
   loadProfileSyncedExtensionStores,
@@ -61,15 +62,15 @@ export function analyzeMissingLibrarySources({
       if (!b || typeof b !== "object") continue;
       const provider = String(b.provider || "").trim().toLowerCase();
       const pluginId = String(b.pluginId || "").trim();
-      const sourceIdStr = String(b.sourceId ?? "").trim();
-      const sourceIdNum = Number(sourceIdStr);
+      const sourceIdStr = normalizeSourceId(b.sourceId);
+      const hasNumericSourceId = sourceIdStr !== "0";
       const url = String(b.url || "").trim();
 
       if (
         provider === "local" ||
         provider === "local_cbz" ||
         url.startsWith("/local/") ||
-        (url.startsWith("/work/") && (!sourceIdNum || sourceIdNum <= 0) && !pluginId)
+        (url.startsWith("/work/") && !hasNumericSourceId && !pluginId)
       ) {
         continue;
       }
@@ -79,7 +80,7 @@ export function analyzeMissingLibrarySources({
         hasActiveBinding = true;
         break;
       }
-      if (Number.isFinite(sourceIdNum) && sourceIdNum > 0 && apkSourceIds.has(String(Math.trunc(sourceIdNum)))) {
+      if (hasNumericSourceId && apkSourceIds.has(sourceIdStr)) {
         hasActiveBinding = true;
         break;
       }
@@ -89,14 +90,13 @@ export function analyzeMissingLibrarySources({
       }
 
       if (!primaryMissing) {
-        if (Number.isFinite(sourceIdNum) && sourceIdNum > 0) {
-          const cleanSid = String(Math.trunc(sourceIdNum));
+        if (hasNumericSourceId) {
           primaryMissing = {
-            key: `mihon:${cleanSid}`,
+            key: `mihon:${sourceIdStr}`,
             kind: "apk",
-            sourceId: cleanSid,
+            sourceId: sourceIdStr,
             pluginId: "",
-            label: b.sourceName ? `${b.sourceName}` : `Mihon Source #${cleanSid.slice(-6)}`,
+            label: b.sourceName ? `${b.sourceName}` : `Mihon Source #${sourceIdStr.slice(-6)}`,
           };
         } else if (pluginId) {
           primaryMissing = {
@@ -144,12 +144,53 @@ export function analyzeMissingLibrarySources({
 }
 
 /**
- * Pure matcher: given missing numeric Mihon sourceIds and parsed APK repo catalog entries,
- * returns the minimal deduplicated set of APK extensions needed to restore those sources.
+ * Pure helper: computes APK extensions reported in synced peers' `head.json.installedExtensions`
+ * that are not yet installed locally on this device.
  */
-export function matchMissingSourcesInApkCatalogs(missingSourceIds = [], catalogEntries = [], countBySourceId = null) {
+export function computeMissingPeerApkExtensions({
+  peerInstalledExtensions = [],
+  installedApkExtensions = [],
+} = {}) {
+  const localPkgs = new Set();
+  for (const ext of installedApkExtensions || []) {
+    const pkg = String(ext?.pkgName || ext?.pkg || "").trim();
+    if (pkg) localPkgs.add(pkg);
+  }
+  const byPkg = new Map();
+  for (const ext of peerInstalledExtensions || []) {
+    const pkgName = String(ext?.pkgName || ext?.pkg || "").trim();
+    if (!pkgName || localPkgs.has(pkgName)) continue;
+    const name = String(ext?.name || pkgName).trim() || pkgName;
+    const sigs = Array.isArray(ext?.signatures)
+      ? ext.signatures.map((s) => String(s || "").trim()).filter(Boolean)
+      : [];
+    const prev = byPkg.get(pkgName);
+    if (!prev) {
+      byPkg.set(pkgName, { pkgName, name, signatures: Array.from(new Set(sigs)) });
+    } else if (sigs.length > 0) {
+      prev.signatures = Array.from(new Set([...prev.signatures, ...sigs]));
+    }
+  }
+  return Array.from(byPkg.values()).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Pure matcher: given missing numeric Mihon sourceIds, optional missing peer-device APK extensions,
+ * and parsed APK repo catalog entries, returns the minimal deduplicated set of APK extensions needed.
+ */
+export function matchMissingSourcesInApkCatalogs(
+  missingSourceIds = [],
+  catalogEntries = [],
+  countBySourceId = null,
+  missingPeerExtensions = [],
+) {
   const wanted = new Set((missingSourceIds || []).map((id) => String(id).trim()).filter(Boolean));
-  if (wanted.size === 0 || !Array.isArray(catalogEntries) || catalogEntries.length === 0) {
+  const peerByPkg = new Map();
+  for (const p of missingPeerExtensions || []) {
+    const pkg = String(p?.pkgName || p?.pkg || "").trim();
+    if (pkg) peerByPkg.set(pkg, p);
+  }
+  if ((wanted.size === 0 && peerByPkg.size === 0) || !Array.isArray(catalogEntries) || catalogEntries.length === 0) {
     return { matchedExtensions: [], unmatchedSourceIds: Array.from(wanted) };
   }
 
@@ -167,7 +208,8 @@ export function matchMissingSourcesInApkCatalogs(missingSourceIds = [], catalogE
         matchedIds.add(sid);
       }
     }
-    if (hits.length === 0) continue;
+    const peerEntry = peerByPkg.get(item.pkg) || null;
+    if (hits.length === 0 && !peerEntry) continue;
 
     const existing = byPkg.get(item.pkg);
     const affectedWorkCount = hits.reduce(
@@ -177,7 +219,7 @@ export function matchMissingSourcesInApkCatalogs(missingSourceIds = [], catalogE
     if (!existing || (Number(item.code) || 0) > (Number(existing.code) || 0)) {
       byPkg.set(item.pkg, {
         pkg: item.pkg,
-        name: item.name || item.pkg,
+        name: item.name || peerEntry?.name || item.pkg,
         apkUrl: item.apkUrl,
         lang: item.lang || "all",
         version: item.version || "1.0",
@@ -185,7 +227,10 @@ export function matchMissingSourcesInApkCatalogs(missingSourceIds = [], catalogE
         nsfw: Boolean(item.nsfw),
         matchedSources: hits,
         affectedWorkCount,
+        fromPeer: Boolean(peerEntry),
       });
+    } else if (peerEntry) {
+      existing.fromPeer = true;
     }
   }
 
@@ -220,29 +265,71 @@ export function createSourceAssistant(ctx) {
   let scanCancelled = false;
   let isScanning = false;
 
+  const DISMISSED_FP_PREFIX = "msync.v1.sourceAssistantDismissedFp.";
+
+  function readDismissedFingerprint(profileId) {
+    try {
+      return typeof localStorage !== "undefined" ? localStorage.getItem(`${DISMISSED_FP_PREFIX}${profileId}`) || "" : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function writeDismissedFingerprint(profileId, fp) {
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(`${DISMISSED_FP_PREFIX}${profileId}`, String(fp || ""));
+      }
+    } catch {
+      // ignore storage restrictions
+    }
+  }
+
   function computeCurrentAnalysis() {
     const profileId = getActiveProfile().profileId;
     const works = getLibrary();
     const installedPlugins = ctx.plugins?.getInstalledPluginsList?.(profileId) || [];
     const installedApkSources = ctx.apkExt?.getInstalledApkSources?.() || [];
+    const installedApkExtensions = ctx.apkExt?.getInstalledApkExtensions?.({ includeNsfw: true }) || [];
+    const peerInstalledExtensions =
+      isApkExtensionsSupported() && profileId === "default"
+        ? ctx.sync?.getPeerInstalledExtensions?.(profileId) || []
+        : [];
+    const missingPeerExtensions = computeMissingPeerApkExtensions({
+      peerInstalledExtensions,
+      installedApkExtensions,
+    });
     const providerConfig = loadProviderConfig();
     const syncedApkStores = loadProfileSyncedExtensionStores(profileId);
-    lastAnalysis = analyzeMissingLibrarySources({
+    const base = analyzeMissingLibrarySources({
       works,
       installedPlugins,
       installedApkSources,
       providerConfig,
       syncedApkStores,
     });
+    const fpParts = [
+      ...base.groups.map((g) => `${g.key}:${g.count}`),
+      ...missingPeerExtensions.map((p) => `peer:${p.pkgName}`),
+    ];
+    lastAnalysis = {
+      ...base,
+      missingPeerExtensions,
+      fingerprint: fpParts.join("|"),
+    };
     return lastAnalysis;
   }
 
   function renderMissingBanners() {
     const analysis = computeCurrentAnalysis();
+    const profileId = getActiveProfile().profileId;
     const targets = [$("home-source-assistant-banner"), $("library-source-assistant-banner")].filter(Boolean);
     if (!targets.length) return analysis;
 
-    const shouldShow = !dismissedForSession && analysis.missingWorkCount > 0;
+    const peerCount = isApkExtensionsSupported() ? (analysis.missingPeerExtensions?.length || 0) : 0;
+    const hasMissing = analysis.missingWorkCount > 0 || peerCount > 0;
+    const dismissedFp = readDismissedFingerprint(profileId);
+    const shouldShow = !dismissedForSession && hasMissing && (!analysis.fingerprint || dismissedFp !== analysis.fingerprint);
     for (const el of targets) {
       if (!shouldShow) {
         el.hidden = true;
@@ -250,20 +337,26 @@ export function createSourceAssistant(ctx) {
         continue;
       }
       const srcCount = analysis.groups.length;
-      const hasApkPath = isApkExtensionsSupported() && analysis.missingApkSourceIds.length > 0;
-      const hint = hasApkPath
-        ? "Install the same Mihon APK sources in 1 click, or migrate to cross-platform non-APK Portable Plugins."
-        : "Migrate these titles to cross-platform non-APK Portable Plugins while keeping all read progress.";
+      const hasApkPath = isApkExtensionsSupported() && (analysis.missingApkSourceIds.length > 0 || peerCount > 0);
+      const titleText =
+        analysis.missingWorkCount > 0
+          ? `${analysis.missingWorkCount} ${analysis.missingWorkCount === 1 ? "title" : "titles"} from ${srcCount} ${srcCount === 1 ? "source" : "sources"} need setup`
+          : `${peerCount} ${peerCount === 1 ? "extension" : "extensions"} from your other synced devices`;
+      const hint =
+        analysis.missingWorkCount > 0
+          ? hasApkPath
+            ? "Install the same APK extensions in 1 click, or migrate to cross-platform non-APK Portable Plugins."
+            : "Migrate these titles to cross-platform non-APK Portable Plugins while keeping all read progress."
+          : "Install the extensions already active on your other Komikumo devices in 1 click.";
+      const actionLabel = analysis.missingWorkCount > 0 ? "Restore / Migrate" : "Install Extensions";
       el.hidden = false;
       el.innerHTML = `
         <div style="min-width:0; flex:1 1 220px;">
-          <div style="font-weight:700; font-size:13.5px;">
-            ${analysis.missingWorkCount} ${analysis.missingWorkCount === 1 ? "title" : "titles"} from ${srcCount} ${srcCount === 1 ? "source" : "sources"} need setup
-          </div>
+          <div style="font-weight:700; font-size:13.5px;">${escapeHtml(titleText)}</div>
           <div class="muted" style="font-size:12px; margin-top:2px;">${escapeHtml(hint)}</div>
         </div>
         <div class="row" style="gap:6px; flex-shrink:0;">
-          <button class="btn btn-primary btn-sm" type="button" data-sa-open="1">Restore / Migrate</button>
+          <button class="btn btn-primary btn-sm" type="button" data-sa-open="1">${escapeHtml(actionLabel)}</button>
           <button class="btn btn-ghost btn-sm" type="button" data-sa-dismiss="1" aria-label="Dismiss">×</button>
         </div>
       `;
@@ -274,6 +367,9 @@ export function createSourceAssistant(ctx) {
       el.querySelector("[data-sa-dismiss]")?.addEventListener("click", () => {
         triggerHaptic("tick");
         dismissedForSession = true;
+        if (analysis.fingerprint) {
+          writeDismissedFingerprint(profileId, analysis.fingerprint);
+        }
         for (const t of targets) {
           t.hidden = true;
           t.innerHTML = "";
@@ -323,27 +419,37 @@ export function createSourceAssistant(ctx) {
     const listEl = $("sa-apk-matches");
     const installBtn = $("btn-sa-apk-install");
     const scanBtn = $("btn-sa-apk-scan");
+    const peerMissingCount = analysis.missingPeerExtensions?.length || 0;
 
     if (summaryEl) {
+      const parts = [];
+      if (analysis.missingApkSourceIds.length > 0) {
+        parts.push(
+          `<strong>${analysis.missingApkSourceIds.length} source(s)</strong> used by <strong>${analysis.missingWorkCount}</strong> library title(s)`,
+        );
+      }
+      if (peerMissingCount > 0) {
+        parts.push(`<strong>${peerMissingCount} extension(s)</strong> installed on your other synced devices`);
+      }
       summaryEl.innerHTML = `
-        <strong>${analysis.missingApkSourceIds.length} Mihon source(s)</strong> used by <strong>${analysis.missingWorkCount}</strong> library title(s).
+        ${parts.length > 0 ? `${parts.join(" · ")}.` : "No missing APK extensions detected."}
         ${
           syncedStores.length > 0
-            ? `<div class="muted" style="margin-top:3px;">Found ${syncedStores.length} synced extension repo(s) from Mihon Sync.</div>`
-            : `<div class="muted" style="margin-top:3px;">Paste your Tachiyomi/Mihon <code>index.min.json</code> repo URL below to auto-match only the extensions your library uses.</div>`
+            ? `<div class="muted" style="margin-top:3px;">Found ${syncedStores.length} synced extension repo(s).</div>`
+            : `<div class="muted" style="margin-top:3px;">Paste your <code>index.min.json</code> repo URL below to match the extensions used by your library and other devices.</div>`
         }
       `;
     }
     if (scanBtn) {
       scanBtn.textContent = isApkExtensionsOptedIn()
-        ? "Scan Repos & Match My Library"
-        : "Enable APK Host & Match My Library";
+        ? "Scan Repos & Match Extensions"
+        : "Enable APK Host & Match Extensions";
     }
     if (!listEl) return;
     listEl.innerHTML = "";
 
     if (matchedApkCandidates.length === 0) {
-      listEl.innerHTML = `<div class="muted" style="font-size:12.5px; padding:8px 2px;">Tap the button above to scan your synced repos and list only the extensions needed by your library.</div>`;
+      listEl.innerHTML = `<div class="muted" style="font-size:12.5px; padding:8px 2px;">Tap the button above to scan your synced repos and list missing extensions from your library and synced devices.</div>`;
       if (installBtn) installBtn.hidden = true;
       return;
     }
@@ -353,11 +459,15 @@ export function createSourceAssistant(ctx) {
       row.className = "source-assistant-row matched";
       row.style.cursor = "pointer";
       const srcNames = ext.matchedSources.map((s) => s.name).join(", ");
+      const detailText =
+        ext.affectedWorkCount > 0
+          ? `Used by <strong>${ext.affectedWorkCount}</strong> title(s) · ${escapeHtml(srcNames)}`
+          : `Installed on another synced device`;
       row.innerHTML = `
         <input type="checkbox" data-sa-apk-pkg="${escapeHtml(ext.pkg)}" checked />
         <div style="min-width:0; flex:1;">
           <div style="font-weight:600; font-size:13px;">${escapeHtml(ext.name)} <span class="tag-badge">${escapeHtml(String(ext.lang).toUpperCase())}</span> ${ext.nsfw ? `<span class="tag-badge">18+</span>` : ""}</div>
-          <div class="muted" style="font-size:11.5px;">Used by <strong>${ext.affectedWorkCount}</strong> title(s) · ${escapeHtml(srcNames)}</div>
+          <div class="muted" style="font-size:11.5px;">${detailText}</div>
         </div>
         <span class="tag-badge accent">v${escapeHtml(ext.version)}</span>
       `;
@@ -423,7 +533,7 @@ export function createSourceAssistant(ctx) {
       const reposToFetch = activeRepos.length > 0 ? activeRepos : Array.from(repoUrls);
       if (reposToFetch.length === 0) {
         setProgress(null);
-        showToast("Paste a Tachiyomi/Mihon index.min.json repo URL first.");
+        showToast("Paste an index.min.json repo URL first.");
         return;
       }
 
@@ -452,19 +562,20 @@ export function createSourceAssistant(ctx) {
         analysis.missingApkSourceIds,
         allCatalogItems,
         countBySourceId,
+        analysis.missingPeerExtensions || [],
       );
       matchedApkCandidates = matchedExtensions;
       setProgress(null);
       renderApkPane();
       if (matchedExtensions.length > 0) {
         triggerHaptic("confirm");
-        showToast(`Matched ${matchedExtensions.length} extension(s) for your library`);
+        showToast(`Matched ${matchedExtensions.length} extension(s) ready to install`);
       } else {
         triggerHaptic("reject");
         showToast(
           unmatchedSourceIds.length > 0
             ? "No matching APK extensions found in those repos — try Migrating to Non-APK."
-            : "All library sources are already installed!",
+            : "All extensions are already installed!",
         );
       }
     } catch (err) {

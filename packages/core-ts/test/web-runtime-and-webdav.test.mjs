@@ -20,8 +20,12 @@ import {
   base64ToBytes,
   bindingKey,
   bytesToBase64,
+  createRelayAwareHttpFetch,
   escapeHtml,
+  getAndroidBridge,
+  getAndroidDistributionFlavor,
   guessImageMime,
+  isAndroidBiometricAvailable,
   naturalCompare,
   sanitizeSafeImageUrl,
   shouldGuideToAddSource,
@@ -350,7 +354,7 @@ test("formatSyncDiagnostics renders Mihon-compatible plain-text diagnostics", as
     incognitoMode: true,
     peers: ["mihon-pixel8"],
   });
-  assert.match(text, /MSync Diagnostics/);
+  assert.match(text, /Komikumo Diagnostics/);
   assert.match(text, /0\.9\.0 \(android\/full\)/);
   assert.match(text, /Backend: GLC_DRIVE/);
   assert.match(text, /Local headSeq: 42/);
@@ -913,6 +917,540 @@ test("extractClipboardSourceUrl extracts clean HTTPS, OPDS, WebDAV, and deep-lin
   assert.equal(extractClipboardSourceUrl("not a url at all"), "");
   assert.equal(extractClipboardSourceUrl(""), "");
 });
+
+test("Android bridge helpers resolve __MSYNC_ANDROID_BRIDGE__ cleanly without ReferenceError", () => {
+  const prevWin = globalThis.window;
+  try {
+    globalThis.window = {};
+    assert.equal(getAndroidBridge(), null);
+    assert.equal(isAndroidBiometricAvailable(), false);
+    assert.equal(getAndroidDistributionFlavor(), "");
+
+    globalThis.window = {
+      __MSYNC_ANDROID_BRIDGE__: {
+        isBiometricAvailable: () => true,
+        getDistributionFlavor: () => "full",
+      },
+    };
+    assert.ok(getAndroidBridge());
+    assert.equal(isAndroidBiometricAvailable(), true);
+    assert.equal(getAndroidDistributionFlavor(), "full");
+  } finally {
+    if (prevWin === undefined) delete globalThis.window;
+    else globalThis.window = prevWin;
+  }
+});
+
+test("createRelayAwareHttpFetch never routes first-party komikumo.com calls through a third-party relay", async () => {
+  const seenUrls = [];
+  const baseFetch = async (url) => {
+    seenUrls.push(String(url));
+    return new Response("ok", { status: 200 });
+  };
+  const relayFetch = createRelayAwareHttpFetch({
+    baseFetch,
+    relayConfig: {
+      enabled: true,
+      url: "https://relay.example.dev/proxy",
+    },
+  });
+  await relayFetch("https://api.komikumo.com/v1/works");
+  await relayFetch("https://komikumo.com/obtainium.json");
+  await relayFetch("https://thirdparty.example/manga");
+
+  assert.equal(seenUrls[0], "https://api.komikumo.com/v1/works");
+  assert.equal(seenUrls[1], "https://komikumo.com/obtainium.json");
+  assert.ok(seenUrls[2].startsWith("https://relay.example.dev/proxy/?url="));
+});
+
+test("MsyncSyncClient retries transient WebDAV PROPFIND 503/429 responses cleanly", async () => {
+  let attempts = 0;
+  const mockFetch = async (_url, init) => {
+    if (init?.method === "PROPFIND") {
+      attempts++;
+      if (attempts === 1) return new Response("unavailable", { status: 503 });
+      if (attempts === 2) return new Response("slow down", { status: 429 });
+      return new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/apps/mihon-sync/devices/</d:href></d:response></d:multistatus>`,
+        { status: 207 },
+      );
+    }
+    return new Response("", { status: 404 });
+  };
+  const mockBridge = {
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/apps/mihon-sync/devices/"] }),
+  };
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  client.propfindRetryDelaysMs = [0, 0];
+  const res = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic dGVzdDp0ZXN0",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+  assert.equal(attempts, 3);
+  assert.deepEqual(res.peersSynced, []);
+});
+
+test("MsyncSyncClient uses native GL Drive App REST API for pull/push and falls back to WebDAV on 404", async () => {
+  const seen = [];
+  const stored = new Map();
+  const mockFetch = async (url, init = {}) => {
+    const method = init.method || "GET";
+    const parsed = new URL(String(url));
+    const qPath = parsed.searchParams.get("path") || "";
+    seen.push(`${method} ${parsed.pathname}${qPath ? `?path=${qPath}` : ""}`);
+    assert.equal(init.headers?.Authorization, "Bearer gld_rest_tok");
+    if (method === "PUT" && parsed.pathname === "/api/drive/app/v1/file") {
+      stored.set(qPath, init.body);
+      return new Response(JSON.stringify({ ok: true, path: qPath }), { status: 200 });
+    }
+    if (method === "GET" && parsed.pathname === "/api/drive/app/v1/list") {
+      return new Response(
+        JSON.stringify({ exists: true, path: qPath, directories: ["web-1", "android-peer"], files: [] }),
+        { status: 200 },
+      );
+    }
+    if (method === "GET" && parsed.pathname === "/api/drive/app/v1/file") {
+      if (qPath === "devices/android-peer/head.json") {
+        return new Response(
+          JSON.stringify({
+            schemaVersion: 1,
+            deviceId: "android-peer",
+            deviceName: "Pixel 9",
+            headSeq: 1,
+            snapshotSeq: 1,
+            snapshotFile: "snapshot-00000001.jsonl.gz",
+            opFiles: [],
+            updatedAt: 1000,
+          }),
+          { status: 200 },
+        );
+      }
+      if (qPath === "devices/android-peer/snapshot-00000001.jsonl.gz") {
+        const snap = stored.get("devices/web-1/snapshot-00000001.jsonl.gz");
+        return new Response(snap, { status: 200 });
+      }
+      return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+    }
+    return new Response("unexpected", { status: 500 });
+  };
+
+  const mockBridge = {
+    encodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: Buffer.from("[]").toString("base64") }),
+    decodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: [] }),
+    applySyncBatch: (raw) => {
+      const { state } = JSON.parse(raw);
+      return JSON.stringify({ ok: true, data: { state, applied: 0, skippedStale: 0, skippedTombstoned: 0 } });
+    },
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: [] }),
+  };
+
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  client.propfindRetryDelaysMs = [0];
+
+  await client.pushSingleSnapshot({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic ignored",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    deviceId: "web-1",
+    deviceName: "Komikumo Web",
+    ops: [],
+    headSeq: 1,
+  });
+
+  const pulled = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic ignored",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+
+  assert.equal(pulled.peersSynced.length, 1);
+  assert.equal(pulled.peersSynced[0].deviceId, "android-peer");
+  assert.ok(seen.includes("PUT /api/drive/app/v1/file?path=devices/web-1/head.json"));
+  assert.ok(seen.includes("GET /api/drive/app/v1/list?path=devices"));
+  assert.ok(!seen.some((s) => s.startsWith("PROPFIND")));
+
+  const fallbackSeen = [];
+  const fallbackClient = new MsyncSyncClient({
+    bridge: { parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/apps/mihon-sync/devices/"] }) },
+    httpFetch: async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      fallbackSeen.push(`${init.method || "GET"} ${parsed.pathname}`);
+      if (parsed.pathname === "/api/drive/app/v1/list") {
+        return new Response("not found", { status: 404 });
+      }
+      return new Response(
+        `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/apps/mihon-sync/devices/</d:href></d:response></d:multistatus>`,
+        { status: 207 },
+      );
+    },
+  });
+  fallbackClient.propfindRetryDelaysMs = [0];
+  const fbRes = await fallbackClient.pullAndMergeWebdavPeers({
+    baseUrl: "https://drive.glcode.id/apps/mihon-sync",
+    authHeader: "Basic dGVzdDp0ZXN0",
+    glDriveApiUrl: "https://panel.glcode.id/api/drive/app/v1",
+    glDriveBearerToken: "gld_rest_tok",
+    devicesPrefix: "devices",
+    localDeviceId: "web-1",
+  });
+  assert.deepEqual(fbRes.peersSynced, []);
+  assert.deepEqual(fallbackSeen, ["GET /api/drive/app/v1/list", "PROPFIND /apps/mihon-sync/devices/"]);
+});
+
+test("Wave 1A: js_sandbox verifies real SHA-256 and blocks computed constructor escapes", async () => {
+  const { SourcePluginClient } = await import("../src/sourcePluginClient.mjs");
+  const { validateJsSandboxBundle } = await import("../src/openFormats.mjs");
+  const crypto = await import("node:crypto");
+
+  const validBundle = {
+    kind: "js_sandbox",
+    baseUrl: "https://example.org",
+    manifest: {
+      pluginId: "demo-js",
+      name: "Demo JS",
+      allowedHosts: ["example.org"],
+    },
+    script: "function buildRequest(ctx) { return { url: ctx.baseUrl }; }",
+  };
+  const raw = JSON.stringify(validBundle);
+  const realHash = crypto.createHash("sha256").update(raw, "utf8").digest("hex");
+
+  const client = new SourcePluginClient({ bridge: {}, httpFetch: async () => new Response("") });
+  const verified = client.verifyPluginBundleJson(raw, realHash);
+  assert.equal(verified.sha256Hex, realHash);
+
+  assert.throws(
+    () => client.verifyPluginBundleJson(raw, "0".repeat(64)),
+    /SHA-256 mismatch/i,
+  );
+
+  assert.throws(
+    () =>
+      validateJsSandboxBundle({
+        ...validBundle,
+        script: 'function buildRequest() { return ""["con"+"structor"]; }',
+      }),
+    /disallowed dynamic property access/i,
+  );
+
+  assert.throws(
+    () =>
+      validateJsSandboxBundle({
+        ...validBundle,
+        script: "function buildRequest() { return String.fromCharCode(97); }",
+      }),
+    /disallowed dynamic property access/i,
+  );
+});
+
+test("Wave 1A: decodeNativeFetchResponse preserves Headers and decodes text lazily", async () => {
+  const { decodeNativeFetchResponse } = await import("../../../apps/web/src/modules/runtime.mjs");
+  const payloadBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const res = decodeNativeFetchResponse({
+    status: 429,
+    contentType: "image/png",
+    bodyBase64: Buffer.from(payloadBytes).toString("base64"),
+    headers: { "retry-after": "15", etag: '"abc123"' },
+  });
+  assert.equal(res.status, 429);
+  assert.equal(res.ok, false);
+  assert.equal(res.headers.get("retry-after"), "15");
+  assert.equal(res.headers.get("etag"), '"abc123"');
+  assert.equal(res.headers.get("content-type"), "image/png");
+  const buf = new Uint8Array(await res.arrayBuffer());
+  assert.deepEqual([...buf], [...payloadBytes]);
+});
+
+test("Wave 1A: saveProfileSyncOpSignatures survives localStorage QuotaExceededError cleanly", async () => {
+  const store = await import("../../../apps/web/src/store.mjs");
+  const origLocalStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: () => {
+      const err = new Error("QuotaExceededError");
+      err.name = "QuotaExceededError";
+      throw err;
+    },
+    removeItem: (k) => mem.delete(k),
+  };
+  try {
+    store.clearProfileDataMemoryCache("quota-sigs");
+    assert.doesNotThrow(() => {
+      store.saveProfileSyncOpSignatures("quota-sigs", {
+        "MANGA_FAVORITE|1|/a": "v2:12345678abcdef01:42",
+      });
+    });
+    const loaded = store.loadProfileSyncOpSignatures("quota-sigs");
+    assert.equal(loaded["MANGA_FAVORITE|1|/a"], "v2:12345678abcdef01:42");
+  } finally {
+    globalThis.localStorage = origLocalStorage;
+  }
+});
+
+test("Wave 3: computeDeltaOpsWithTombstones emits delta tombstones for unfavorite, category, repo, and tracker removals", async () => {
+  const { computeDeltaOpsWithTombstones } = await import("../../../apps/web/src/modules/syncManager.mjs");
+  const buildOpKeyAndSig = (op) => {
+    if (op.type === "MANGA_FAVORITE") {
+      return { key: `MANGA_FAVORITE|${op.manga.source}|${op.manga.url}`, sig: JSON.stringify(op) };
+    }
+    if (op.type === "CATEGORY_UPSERT") {
+      return { key: `CATEGORY_UPSERT|${op.categoryName}`, sig: JSON.stringify(op) };
+    }
+    return { key: `${op.type}|${op.opId}`, sig: JSON.stringify(op) };
+  };
+
+  const keptFav = { type: "MANGA_FAVORITE", manga: { source: 1, url: "/m/keep" }, favorite: true };
+  const prevSigs = {
+    "MANGA_FAVORITE|1|/m/keep": JSON.stringify(keptFav),
+    "MANGA_FAVORITE|2|/m/unfav": "old-sig-unfav",
+    "MANGA_CATEGORIES|2|/m/unfav": "old-sig-cats-unfav",
+    "MANGA_CATEGORIES|1|/m/keep": "old-sig-cats-cleared",
+    "CATEGORY_UPSERT|Action": "old-sig-cat",
+    "PORTABLE_REPO_UPSERT|https://repo.example/index.json": "old-sig-repo",
+    "TRACK_UPSERT|1|/m/keep|2": "old-sig-track",
+  };
+
+  const res = computeDeltaOpsWithTombstones({
+    ops: [keptFav],
+    prevSigs,
+    buildOpKeyAndSig,
+    deviceId: "web-dev-1",
+    nowMs: 1_800_000_000_000,
+  });
+
+  assert.equal(res.requiresCompaction, false);
+  assert.equal(res.removedCount, 6);
+  const byType = new Map(res.changedOps.map((op) => [op.type, op]));
+  assert.equal(byType.get("MANGA_FAVORITE")?.favorite, false);
+  assert.equal(byType.get("MANGA_FAVORITE")?.manga?.url, "/m/unfav");
+  assert.deepEqual(byType.get("MANGA_CATEGORIES")?.categoryNames, []);
+  assert.equal(byType.get("MANGA_CATEGORIES")?.manga?.url, "/m/keep");
+  assert.equal(byType.get("CATEGORY_DELETE")?.categoryName, "Action");
+  assert.equal(byType.get("PORTABLE_REPO_DELETE")?.portableRepoUrl, "https://repo.example/index.json");
+  assert.equal(byType.get("TRACK_DELETE")?.trackerId, 2);
+
+  // Unknown removed keys fall back safely to full compaction
+  const unknownRes = computeDeltaOpsWithTombstones({
+    ops: [keptFav],
+    prevSigs: { ...prevSigs, "HISTORY_UPSERT|1|/m/keep|/ch/1": "old-hist" },
+    buildOpKeyAndSig,
+    deviceId: "web-dev-1",
+    nowMs: 1_800_000_000_000,
+  });
+  assert.equal(unknownRes.requiresCompaction, true);
+});
+
+test("63-bit Mihon/Portable sourceIds survive JSON/WASM round-trip and Source Assistant matching losslessly", async () => {
+  const {
+    quoteLargeSourceIdsInJson,
+    unquoteLargeSourceIdsInJson,
+    normalizeSourceId,
+    computePortableSourceId,
+  } = await import("../src/index.mjs");
+  const { computeDeltaOpsWithTombstones } = await import(
+    "../../../apps/web/src/modules/syncManager.mjs"
+  );
+  const { analyzeMissingLibrarySources } = await import(
+    "../../../apps/web/src/modules/sourceAssistant.mjs"
+  );
+  const crypto = await import("node:crypto");
+
+  const exact63Bit = "2499283573021220255";
+  const rawJsonl = `{"type":"MANGA_FAVORITE","manga":{"source":${exact63Bit},"url":"/manga/abc"},"favorite":true}`;
+  // Prove raw JSON.parse would have rounded this ID
+  assert.notEqual(String(JSON.parse(rawJsonl).manga.source), exact63Bit);
+
+  // Lossless quote -> parse -> unquote preserves every single bit
+  const parsed = JSON.parse(quoteLargeSourceIdsInJson(rawJsonl));
+  assert.equal(parsed.manga.source, exact63Bit);
+  assert.equal(normalizeSourceId(parsed.manga.source), exact63Bit);
+  const wireBack = unquoteLargeSourceIdsInJson(JSON.stringify(parsed));
+  assert.ok(wireBack.includes(`"source":${exact63Bit}`), `Expected unquoted exact 63-bit sourceId, got: ${wireBack}`);
+
+  // computePortableSourceId matches Node crypto SHA-256 & 0x7fffffffffffffffn (same as Android PortableHttpSource)
+  const expectedDigest = crypto.createHash("sha256").update("portable:demo.plugin/en/1").digest();
+  const expectedId = (expectedDigest.readBigUInt64BE(0) & 0x7fffffffffffffffn).toString();
+  assert.equal(computePortableSourceId("Demo.Plugin", "EN"), expectedId);
+
+  // Tombstone delta preserves exact 63-bit sourceId string
+  const res = computeDeltaOpsWithTombstones({
+    ops: [],
+    prevSigs: { [`MANGA_FAVORITE|${exact63Bit}|/manga/abc`]: "old-sig" },
+    buildOpKeyAndSig: () => ["", ""],
+    deviceId: "web-1",
+    nowMs: 1_800_000_000_000,
+  });
+  assert.equal(res.changedOps[0]?.manga?.source, exact63Bit);
+
+  // Source Assistant matches exact 63-bit APK sourceId without false-positive missing-source banner
+  const report = analyzeMissingLibrarySources({
+    works: [
+      {
+        workId: "w-1",
+        canonicalTitle: "Test 63-bit Manga",
+        sourceBindings: [{ sourceId: exact63Bit, url: "/manga/abc" }],
+      },
+    ],
+    installedPlugins: [],
+    installedApkSources: [{ id: exact63Bit, name: "MangaDex" }],
+    providerConfig: {},
+  });
+  assert.equal(report.missingWorks.length, 0);
+});
+
+test("cross-device head.json installedExtensions syncs losslessly, preserves privacy, and matches peer extensions", async () => {
+  const { MsyncSyncClient, normalizeSyncInstalledExtensions } = await import("../src/index.mjs");
+  const { buildInstalledExtensionsSyncReport } = await import("../../../apps/web/src/modules/syncManager.mjs");
+  const { computeMissingPeerApkExtensions, matchMissingSourcesInApkCatalogs } = await import(
+    "../../../apps/web/src/modules/sourceAssistant.mjs"
+  );
+
+  // 1. Privacy filter: NSFW extensions stripped when a private/NSFW vault profile exists, kept otherwise
+  const localExts = [
+    { pkgName: "eu.kanade.tachiyomi.extension.en.mangadex", name: "MangaDex", nsfw: false, signatures: ["sigA"] },
+    { pkgName: "eu.kanade.tachiyomi.extension.en.adult", name: "AdultSrc", nsfw: true, signatures: ["sigB"] },
+  ];
+  const publicOnly = buildInstalledExtensionsSyncReport({
+    installed: localExts,
+    profiles: [{ profileId: "default", isDefault: true }],
+  });
+  assert.equal(publicOnly.length, 2);
+
+  const withVault = buildInstalledExtensionsSyncReport({
+    installed: localExts,
+    profiles: [
+      { profileId: "default", isDefault: true },
+      { profileId: "vault_1", isDefault: false, isNsfwVault: true },
+    ],
+  });
+  assert.deepEqual(
+    withVault.map((e) => e.pkgName),
+    ["eu.kanade.tachiyomi.extension.en.mangadex"],
+  );
+
+  // 2. Wire round-trip via WebDAV pushSingleSnapshot + pullAndMergeWebdavPeers (and 304 preservation)
+  const stored = new Map();
+  let headGetCount = 0;
+  const mockFetch = async (url, init = {}) => {
+    const method = (init.method || "GET").toUpperCase();
+    if (method === "PUT") {
+      stored.set(url, init.body);
+      return { ok: true, status: 201, headers: new Headers(), text: async () => "" };
+    }
+    if (method === "PROPFIND") {
+      const xml = `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>/dav/devices/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response><d:response><d:href>/dav/devices/dev-peer/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>`;
+      return { ok: true, status: 207, headers: new Headers(), text: async () => xml };
+    }
+    if (method === "GET" && url.endsWith("/head.json")) {
+      headGetCount += 1;
+      if (headGetCount >= 2 && init.headers?.["If-None-Match"] === '"etag-1"') {
+        return { ok: false, status: 304, headers: new Headers({ ETag: '"etag-1"' }), text: async () => "" };
+      }
+      const body = stored.get(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ ETag: '"etag-1"' }),
+        text: async () => String(body),
+        json: async () => JSON.parse(String(body)),
+      };
+    }
+    if (method === "GET") {
+      const body = stored.get(url);
+      return {
+        ok: Boolean(body),
+        status: body ? 200 : 404,
+        headers: new Headers(),
+        arrayBuffer: async () => (body instanceof Uint8Array ? body.buffer : new Uint8Array(0).buffer),
+      };
+    }
+    return { ok: true, status: 200, headers: new Headers(), text: async () => "" };
+  };
+
+  const mockBridge = {
+    encodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: Buffer.from("[]").toString("base64") }),
+    decodeSyncOpsGzipBase64: () => JSON.stringify({ ok: true, data: [] }),
+    applySyncBatch: (raw) => {
+      const { state } = JSON.parse(raw);
+      return JSON.stringify({ ok: true, data: { state, applied: 0, skippedStale: 0, skippedTombstoned: 0 } });
+    },
+    parseWebdavHrefs: () => JSON.stringify({ ok: true, data: ["/dav/devices/dev-peer/"] }),
+  };
+
+  const client = new MsyncSyncClient({ bridge: mockBridge, httpFetch: mockFetch });
+  const pushedHead = await client.pushSingleSnapshot({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    deviceId: "dev-peer",
+    deviceName: "Komikumo Android",
+    ops: [],
+    headSeq: 1,
+    installedExtensions: withVault,
+  });
+  assert.deepEqual(pushedHead.installedExtensions, normalizeSyncInstalledExtensions(withVault));
+
+  const pulled1 = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    localDeviceId: "dev-exp",
+  });
+  assert.deepEqual(pulled1.peerHeads["dev-peer"].installedExtensions, withVault);
+
+  // Second pull gets 304 Not Modified and must preserve known installedExtensions
+  const pulled2 = await client.pullAndMergeWebdavPeers({
+    baseUrl: "https://dav.example.org/dav",
+    authHeader: "Basic test",
+    devicesPrefix: "devices",
+    localDeviceId: "dev-exp",
+    knownPeerHeads: pulled1.peerHeads,
+  });
+  assert.deepEqual(pulled2.peerHeads["dev-peer"].installedExtensions, withVault);
+
+  // 3. Peer extension missing computation + catalog matching
+  const missingPeers = computeMissingPeerApkExtensions({
+    peerInstalledExtensions: [
+      { pkgName: "eu.kanade.tachiyomi.extension.en.mangadex", name: "MangaDex", signatures: ["sigA"] },
+      { pkgName: "eu.kanade.tachiyomi.extension.en.already", name: "Already Installed", signatures: [] },
+    ],
+    installedApkExtensions: [{ pkgName: "eu.kanade.tachiyomi.extension.en.already", name: "Already Installed" }],
+  });
+  assert.deepEqual(
+    missingPeers.map((e) => e.pkgName),
+    ["eu.kanade.tachiyomi.extension.en.mangadex"],
+  );
+
+  const matched = matchMissingSourcesInApkCatalogs(
+    [],
+    [
+      {
+        pkg: "eu.kanade.tachiyomi.extension.en.mangadex",
+        name: "MangaDex",
+        apkUrl: "https://repo.example.org/apk/mangadex.apk",
+        lang: "en",
+        version: "1.4.200",
+        code: 200,
+        sources: [{ id: "2499283573021220255", name: "MangaDex", lang: "en" }],
+      },
+    ],
+    null,
+    missingPeers,
+  );
+  assert.equal(matched.matchedExtensions.length, 1);
+  assert.equal(matched.matchedExtensions[0].pkg, "eu.kanade.tachiyomi.extension.en.mangadex");
+  assert.equal(matched.matchedExtensions[0].fromPeer, true);
+});
+
+
 
 
 

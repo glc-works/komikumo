@@ -263,8 +263,18 @@ async function main() {
     const report = await cdp.eval(`(() => {
       const onboardModal = document.getElementById("modal-onboarding");
       const modalWasOpen = Boolean(onboardModal?.classList.contains("open"));
+      const choiceKey = "msync.v1.catalogContribConsent";
+      const normalizeQuestion = { before: localStorage.getItem(choiceKey) };
       if (modalWasOpen) {
         document.getElementById("btn-onboard-skip")?.click();
+        // Leaving the welcome step must ask about normalization before anything else happens.
+        const step = document.getElementById("onboard-step-normalize");
+        normalizeQuestion.asked = Boolean(onboardModal.classList.contains("open") && step && !step.hidden);
+        normalizeQuestion.pending = localStorage.getItem(choiceKey);
+        document.getElementById("btn-normalize-no")?.click();
+        normalizeQuestion.after = localStorage.getItem(choiceKey);
+        normalizeQuestion.closed = !onboardModal.classList.contains("open");
+        normalizeQuestion.checked = document.getElementById("btn-toggle-catalog-contrib")?.getAttribute("aria-checked");
       }
       // Fresh empty profiles guide straight to Browse ("Add Your First Source") after onboarding.
       const browseGuided = Boolean(document.getElementById("view-browse")?.classList.contains("active"));
@@ -284,20 +294,48 @@ async function main() {
       );
 
       document.getElementById("btn-topbar-account")?.click();
+      document.querySelector("#topbar-profile-menu [data-profile-menu-settings]")?.click();
       const accountOpen = Boolean(document.getElementById("modal-account")?.classList.contains("open"));
+      const accountPage = document.querySelector("#modal-account .modal");
+      const accountFillsScreen = accountPage.offsetWidth === innerWidth && accountPage.offsetHeight === innerHeight;
+      // Every Settings sub-page opens from its row, and Android back returns to the main list first.
+      const isShown = (id) => document.getElementById(id)?.hidden === false;
+      const brokenAccountPages = [...document.querySelectorAll("#account-pane-main [data-account-sub]")]
+        .map((row) => row.dataset.accountSub)
+        .filter((sub) => {
+          document.querySelector(\`[data-account-sub="\${sub}"]\`).click();
+          const opened = isShown(\`account-pane-\${sub}\`) && !isShown("account-pane-main");
+          window.__MSYNC_ANDROID_BACK__();
+          return !opened || !isShown("account-pane-main");
+        });
 
       const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
       return {
         modalWasOpen,
+        normalizeQuestion,
         homeVisible,
         navChecks,
         accountOpen,
+        accountFillsScreen,
+        brokenAccountPages,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
         overflow,
       };
     })()`);
 
+    const nq = report.normalizeQuestion;
+    if (
+      !report.modalWasOpen ||
+      nq.before !== null ||
+      !nq.asked ||
+      nq.pending !== null ||
+      nq.after !== "no" ||
+      !nq.closed ||
+      nq.checked !== "false"
+    ) {
+      throw new Error(`First-run normalization question failed: ${JSON.stringify(report)}`);
+    }
     if (!report.homeVisible) {
       throw new Error(`Home screen stayed empty/hidden after boot: ${JSON.stringify(report)}`);
     }
@@ -307,10 +345,95 @@ async function main() {
       }
     }
     if (!report.accountOpen) {
-      throw new Error("Account modal did not open when clicking #btn-topbar-account");
+      throw new Error("Settings did not open from the profile menu under #btn-topbar-account");
+    }
+    if (!report.accountFillsScreen) {
+      throw new Error("Account & Settings must open as a full page on phones");
+    }
+    if (report.brokenAccountPages.length) {
+      throw new Error(`Account sub-pages failed to open or go back: ${report.brokenAccountPages.join(", ")}`);
     }
     if (report.overflow) {
       throw new Error(`Horizontal overflow on mobile 390px: scrollWidth=${report.scrollWidth} > innerWidth=${report.innerWidth}`);
+    }
+
+    // Android back closes the dialog on top of Settings, not Settings underneath it.
+    const findProfileBack = await cdp.eval(`(() => {
+      const isOpen = (id) => document.getElementById(id).classList.contains("open");
+      document.getElementById("btn-open-find-profile").click();
+      const opened = isOpen("modal-find-profile") && isOpen("modal-account");
+      window.__MSYNC_ANDROID_BACK__();
+      return opened && !isOpen("modal-find-profile") && isOpen("modal-account");
+    })()`);
+    if (!findProfileBack) {
+      throw new Error("Android back did not close the find-profile dialog above Settings");
+    }
+
+    // Profile menu: an open profile switches at once, a PIN profile stays shut until its own PIN
+    // is entered (two share one here), and an inactive hidden profile is never listed.
+    await cdp.eval(`(() => {
+      const $ = (id) => document.getElementById(id);
+      window.__MSYNC_ANDROID_BACK__(); // leaves Settings
+      for (const [name, pin, hidden] of [["Smoke Open", "", false], ["Smoke A", "2580", false], ["Smoke B", "2580", false], ["Smoke Hidden", "9911", true]]) {
+        $("btn-open-create-profile").click();
+        $("new-prof-name").value = name;
+        $("new-prof-pin").value = pin;
+        $("new-prof-hidden").checked = hidden;
+        $("btn-submit-create-profile").click();
+      }
+    })()`);
+    const profileMenu = await cdp.eval(`(() => {
+      const $ = (id) => document.getElementById(id);
+      const menu = $("topbar-profile-menu");
+      const items = () => [...menu.querySelectorAll('[role="menuitemradio"]')];
+      const nameOf = (el) => el?.querySelector(".profile-menu-name").textContent;
+      const active = () => $("active-profile-name").textContent;
+      const open = () => { if (menu.hidden) $("btn-topbar-account").click(); };
+      const pick = (name) => { open(); items().find((el) => nameOf(el) === name).click(); };
+      const enter = (pin) => {
+        for (const d of pin) document.querySelector('#pin-grid [data-digit="' + d + '"]').click();
+        $("pin-submit").click();
+      };
+      const out = {};
+      open();
+      out.listed = items().map(nameOf).join();
+      const box = menu.getBoundingClientRect();
+      out.onScreen = box.height > 100 && box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+      out.backClosed = window.__MSYNC_ANDROID_BACK__() && menu.hidden;
+      pick("Smoke Open");
+      out.openSwitch = active();
+      pick("Smoke B");
+      out.askedPin = $("modal-pin").classList.contains("open");
+      out.beforePin = active();
+      enter("1111");
+      out.wrongPin = active();
+      enter("2580");
+      out.rightPin = active();
+      open();
+      menu.querySelector("[data-profile-menu-pin]").click();
+      enter("9911");
+      out.hiddenByPin = active();
+      open();
+      out.hiddenListed = items().map(nameOf).join();
+      pick("Main");
+      out.backToMain = active();
+      return out;
+    })()`);
+    const expectedMenu = {
+      listed: "Main,Smoke Open,Smoke A,Smoke B",
+      onScreen: true,
+      backClosed: true,
+      openSwitch: "Smoke Open",
+      askedPin: true,
+      beforePin: "Smoke Open",
+      wrongPin: "Smoke Open",
+      rightPin: "Smoke B",
+      hiddenByPin: "Smoke Hidden",
+      hiddenListed: "Smoke Hidden,Main,Smoke Open,Smoke A,Smoke B",
+      backToMain: "Main",
+    };
+    if (JSON.stringify(profileMenu) !== JSON.stringify(expectedMenu)) {
+      throw new Error(`Profile menu failed: ${JSON.stringify(profileMenu)}`);
     }
 
     // Seed a work with a broken cover URL + Android extension binding to guard against
@@ -397,6 +520,48 @@ async function main() {
       throw new Error(`Horizontal overflow with Work Detail open: ${JSON.stringify(detailCheck)}`);
     }
 
+    // Verify the title options menu is fully reachable (its last item was once clipped by the hero)
+    // and that Escape or a press outside closes only the menu, not the sheet.
+    const menuCheck = await cdp.eval(`(() => {
+      const sheet = document.getElementById("modal-work-detail");
+      const btn = document.getElementById("btn-detail-more");
+      const menu = document.getElementById("detail-dropdown");
+      const snap = () => ({
+        menuOpen: !menu.hidden,
+        expanded: btn.getAttribute("aria-expanded"),
+        sheetOpen: sheet.classList.contains("open"),
+      });
+      // Titles merged from several sources show this extra item, which makes the menu its tallest.
+      document.getElementById("btn-detail-split").hidden = false;
+      btn.click();
+      const opened = snap();
+      const blocked = [...menu.querySelectorAll('[role="menuitem"]')]
+        .filter((item) => !item.hidden)
+        .filter((item) => {
+          const r = item.getBoundingClientRect();
+          return [r.top + 3, r.bottom - 3].some(
+            (y) => !item.contains(document.elementFromPoint(r.left + r.width / 2, y)),
+          );
+        })
+        .map((item) => item.id);
+      document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      const afterEscape = snap();
+      btn.click();
+      document.getElementById("detail-title").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      const afterOutside = snap();
+      return { opened, blocked, afterEscape, afterOutside };
+    })()`);
+    const menuClosedSheetOpen = (s) => !s.menuOpen && s.expanded === "false" && s.sheetOpen;
+    if (
+      !menuCheck.opened.menuOpen ||
+      menuCheck.opened.expanded !== "true" ||
+      menuCheck.blocked.length ||
+      !menuClosedSheetOpen(menuCheck.afterEscape) ||
+      !menuClosedSheetOpen(menuCheck.afterOutside)
+    ) {
+      throw new Error(`Title options menu check failed: ${JSON.stringify(menuCheck)}`);
+    }
+
     // Verify Search view layout geometry (guards against flex-column flex-basis void,
     // misaligned search/clear icons, and bogus localhost Suwayomi hints).
     const searchCheck = await cdp.eval(`(() => {
@@ -455,6 +620,9 @@ async function main() {
       localStorage.removeItem("msync.v1.profile.default.library");
       localStorage.removeItem("msync.v1.profile.default.progress");
       localStorage.setItem("msync.v1.onboardingSeen", "1");
+      // Looks like an install from before the normalization question existed, with the feature on.
+      localStorage.removeItem("msync.v1.catalogContribConsent");
+      localStorage.setItem("msync.v1.catalogAutoContribute", "true");
       const db = await new Promise((res, rej) => {
         const req = indexedDB.open("msync-offline-cbz-v1", 3);
         req.onsuccess = () => res(req.result);
@@ -473,6 +641,29 @@ async function main() {
       15_000,
       "WASM engine ready after OAuth redirect",
     );
+    const upgradeCheck = await waitFor(
+      () =>
+        cdp.eval(`(() => {
+          const modal = document.getElementById("modal-onboarding");
+          if (!modal?.classList.contains("open")) return null;
+          const result = {
+            onlyQuestion:
+              document.getElementById("onboard-step-welcome").hidden &&
+              !document.getElementById("onboard-step-normalize").hidden,
+            before: localStorage.getItem("msync.v1.catalogContribConsent"),
+          };
+          // A no also keeps the made-up library below away from the live catalog.
+          document.getElementById("btn-normalize-no").click();
+          result.after = localStorage.getItem("msync.v1.catalogContribConsent");
+          result.closed = !modal.classList.contains("open");
+          return result;
+        })()`),
+      10_000,
+      "normalization question for an existing install",
+    );
+    if (!upgradeCheck.onlyQuestion || upgradeCheck.before !== null || upgradeCheck.after !== "no" || !upgradeCheck.closed) {
+      throw new Error(`Existing install must be asked before anything is sent: ${JSON.stringify(upgradeCheck)}`);
+    }
     // After expired PKCE state clears, loading skeleton must not stay stuck
     const oauthRecover = await waitFor(
       () =>

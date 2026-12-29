@@ -1,5 +1,16 @@
 export { ProfileSessionController } from "./profileSession.mjs";
-export { MsyncSyncClient, mergePortableReposAndStores } from "./syncClient.mjs";
+export {
+  MsyncSyncClient,
+  mergePortableReposAndStores,
+  DEFAULT_STALE_DEVICE_AGE_MS,
+  findStalePeerDevices,
+  parseS3ContinuationToken,
+  quoteLargeSourceIdsInJson,
+  unquoteLargeSourceIdsInJson,
+  normalizeSourceId,
+  computePortableSourceId,
+  normalizeSyncInstalledExtensions,
+} from "./syncClient.mjs";
 export { SuwayomiProvider, KomgaProvider } from "./providers.mjs";
 export {
   SourcePluginClient,

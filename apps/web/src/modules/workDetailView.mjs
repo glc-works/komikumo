@@ -67,7 +67,6 @@ export function createWorkDetailView(ctx) {
     }
     if ($("detail-work-id")) $("detail-work-id").textContent = `Work ID: ${work.workId}`;
     if ($("detail-tech-wrap")) $("detail-tech-wrap").hidden = true;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
 
     const profileId = getActiveProfile().profileId;
     const rawProgress = peekProfileProgress(profileId);

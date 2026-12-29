@@ -111,8 +111,12 @@ function progressKey(profileId) {
   return `msync.v1.profile.${profileId}.progress`;
 }
 
+function syncOpSigsKey(profileId) {
+  return `msync.v1.profile.${profileId}.syncOpSigs`;
+}
+
 /**
- * Hydrates a profile's `library` and `progress` from IndexedDB into the synchronous
+ * Hydrates a profile's `library`, `progress`, and `syncOpSigs` from IndexedDB into the synchronous
  * write-through cache, transparently migrating any legacy `localStorage` data on first run.
  */
 export async function hydrateProfileDataFromIdb(profileId, { force = false } = {}) {
@@ -122,10 +126,12 @@ export async function hydrateProfileDataFromIdb(profileId, { force = false } = {
   }
   const libK = libraryKey(pid);
   const progK = progressKey(pid);
+  const sigsK = syncOpSigsKey(pid);
   try {
-    const [idbLib, idbProg] = await Promise.all([
+    const [idbLib, idbProg, idbSigs] = await Promise.all([
       getProfileDataRecord(libK).catch(() => null),
       getProfileDataRecord(progK).catch(() => null),
+      getProfileDataRecord(sigsK).catch(() => null),
     ]);
 
     if (idbLib && Array.isArray(idbLib.value) && idbLib.value.length > 0) {
@@ -156,6 +162,21 @@ export async function hydrateProfileDataFromIdb(profileId, { force = false } = {
       }
     }
 
+    const idbSigsValid = idbSigs && idbSigs.value && typeof idbSigs.value === "object" && !Array.isArray(idbSigs.value);
+    if (idbSigsValid && Object.keys(idbSigs.value).length > 0) {
+      profileDataCache.set(sigsK, idbSigs.value);
+    } else {
+      const legacySigs = readJson(sigsK, null);
+      if (legacySigs && typeof legacySigs === "object" && !Array.isArray(legacySigs)) {
+        profileDataCache.set(sigsK, legacySigs);
+        if (Object.keys(legacySigs).length > 0) {
+          void putProfileDataRecord(sigsK, legacySigs).catch(() => {});
+        }
+      } else if (idbSigsValid) {
+        profileDataCache.set(sigsK, idbSigs.value);
+      }
+    }
+
     hydratedProfiles.add(pid);
     return true;
   } catch {
@@ -176,10 +197,12 @@ export function clearProfileDataMemoryCache(profileId = null) {
   const pid = String(profileId);
   const libK = libraryKey(pid);
   const progK = progressKey(pid);
+  const sigK = syncOpSigsKey(pid);
   profileDataCache.delete(libK);
   profileDataCache.delete(progK);
+  profileDataCache.delete(sigK);
   hydratedProfiles.delete(pid);
-  for (const k of [libK, progK]) {
+  for (const k of [libK, progK, sigK]) {
     const tm = pendingMirrorTimers.get(k);
     if (tm) clearTimeout(tm);
     pendingMirrorTimers.delete(k);
@@ -292,7 +315,19 @@ export function saveProfileReaderPrefs(profileId, prefs) {
   writeJson(`msync.v1.profile.${profileId}.readerPrefs`, prefs);
 }
 
-export function loadProfileSyncConfig(profileId) {
+const SYNC_CONNECTION_FIELDS = [
+  "backend",
+  "baseUrl",
+  "username",
+  "password",
+  "s3Region",
+  "s3Bucket",
+  "glcAppApiUrl",
+  "scopedPath",
+  "glcAccountEmail",
+];
+
+function readProfileSyncConfig(profileId) {
   return readJson(`msync.v1.profile.${profileId}.syncConfig`, {
     backend: "webdav",
     baseUrl: "",
@@ -303,6 +338,28 @@ export function loadProfileSyncConfig(profileId) {
     e2eSaltHex: "00112233445566778899aabbccddeeff",
     headSeq: 0,
   });
+}
+
+/**
+ * A profile with `linkedToMain` always syncs through Main's current connection, so signing Main out or
+ * in again applies to it too. Main's GL ID sign-in tokens are left out: only storage access is shared.
+ */
+export function loadProfileSyncConfig(profileId) {
+  const cfg = readProfileSyncConfig(profileId);
+  if (!cfg.linkedToMain || profileId === "default") return cfg;
+  const main = readProfileSyncConfig("default");
+  const linked = { ...cfg };
+  for (const field of SYNC_CONNECTION_FIELDS) {
+    if (main[field] === undefined) delete linked[field];
+    else linked[field] = main[field];
+  }
+  if (cfg.baseUrl !== main.baseUrl || cfg.username !== main.username) {
+    // Uploaded files recorded for another account don't exist on this one.
+    delete linked.snapshotFile;
+    delete linked.snapshotSeq;
+    delete linked.opFiles;
+  }
+  return linked;
 }
 
 export function saveProfileSyncConfig(profileId, cfg) {
@@ -322,15 +379,22 @@ export function saveProfilePeerHeads(profileId, heads) {
 }
 
 export function loadProfileSyncOpSignatures(profileId) {
-  const val = readJson(`msync.v1.profile.${profileId}.syncOpSigs`, {});
-  return val && typeof val === "object" && !Array.isArray(val) ? val : {};
+  const key = syncOpSigsKey(profileId);
+  if (profileDataCache.has(key)) {
+    const cached = profileDataCache.get(key);
+    return cached && typeof cached === "object" && !Array.isArray(cached) ? { ...cached } : {};
+  }
+  const val = readJson(key, {});
+  const safe = val && typeof val === "object" && !Array.isArray(val) ? val : {};
+  profileDataCache.set(key, safe);
+  return { ...safe };
 }
 
 export function saveProfileSyncOpSignatures(profileId, sigs) {
-  writeJson(
-    `msync.v1.profile.${profileId}.syncOpSigs`,
-    sigs && typeof sigs === "object" && !Array.isArray(sigs) ? sigs : {},
-  );
+  const key = syncOpSigsKey(profileId);
+  const safe = sigs && typeof sigs === "object" && !Array.isArray(sigs) ? { ...sigs } : {};
+  profileDataCache.set(key, safe);
+  scheduleLargePersist(key, safe, Object.keys(safe).length);
 }
 
 export function loadProviderConfig() {
@@ -557,6 +621,25 @@ export function saveGridColumns(cols) {
     localStorage.setItem(GRID_COLUMNS_KEY, String(Math.trunc(n)));
   } else {
     localStorage.removeItem(GRID_COLUMNS_KEY);
+  }
+}
+
+const USAGE_STATS_KEY = "msync.v1.usageStats";
+let usageStatsOffUntilReload = false;
+
+/** Anonymous usage stats are on unless the user turned them off. */
+export function loadUsageStatsEnabled() {
+  return !usageStatsOffUntilReload && localStorage.getItem(USAGE_STATS_KEY) !== "0";
+}
+
+/** Returns false when the choice could not be stored. An "off" still counts until the app reloads. */
+export function saveUsageStatsEnabled(enabled) {
+  usageStatsOffUntilReload = !enabled;
+  try {
+    localStorage.setItem(USAGE_STATS_KEY, enabled ? "1" : "0");
+    return true;
+  } catch {
+    return false;
   }
 }
 

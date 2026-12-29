@@ -15,6 +15,7 @@ export const DEFAULT_GLC_OAUTH_CONFIG = {
   panelUrl: "https://panel.glcode.id",
   drivePairEndpoint: "https://panel.glcode.id/api/drive/devices/oidc",
   driveDeviceRevokeEndpoint: "https://panel.glcode.id/api/drive/devices/current",
+  driveAppApiEndpoint: "https://panel.glcode.id/api/drive/app/v1",
   driveDavEndpoint: "https://drive.glcode.id/apps/mihon-sync-efd3f074",
   remotePrefix: "apps/mihon-sync-efd3f074",
   legacyRemotePrefix: "MihonSync",
@@ -136,11 +137,11 @@ export class GlcOAuthPkceClient {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`GLC OAuth token exchange failed: HTTP ${res.status}`);
+      throw new Error(`GL ID token exchange failed: HTTP ${res.status}`);
     }
     const payload = await res.json();
     if (!payload?.access_token) {
-      throw new Error("GLC OAuth token response missing access_token");
+      throw new Error("GL ID token response missing access_token");
     }
     const expiresInSec = Number(payload.expires_in) || 3600;
     return {
@@ -154,7 +155,7 @@ export class GlcOAuthPkceClient {
 
   async pairDriveDevice({
     accessToken,
-    name = "MSync Web",
+    name = "Komikumo Web",
     platform = "other",
     clientVersion = "0.5.1",
     mailbox = null,
@@ -165,7 +166,7 @@ export class GlcOAuthPkceClient {
     const allowedPlatforms = new Set(["windows", "macos", "linux", "android", "ios", "other"]);
     const safePlatform = allowedPlatforms.has(platform) ? platform : "other";
     const body = {
-      name: String(name || "MSync Web").slice(0, 100),
+      name: String(name || "Komikumo Web").slice(0, 100),
       platform: safePlatform,
       client_version: String(clientVersion || "0.5.1").slice(0, 32),
       ...(mailbox ? { mailbox: String(mailbox).trim() } : {}),
@@ -183,12 +184,16 @@ export class GlcOAuthPkceClient {
     if (res.status === 201 && payload?.token && payload?.username) {
       const webdavRoot = String(payload.webdav_url || "https://drive.glcode.id/");
       const scopedPath = payload.scoped_path ? String(payload.scoped_path).trim() : null;
+      const appApiUrl = payload.app_api_url
+        ? String(payload.app_api_url).trim()
+        : this.config.driveAppApiEndpoint || DEFAULT_GLC_OAUTH_CONFIG.driveAppApiEndpoint;
       return {
         status: "connected",
         token: String(payload.token),
         username: String(payload.username),
         email: payload.email ? String(payload.email) : String(payload.username),
         webdavUrl: webdavRoot,
+        appApiUrl,
         syncBaseUrl: joinDriveSyncUrl(webdavRoot, scopedPath || this.config.remotePrefix),
         scopedPath,
         sub: payload.sub ? String(payload.sub) : "",
@@ -204,7 +209,7 @@ export class GlcOAuthPkceClient {
       const reason = payload?.reason || payload?.error;
       throw new Error(
         !reason || reason === "no_drive_access" || reason === "denied"
-          ? "This GLC account does not have an active Drive mailbox"
+          ? "This GL account does not have an active Drive mailbox"
           : `Drive access denied (${reason})`,
       );
     }
@@ -244,11 +249,11 @@ export class GlcOAuthPkceClient {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`GLC OAuth token refresh failed: HTTP ${res.status}`);
+      throw new Error(`GL ID token refresh failed: HTTP ${res.status}`);
     }
     const payload = await res.json();
     if (!payload?.access_token) {
-      throw new Error("GLC OAuth refresh response missing access_token");
+      throw new Error("GL ID refresh response missing access_token");
     }
     const expiresInSec = Number(payload.expires_in) || 3600;
     return {

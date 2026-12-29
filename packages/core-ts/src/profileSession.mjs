@@ -7,10 +7,12 @@ export class ProfileSessionController {
    * @param {object} bridge - Implements `addProfile`, `unlockProfileByPin` (wrapping msync-ffi / msync-wasm).
    * @param {object} [initialRegistry]
    * @param {(enabled: boolean) => void} [onPrivacyModeChange]
+   * @param {() => void} [onBeforeProfileChange] - Runs while the outgoing profile is still active.
    */
-  constructor(bridge, initialRegistry, onPrivacyModeChange = () => {}) {
+  constructor(bridge, initialRegistry, onPrivacyModeChange = () => {}, onBeforeProfileChange = () => {}) {
     this.bridge = bridge;
     this.onPrivacyModeChange = onPrivacyModeChange;
+    this.onBeforeProfileChange = onBeforeProfileChange;
     this.registry = initialRegistry || {
       profiles: [
         {
@@ -62,11 +64,19 @@ export class ProfileSessionController {
   /**
    * Unlocks any visible or stealth hidden profile matching the supplied PIN.
    * Never reveals how many hidden profiles exist on failure.
+   *
+   * The core opens the first profile whose PIN matches, so `preferredProfileId` is checked first:
+   * otherwise picking one of two profiles that share a PIN could open the other one.
    */
-  unlockByPin(pin) {
+  unlockByPin(pin, { preferredProfileId = null } = {}) {
+    const isPreferred = (p) => p.profileId === preferredProfileId;
+    const { profiles } = this.registry;
     const raw = this.bridge.unlockProfileByPin(
       JSON.stringify({
-        registry: this.registry,
+        registry: {
+          ...this.registry,
+          profiles: [...profiles.filter(isPreferred), ...profiles.filter((p) => !isPreferred(p))],
+        },
         pin,
       }),
     );
@@ -74,7 +84,8 @@ export class ProfileSessionController {
     if (!parsed.ok) {
       throw new Error(parsed.error || "PIN unlock failed");
     }
-    this.registry = parsed.data.registry;
+    if (parsed.data.unlocked) this.onBeforeProfileChange();
+    this.registry = { ...this.registry, activeProfileId: parsed.data.registry.activeProfileId };
     if (parsed.data.unlocked) {
       this.onPrivacyModeChange(Boolean(this.activeProfile.flagSecure));
       return this.activeProfile;
@@ -89,6 +100,7 @@ export class ProfileSessionController {
     if (target.authPolicy !== "NONE") {
       throw new Error("Profile requires biometric or PIN authentication");
     }
+    this.onBeforeProfileChange();
     this.registry = { ...this.registry, activeProfileId: target.profileId };
     this.onPrivacyModeChange(Boolean(target.flagSecure));
     return target;
@@ -98,6 +110,7 @@ export class ProfileSessionController {
   onAppBackground() {
     const active = this.activeProfile;
     if (active.profileId !== "default" && active.authPolicy !== "NONE") {
+      this.onBeforeProfileChange();
       this.registry = { ...this.registry, activeProfileId: "default" };
       this.onPrivacyModeChange(false);
       return true;

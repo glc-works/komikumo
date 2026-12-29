@@ -23,7 +23,9 @@ import {
 } from "./sharedLists.mjs";
 
 export const DEFAULT_MSYNC_CLOUD_API_URL = "https://api.komikumo.com";
-const CATALOG_CONTRIB_ENABLED_KEY = "msync.v1.catalogAutoContribute";
+const CATALOG_CONSENT_KEY = "msync.v1.catalogContribConsent";
+// Written before the question existed, when the feature was on by default and didn't say it sends titles.
+const LEGACY_CATALOG_CONTRIB_KEY = "msync.v1.catalogAutoContribute";
 const CATALOG_CONTRIB_DIGESTS_KEY = "msync.v1.catalogContribDigests";
 const FOLLOWED_LISTS_KEY = "msync.v1.followedLists";
 const OWNED_LISTS_CACHE_KEY = "msync.v1.ownedListsCache";
@@ -51,23 +53,43 @@ const PRIVATE_INDEX_TAGS = new Set([
   "doujinshi-18",
 ]);
 
-export function isCatalogAutoContributeEnabled() {
+// Set when a "no" could not be saved, so an older "yes" in storage can't outvote it.
+let catalogOffUntilReload = false;
+
+/**
+ * The person's answer about Smart Library Normalization: "on", "off", or "ask"
+ * when nobody has answered yet. An "off" from before the question existed still
+ * counts, but an "on" doesn't. Unreadable storage counts as "ask", because an
+ * answer that can't be read isn't a yes.
+ */
+export function getCatalogContribChoice() {
+  if (catalogOffUntilReload) return "off";
   try {
-    if (typeof localStorage === "undefined") return true;
-    const raw = localStorage.getItem(CATALOG_CONTRIB_ENABLED_KEY);
-    if (raw === null) return true;
-    return raw !== "false" && raw !== "0";
+    if (typeof localStorage === "undefined") return "ask";
+    const answer = localStorage.getItem(CATALOG_CONSENT_KEY);
+    if (answer === "yes") return "on";
+    if (answer === "no") return "off";
+    const legacy = localStorage.getItem(LEGACY_CATALOG_CONTRIB_KEY);
+    return legacy === "false" || legacy === "0" ? "off" : "ask";
   } catch {
-    return true;
+    return "ask";
   }
 }
 
+/** Library details leave the device for this feature only while the answer is "on". */
+export function isCatalogAutoContributeEnabled() {
+  return getCatalogContribChoice() === "on";
+}
+
+/** Returns false when the answer could not be saved. A "no" still holds until the app is reloaded. */
 export function setCatalogAutoContributeEnabled(enabled) {
+  catalogOffUntilReload = false;
   try {
-    if (typeof localStorage === "undefined") return;
-    localStorage.setItem(CATALOG_CONTRIB_ENABLED_KEY, enabled ? "true" : "false");
+    localStorage.setItem(CATALOG_CONSENT_KEY, enabled ? "yes" : "no");
+    return true;
   } catch {
-    // ignore storage errors
+    catalogOffUntilReload = !enabled;
+    return false;
   }
 }
 
@@ -94,17 +116,15 @@ function saveSentContribDigests(map) {
   }
 }
 
+/** Hidden profiles and profiles locked with a PIN never send anything on their own. */
+export function profileAllowsAutoContribution(profile) {
+  if (!profile || isPrivateOrNsfwProfile(profile)) return false;
+  return !profile.authPolicy || profile.authPolicy === "NONE";
+}
+
 export function isPublicIndexableWork(work, profile) {
   if (!work) return false;
-  if (
-    profile?.isStealth ||
-    profile?.isVault ||
-    profile?.nsfw ||
-    profile?.kind === "vault" ||
-    profile?.kind === "stealth"
-  ) {
-    return false;
-  }
+  if (isPrivateOrNsfwProfile(profile)) return false;
   if (work.isNsfw || work.nsfw) return false;
   const title = String(work.canonicalTitle || work.title || "").trim();
   if (!title || title.toLowerCase() === "untitled") return false;
@@ -518,10 +538,14 @@ function formatRelativeTime(tsMs) {
   return new Date(Number(tsMs)).toLocaleDateString();
 }
 
+const NOT_IN_CATALOG_MESSAGE =
+  "This title isn't in the community catalog yet. Sign in to add it and start the discussion.";
+
 export function createSocialManager(ctx) {
   const { state, $, showToast, getActiveProfile, startGlcOAuthSignIn } = ctx;
   const resolvedCache = new Map();
   let activeDetailCloudWork = null;
+  let pendingDetailWork = null;
   let detailSort = "new";
   let activeChapterCtx = null;
   let chapterSort = "new";
@@ -576,7 +600,7 @@ export function createSocialManager(ctx) {
 
     const initialToken = await obtainFreshAccessToken({ forceRefresh: false });
     if (requireAuth && !initialToken) {
-      throw new Error("Sign in with your GLC Account to rate or comment.");
+      throw new Error("Sign in with your GL Account to rate or comment.");
     }
     let resp = await run(initialToken);
     if (resp.status === 401 && initialToken) {
@@ -599,6 +623,8 @@ export function createSocialManager(ctx) {
       body: payload,
       requireAuth: false,
     });
+    // Guests can't add titles, so the API answers 404 for one that isn't in the catalog.
+    if (resp.status === 404) return null;
     if (!resp.ok) throw new Error(`Community API HTTP ${resp.status}`);
     const summary = await resp.json();
     if (summary?.workId) {
@@ -634,8 +660,9 @@ export function createSocialManager(ctx) {
   const syncedChapterKeys = new Set();
 
   async function syncCloudChapters(work, chapters) {
+    if (!isCatalogAutoContributeEnabled() || state.incognitoMode) return null;
     const profile = getActiveProfile?.();
-    if (!isPublicIndexableWork(work, profile)) return null;
+    if (!profileAllowsAutoContribution(profile) || !isPublicIndexableWork(work, profile)) return null;
     const payloadChapters = buildChapterSyncPayload(chapters);
     if (!payloadChapters.length) return null;
 
@@ -830,20 +857,12 @@ export function createSocialManager(ctx) {
 
   async function contributeLibraryToCatalog({ force = false, silent = true } = {}) {
     if (isContributingCatalog) return { processed: 0, skipped: 0 };
-    if (!force && !isCatalogAutoContributeEnabled()) return { processed: 0, skipped: 0 };
+    // `force` only re-sends titles that were sent before. It never overrides the person's answer.
+    if (!isCatalogAutoContributeEnabled()) return { processed: 0, skipped: 0 };
     if (state.incognitoMode) return { processed: 0, skipped: 0 };
 
     const profile = getActiveProfile?.();
-    if (
-      !profile ||
-      profile.isStealth ||
-      profile.isVault ||
-      profile.nsfw ||
-      profile.kind === "vault" ||
-      profile.kind === "stealth"
-    ) {
-      return { processed: 0, skipped: 0 };
-    }
+    if (!profileAllowsAutoContribution(profile)) return { processed: 0, skipped: 0 };
 
     const works = peekProfileLibrary(profile.profileId);
     if (!Array.isArray(works) || works.length === 0) return { processed: 0, skipped: 0 };
@@ -866,7 +885,7 @@ export function createSocialManager(ctx) {
       let checkSupported = true;
       const CHECK_CHUNK_SIZE = 100;
       for (let i = 0; i < candidates.length; i += CHECK_CHUNK_SIZE) {
-        if (state.incognitoMode) break;
+        if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
         const activeNow = getActiveProfile?.();
         if (!activeNow || activeNow.profileId !== profile.profileId) break;
         const slice = candidates.slice(i, i + CHECK_CHUNK_SIZE);
@@ -931,7 +950,7 @@ export function createSocialManager(ctx) {
 
       // Phase 2: upload only missing works, missing metadata, delta chapters, or first-time signals
       for (let i = 0; i < toUpload.length; i += BATCH_CONTRIBUTE_CHUNK_SIZE) {
-        if (state.incognitoMode) break;
+        if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
         const activeNow = getActiveProfile?.();
         if (!activeNow || activeNow.profileId !== profile.profileId) break;
 
@@ -963,7 +982,7 @@ export function createSocialManager(ctx) {
         // Backward-compatible throttled fallback when talking to an older msync-api without /contribute-batch
         const fallbackSlice = chunk.slice(0, FALLBACK_CONTRIBUTE_MAX_PER_PASS);
         for (const entry of fallbackSlice) {
-          if (state.incognitoMode) break;
+          if (state.incognitoMode || !isCatalogAutoContributeEnabled()) break;
           const { chapters, trackerListings: _tl, sourceSignals: _ss, ...resolvePayload } = entry.item;
           const rResp = await apiFetch("/v1/works/resolve", {
             method: "POST",
@@ -1110,6 +1129,8 @@ export function createSocialManager(ctx) {
     if (!hasSignedInGlcAccount()) return [];
     const profile = getActiveProfile?.();
     if (!profile) return [];
+    // Without a category name this is the automatic run, not someone pressing Share.
+    if (!onlyCategoryName && !(isCatalogAutoContributeEnabled() && profileAllowsAutoContribution(profile))) return [];
 
     isSyncingCategoryLists = true;
     try {
@@ -1123,7 +1144,8 @@ export function createSocialManager(ctx) {
       const ownedCategories = onlyCategoryName
         ? categories
         : categories.filter((c) => !followedSet.has(String(c?.name || "").trim().toLowerCase()));
-      const payloads = buildCategorySyncPayloads(works, ownedCategories, profile, {
+      const syncable = onlyCategoryName ? works : works.filter((w) => isPublicIndexableWork(w, profile));
+      const payloads = buildCategorySyncPayloads(syncable, ownedCategories, profile, {
         includePrivateProfile,
         onlyCategoryName,
         visibility,
@@ -1342,7 +1364,7 @@ export function createSocialManager(ctx) {
     const cleanName = String(categoryName || "").trim();
     if (!cleanName) return null;
     if (!hasSignedInGlcAccount()) {
-      showToast("Sign in with GLC Account to share categories as lists.");
+      showToast("Sign in with GL Account to share categories as lists.");
       startGlcOAuthSignIn?.();
       return null;
     }
@@ -1516,14 +1538,29 @@ export function createSocialManager(ctx) {
     }, Math.max(250, Number(delayMs) || 2500));
   }
 
-  function renderCatalogContribBadge() {
-    const badge = $("account-catalog-contrib-badge");
-    if (badge) {
-      badge.textContent = isCatalogAutoContributeEnabled() ? "On" : "Off";
-    }
+  function renderCatalogContribSwitch() {
+    $("btn-toggle-catalog-contrib")?.setAttribute("aria-checked", String(isCatalogAutoContributeEnabled()));
   }
 
-  async function loadWorkSocialPanel(work) {
+  /** Whether the catalog server may hear about this title without anyone asking for it. */
+  function mayLookUpAutomatically(work) {
+    const profile = getActiveProfile?.();
+    return (
+      !state.incognitoMode &&
+      isCatalogAutoContributeEnabled() &&
+      profileAllowsAutoContribution(profile) &&
+      isPublicIndexableWork(work, profile)
+    );
+  }
+
+  function setSocialPanelAwaitingTap(awaiting) {
+    const ask = $("detail-social-ask");
+    if (ask) ask.hidden = !awaiting;
+    const live = $("detail-social-live");
+    if (live) live.hidden = awaiting;
+  }
+
+  async function loadWorkSocialPanel(work, { requested = false } = {}) {
     const wrap = $("detail-social-wrap");
     const listEl = $("detail-social-comments");
     const statusEl = $("detail-social-status");
@@ -1532,12 +1569,19 @@ export function createSocialManager(ctx) {
     if (!wrap || !listEl) return;
 
     activeDetailCloudWork = null;
+    pendingDetailWork = work;
     if (!isPublicIndexableWork(work, getActiveProfile?.())) {
       wrap.hidden = true;
       return;
     }
 
     wrap.hidden = false;
+    // Looking up ratings sends this title's details, so without a yes, or in incognito, it waits for a tap.
+    if (!requested && !mayLookUpAutomatically(work)) {
+      setSocialPanelAwaitingTap(true);
+      return;
+    }
+    setSocialPanelAwaitingTap(false);
     if (statusEl) statusEl.textContent = "Loading community ratings & comments…";
     listEl.innerHTML = "";
     const signedIn = hasSignedInGlcAccount();
@@ -1546,10 +1590,18 @@ export function createSocialManager(ctx) {
 
     try {
       const summary = await resolveCloudWork(work);
+      if (pendingDetailWork !== work) return;
+      if (!summary) {
+        $("detail-social-stars").innerHTML = "";
+        $("detail-social-rating-summary").textContent = "No ratings yet";
+        if (statusEl) statusEl.textContent = NOT_IN_CATALOG_MESSAGE;
+        return;
+      }
       activeDetailCloudWork = summary;
       renderRatingStars($("detail-social-stars"), summary.workId, summary);
       const reload = async () => {
         const comments = await fetchComments(summary.workId, { sort: detailSort });
+        if (pendingDetailWork !== work) return;
         if (statusEl) {
           statusEl.textContent = `${comments.length} comment(s)`;
         }
@@ -1557,6 +1609,7 @@ export function createSocialManager(ctx) {
       };
       await reload();
     } catch {
+      if (pendingDetailWork !== work) return;
       if (statusEl) statusEl.textContent = "Community Hub offline right now.";
     }
   }
@@ -1588,6 +1641,13 @@ export function createSocialManager(ctx) {
     }
   }
 
+  // The library entry carries the tags that mark a title as adult; the open chapter doesn't.
+  function findLibraryWorkByTitle(title) {
+    const profileId = getActiveProfile?.()?.profileId;
+    const works = profileId ? peekProfileLibrary(profileId) : [];
+    return (Array.isArray(works) ? works : []).find((w) => w?.canonicalTitle === title) || null;
+  }
+
   async function openReaderChapterComments() {
     const modal = $("modal-chapter-comments");
     const titleEl = $("chapter-comments-title");
@@ -1601,7 +1661,7 @@ export function createSocialManager(ctx) {
     const seriesTitle = meta.seriesTitle || state.reader?.title || "Chapter";
     const activeWork = state.detailWork && state.detailWork.canonicalTitle === seriesTitle
       ? state.detailWork
-      : { canonicalTitle: seriesTitle, isNsfw: Boolean(meta.isNsfw) };
+      : findLibraryWorkByTitle(seriesTitle) || { canonicalTitle: seriesTitle, isNsfw: Boolean(meta.isNsfw) };
     if (!isPublicIndexableWork(activeWork, getActiveProfile?.())) {
       showToast("Community comments are disabled for Private Vault / NSFW entries.");
       return;
@@ -1621,9 +1681,14 @@ export function createSocialManager(ctx) {
     if (authHint) authHint.hidden = signedIn;
     if (composer) composer.hidden = !signedIn;
     modal.classList.add("open");
+    activeChapterCtx = null;
 
     try {
       const summary = await resolveCloudWork(activeWork);
+      if (!summary) {
+        listEl.innerHTML = `<div class="muted" style="font-size:12.5px;">${NOT_IN_CATALOG_MESSAGE}</div>`;
+        return;
+      }
       activeChapterCtx = { workId: summary.workId, chapterNumber: chapterNum };
       const reload = async () => {
         const comments = await fetchComments(summary.workId, {
@@ -1660,21 +1725,32 @@ export function createSocialManager(ctx) {
   }
 
   function bindSocialEvents() {
-    renderCatalogContribBadge();
+    renderCatalogContribSwitch();
     $("btn-toggle-catalog-contrib")?.addEventListener("click", () => {
       const next = !isCatalogAutoContributeEnabled();
-      setCatalogAutoContributeEnabled(next);
-      renderCatalogContribBadge();
+      const saved = setCatalogAutoContributeEnabled(next);
+      renderCatalogContribSwitch();
+      if (!saved) {
+        showToast(
+          next
+            ? "Storage is full, so this could not be turned on."
+            : "Storage is full. Smart Library Normalization is off until you close the app.",
+        );
+        return;
+      }
       showToast(
         next
-          ? "Smart Library Normalization enabled (non-NSFW cloud + local)."
-          : "Smart Library Normalization paused (local-only mode).",
+          ? "Smart Library Normalization is on. Details of your titles are sent to Komikumo."
+          : "Smart Library Normalization is off. It no longer sends anything.",
       );
       if (next) {
         scheduleLibraryCatalogContribution(500);
       }
     });
 
+    $("btn-detail-social-load")?.addEventListener("click", () => {
+      if (pendingDetailWork) loadWorkSocialPanel(pendingDetailWork, { requested: true }).catch(() => {});
+    });
     $("btn-detail-social-post")?.addEventListener("click", submitDetailComment);
     $("btn-detail-social-signin")?.addEventListener("click", () => {
       $("modal-work-detail")?.classList.remove("open");
@@ -1724,9 +1800,11 @@ export function createSocialManager(ctx) {
     loadWorkSocialPanel,
     openReaderChapterComments,
     fetchWorkDetails,
+    mayLookUpAutomatically,
     syncCloudChapters,
     contributeLibraryToCatalog,
     scheduleLibraryCatalogContribution,
+    renderCatalogContribSwitch,
     syncCategoriesToCloudLists,
     syncFollowedLists,
     unfollowCategoryList,

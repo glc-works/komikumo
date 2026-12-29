@@ -36,6 +36,8 @@ import {
   saveGridColumns,
   loadBiometricLockEnabled,
   saveBiometricLockEnabled,
+  loadUsageStatsEnabled,
+  saveUsageStatsEnabled,
 } from "./store.mjs";
 import { applyTranslationsToDocument, getLanguageMeta, t } from "./i18n.mjs";
 import {
@@ -54,7 +56,9 @@ import {
   setApkExtensionsOptedIn,
   shouldGuideToAddSource,
 } from "./modules/runtime.mjs";
+import { createUsageStats, resolveUsageStatsTarget } from "./modules/usageStats.mjs";
 import { observeLazyCovers } from "./modules/coverLoader.mjs";
+import { createDropdownMenu } from "./modules/dropdownMenu.mjs";
 import {
   MIGRATION_DISMISS_KEY,
   PRIMARY_WEB_ORIGIN,
@@ -71,12 +75,19 @@ import {
 import { createLibraryView } from "./modules/libraryView.mjs";
 import { createHomeSearchView } from "./modules/homeSearchView.mjs";
 import { createWorkDetailView } from "./modules/workDetailView.mjs";
+import { createFindProfileModal } from "./modules/findProfileModal.mjs";
 import { createProfileVaultView } from "./modules/profileVaultView.mjs";
 import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
 import { createPluginsManager } from "./modules/pluginsManager.mjs";
 import { createDownloadManager } from "./modules/downloadManager.mjs";
-import { createSocialManager } from "./modules/socialManager.mjs";
+import {
+  createSocialManager,
+  getCatalogContribChoice,
+  isCatalogAutoContributeEnabled,
+  profileAllowsAutoContribution,
+  setCatalogAutoContributeEnabled,
+} from "./modules/socialManager.mjs";
 import { createTrackersManager } from "./modules/trackersManager.mjs";
 import { createApkExtensionsManager } from "./modules/apkExtensionsManager.mjs";
 import { createCreatorsManager } from "./modules/creatorsManager.mjs";
@@ -250,12 +261,31 @@ function applyGridColumns(cols) {
   }
 }
 
+const usageStats = createUsageStats({
+  target: resolveUsageStatsTarget({
+    doc: document,
+    hostname: window.location.hostname,
+    isNativeApp: isNativeAppRuntime(),
+    nativeBridge: window.__MSYNC_ANDROID_BRIDGE__,
+  }),
+  nativeBridge: window.__MSYNC_ANDROID_BRIDGE__,
+  getProfile: () => state.session?.activeProfile || null,
+  isIncognito: () => state.incognitoMode,
+  isEnabled: loadUsageStatsEnabled,
+  nav: navigator,
+  fetchFn: (...args) => fetch(...args),
+});
+
+function renderUsageStatsRow() {
+  if ($("btn-toggle-usage-stats")) $("btn-toggle-usage-stats").hidden = !usageStats.isAvailable;
+  $("btn-toggle-usage-stats")?.setAttribute("aria-checked", String(loadUsageStatsEnabled()));
+}
+
 function setIncognitoMode(enabled) {
   state.incognitoMode = Boolean(enabled);
+  usageStats.syncNativeTelemetry();
   if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
-  if ($("account-incognito-badge")) {
-    $("account-incognito-badge").textContent = state.incognitoMode ? "On" : "Off";
-  }
+  $("btn-toggle-incognito")?.setAttribute("aria-checked", String(state.incognitoMode));
   try {
     if (state.incognitoMode) {
       window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(true);
@@ -299,6 +329,10 @@ function setAccountSubPane(subPane = "main") {
     sync: { el: $("account-pane-sync"), title: t("accountCloudSync", lang) },
     vault: { el: $("account-pane-vault"), title: t("accountProfiles", lang) },
     backup: { el: $("account-pane-backup"), title: t("accountBackup", lang) },
+    privacy: { el: $("account-pane-privacy"), title: t("accountPrivacy", lang) },
+    appearance: { el: $("account-pane-appearance"), title: t("accountAppearance", lang) },
+    general: { el: $("account-pane-general"), title: t("accountGeneral", lang) },
+    about: { el: $("account-pane-about"), title: t("accountHelpAbout", lang) },
   };
   const target = panes[subPane] ? subPane : "main";
   for (const [key, cfg] of Object.entries(panes)) {
@@ -306,9 +340,14 @@ function setAccountSubPane(subPane = "main") {
   }
   const titleEl = $("account-sheet-title");
   if (titleEl) titleEl.textContent = panes[target].title;
-  const backBtn = $("btn-account-back");
-  if (backBtn) backBtn.hidden = target === "main";
-  if (target === "sync") {
+  const backLabel = $("account-back-label");
+  if (backLabel) {
+    backLabel.textContent = target === "main" ? getLocalizedViewTitle(state.activeView) : t("accountTitle", lang);
+  }
+  if (target === "main") {
+    const activeTheme = document.querySelector('[data-theme-pick][aria-pressed="true"] .account-row-text');
+    if ($("account-theme-meta")) $("account-theme-meta").textContent = activeTheme?.textContent || "";
+  } else if (target === "sync") {
     void appCtx.sync?.renderDiagnosticsPanel?.();
   } else if (target === "backup") {
     void appCtx.backups?.renderAutoBackupPanel?.();
@@ -328,6 +367,11 @@ function openAccountSheet(subPane = "main") {
 
 function closeAccountSheet() {
   $("modal-account")?.classList.remove("open");
+}
+
+function goBackInAccount() {
+  if ($("account-pane-main")?.hidden) setAccountSubPane("main");
+  else closeAccountSheet();
 }
 
 function openDownloadsModal() {
@@ -381,6 +425,7 @@ function switchView(rawViewId) {
   }
 
   state.activeView = viewId;
+  usageStats.countView(viewId);
   if (viewId !== "library" && state.selectionMode) {
     state.selectionMode = false;
     state.selectedWorkIds.clear();
@@ -638,7 +683,7 @@ async function triggerQuickSync() {
   }
 }
 
-function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
+function onActiveProfileChanged({ skipInitialActiveRender = false, isBoot = false } = {}) {
   const profileId = getActiveProfile().profileId;
   state.searchQuery = "";
   state.selectedCategory = "";
@@ -650,7 +695,9 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
-  renderSyncWifiOnlyBadge();
+  renderSyncWifiOnlySwitch();
+  usageStats.syncNativeTelemetry();
+  usageStats.countView(state.activeView);
 
   const renderActiveViewOnly = () => {
     renderProfileHeader();
@@ -686,6 +733,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
       else if (state.activeView === "library") renderLibrary();
       else if (state.activeView === "search") renderSearchView();
     }
+    if (!isBoot && getActiveProfile().profileId === profileId) sync.syncOpenedProfile();
   });
 }
 
@@ -783,6 +831,87 @@ function formatBytesMb(bytes) {
   return `${(n / 1_048_576).toFixed(1)} MB`;
 }
 
+function tr(key, vars = null) {
+  let s = t(key, state.lang || "en");
+  if (vars && typeof vars === "object") {
+    for (const [k, v] of Object.entries(vars)) {
+      s = s.replaceAll(`{${k}}`, String(v ?? ""));
+    }
+  }
+  return s;
+}
+
+function appendInlineMarkdown(parent, text) {
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIdx = 0;
+  let match;
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      parent.appendChild(document.createTextNode(text.slice(lastIdx, match.index)));
+    }
+    const raw = match[0];
+    if (raw.startsWith("**") && raw.endsWith("**")) {
+      const strong = document.createElement("strong");
+      strong.textContent = raw.slice(2, -2);
+      parent.appendChild(strong);
+    } else if (raw.startsWith("`") && raw.endsWith("`")) {
+      const code = document.createElement("code");
+      code.textContent = raw.slice(1, -1);
+      code.style.cssText = "font-size:0.9em; padding:1px 5px; border-radius:4px; background:var(--surface-2, rgba(255,255,255,0.08));";
+      parent.appendChild(code);
+    }
+    lastIdx = match.index + raw.length;
+  }
+  if (lastIdx < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(lastIdx)));
+  }
+}
+
+function renderReleaseNotesMarkdown(container, markdownText) {
+  container.textContent = "";
+  const lines = String(markdownText || "").replace(/\r\n/g, "\n").split("\n");
+  let listEl = null;
+  const flushList = () => {
+    if (listEl) {
+      container.appendChild(listEl);
+      listEl = null;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList();
+      continue;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      flushList();
+      const h = document.createElement("div");
+      h.style.cssText = "font-weight:700; margin:8px 0 4px; font-size:13px;";
+      appendInlineMarkdown(h, headingMatch[1]);
+      container.appendChild(h);
+      continue;
+    }
+    const bulletMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (bulletMatch) {
+      if (!listEl) {
+        listEl = document.createElement("ul");
+        listEl.style.cssText = "margin:4px 0 8px; padding-left:18px; display:flex; flex-direction:column; gap:4px;";
+      }
+      const li = document.createElement("li");
+      appendInlineMarkdown(li, bulletMatch[1]);
+      listEl.appendChild(li);
+      continue;
+    }
+    flushList();
+    const p = document.createElement("p");
+    p.style.cssText = "margin:0 0 6px;";
+    appendInlineMarkdown(p, line);
+    container.appendChild(p);
+  }
+  flushList();
+}
+
 function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
   const banner = $("home-app-update-banner");
   if (!banner) return;
@@ -791,16 +920,22 @@ function renderHomeAppUpdateBanner(info = pendingUpdateInfo) {
     banner.innerHTML = "";
     return;
   }
+  const version = info.latestVersion ? `v${info.latestVersion}` : info.latestTag;
   const sizeHint = formatBytesMb(info.assetSizeBytes);
+  const titleText = tr("updateBannerTitle", { version });
+  const subText = tr("updateBannerSub", {
+    current: info.currentVersion || "",
+    size: sizeHint ? ` · ${sizeHint}` : "",
+  });
   banner.hidden = false;
   banner.innerHTML = `
     <div style="min-width:0; flex:1 1 200px;">
-      <div style="font-weight:700; font-size:13.5px;">Komikumo ${escapeHtml(info.latestVersion ? `v${info.latestVersion}` : info.latestTag)} is available</div>
-      <div class="muted" style="font-size:12px; margin-top:2px;">Installed v${escapeHtml(info.currentVersion || "")}${sizeHint ? ` · ${escapeHtml(sizeHint)}` : ""} · Tap to see what's new &amp; update</div>
+      <div style="font-weight:700; font-size:13.5px;">${escapeHtml(titleText)}</div>
+      <div class="muted" style="font-size:12px; margin-top:2px;">${escapeHtml(subText)}</div>
     </div>
     <div class="row" style="gap:6px; flex-shrink:0;">
-      <button class="btn btn-primary btn-sm" type="button" data-app-upd-open="1">What's New</button>
-      <button class="btn btn-ghost btn-sm" type="button" data-app-upd-skip="1" aria-label="Skip version">×</button>
+      <button class="btn btn-primary btn-sm" type="button" data-app-upd-open="1">${escapeHtml(tr("updateWhatsNewBtn"))}</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-app-upd-skip="1" aria-label="${escapeHtml(tr("updateSkipBtn"))}">×</button>
     </div>
   `;
   banner.querySelector("[data-app-upd-open]")?.addEventListener("click", () => {
@@ -966,24 +1101,28 @@ function openAppUpdateSheet(info = pendingUpdateInfo) {
   if (!modal || !info) return;
   const verLabel = info.latestVersion ? `v${info.latestVersion}` : info.latestTag || "New Version";
   const sizeHint = formatBytesMb(info.assetSizeBytes);
-  if ($("app-update-title")) $("app-update-title").textContent = `Komikumo ${verLabel} Available`;
+  if ($("app-update-title")) $("app-update-title").textContent = tr("updateModalTitle", { version: verLabel });
   if ($("app-update-subtitle")) {
-    $("app-update-subtitle").textContent = `Current: v${info.currentVersion || ""}${sizeHint ? ` · Download size: ${sizeHint}` : ""}`;
+    const curText = tr("updateModalCurrent", { current: info.currentVersion || "" });
+    const sizeText = sizeHint ? ` · ${tr("updateModalSize", { size: sizeHint })}` : "";
+    $("app-update-subtitle").textContent = `${curText}${sizeText}`;
   }
   if ($("app-update-notes")) {
     const rawNotes = String(info.releaseNotes || "").trim();
-    $("app-update-notes").textContent =
-      rawNotes || "Includes performance improvements, bug fixes, and smoother reading & sync.";
+    renderReleaseNotesMarkdown($("app-update-notes"), rawNotes || tr("updateNotesFallback"));
   }
-  const canInApp = Boolean(window.__MSYNC_ANDROID_BRIDGE__?.canInstallInAppUpdate?.());
+  const hasDirectApk = Boolean(info.downloadUrl);
+  const canInApp = hasDirectApk && Boolean(window.__MSYNC_ANDROID_BRIDGE__?.canInstallInAppUpdate?.());
   const installBtn = $("btn-app-update-install");
   if (installBtn) {
     installBtn.disabled = appUpdateDownloading;
     installBtn.textContent = appUpdateDownloading
-      ? "Downloading…"
+      ? tr("updateDownloading")
       : canInApp
-        ? "Download & Install"
-        : "Download APK";
+        ? tr("updateDownloadInstallBtn")
+        : hasDirectApk
+          ? tr("updateDownloadApkBtn")
+          : tr("updateOpenReleaseBtn");
   }
   const progWrap = $("app-update-progress-wrap");
   if (progWrap && !appUpdateDownloading) progWrap.hidden = true;
@@ -991,9 +1130,10 @@ function openAppUpdateSheet(info = pendingUpdateInfo) {
 }
 
 function startAppUpdateInstall(info = pendingUpdateInfo) {
-  if (!info?.downloadUrl) return;
+  const targetUrl = info?.downloadUrl || info?.releaseUrl || "";
+  if (!targetUrl) return;
   const bridge = window.__MSYNC_ANDROID_BRIDGE__;
-  if (typeof bridge?.startInAppUpdate === "function" && bridge?.canInstallInAppUpdate?.()) {
+  if (info?.downloadUrl && typeof bridge?.startInAppUpdate === "function" && bridge?.canInstallInAppUpdate?.()) {
     if (appUpdateDownloading) return;
     appUpdateDownloading = true;
     const progWrap = $("app-update-progress-wrap");
@@ -1002,10 +1142,10 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
     const installBtn = $("btn-app-update-install");
     if (progWrap) progWrap.hidden = false;
     if (progFill) progFill.style.width = "4%";
-    if (progLabel) progLabel.textContent = `Starting download (${info.latestTag || ""})…`;
+    if (progLabel) progLabel.textContent = tr("updateStartingDownload", { tag: info.latestTag || "" });
     if (installBtn) {
       installBtn.disabled = true;
-      installBtn.textContent = "Downloading…";
+      installBtn.textContent = tr("updateDownloading");
     }
     window.__MSYNC_ANDROID_APP_UPDATE_PROGRESS__ = (jsonStr) => {
       try {
@@ -1025,23 +1165,23 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
           triggerHaptic("confirm");
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Install Again";
+            installBtn.textContent = tr("updateInstallAgain");
           }
         } else if (phase === "permission_required") {
           appUpdateDownloading = false;
           triggerHaptic("threshold");
-          showToast(msg || "Allow Komikumo to install updates in Settings, then tap Download & Install again.");
+          showToast(msg || tr("updatePermToast"));
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Download & Install";
+            installBtn.textContent = tr("updateDownloadInstallBtn");
           }
         } else if (phase === "error" || phase === "unsupported") {
           appUpdateDownloading = false;
           triggerHaptic("reject");
-          showToast(msg || "In-app update failed.");
+          showToast(msg || tr("updateFailedToast"));
           if (installBtn) {
             installBtn.disabled = false;
-            installBtn.textContent = "Retry Update";
+            installBtn.textContent = tr("updateRetryBtn");
           }
         }
       } catch {
@@ -1051,16 +1191,16 @@ function startAppUpdateInstall(info = pendingUpdateInfo) {
     bridge.startInAppUpdate(info.downloadUrl, info.latestTag || info.latestVersion || "update");
     return;
   }
-  bridge?.openExternalUrl?.(info.downloadUrl);
+  bridge?.openExternalUrl?.(targetUrl);
 }
 
 function checkNativeAppUpdate({ silent = false } = {}) {
   try {
     if (typeof window.__MSYNC_ANDROID_BRIDGE__?.checkAppUpdate !== "function") {
-      if (!silent) showToast("App update checker is available in Komikumo Exp.");
+      if (!silent) showToast(tr("updateCheckerUnavailable"));
       return;
     }
-    if (!silent) showToast("Checking for Komikumo Exp updates…");
+    if (!silent) showToast(tr("updateCheckingToast"));
     window.__MSYNC_ANDROID_UPDATE_RESULT__ = (jsonStr) => {
       try {
         const res = JSON.parse(jsonStr);
@@ -1078,23 +1218,23 @@ function checkNativeAppUpdate({ silent = false } = {}) {
             renderHomeAppUpdateBanner(res);
             openAppUpdateSheet(res);
           } else if (getSkippedUpdateTag() !== res.latestTag) {
-            showToast(`Update available: ${res.latestTag}`);
+            showToast(tr("updateAvailableToast", { tag: res.latestTag }));
           }
         } else {
           if (badge) {
-            badge.textContent = res?.currentVersion ? `v${res.currentVersion}` : "Up to date";
+            badge.textContent = res?.currentVersion ? `v${res.currentVersion}` : tr("updateUpToDateBadge");
             badge.className = "tag-badge";
             badge.hidden = false;
           }
-          if (!silent) showToast(`Komikumo Exp v${res?.currentVersion || ""} is up to date`);
+          if (!silent) showToast(tr("updateUpToDateToast", { version: res?.currentVersion || "" }));
         }
       } catch {
-        if (!silent) showToast("Could not check for app updates right now.");
+        if (!silent) showToast(tr("updateCheckErrorToast"));
       }
     };
     window.__MSYNC_ANDROID_BRIDGE__.checkAppUpdate(Boolean(silent));
   } catch {
-    if (!silent) showToast("Could not check for app updates right now.");
+    if (!silent) showToast(tr("updateCheckErrorToast"));
   }
 }
 
@@ -1115,6 +1255,7 @@ const appCtx = {
   syncFilterSheetControls: () => syncFilterSheetControls(),
   onActiveProfileChanged,
   switchView,
+  openAccountSheet,
   toCanonicalWorkPayload,
   mergeWorksIntoPrimary,
   upsertWorkWithCanonicalMatch,
@@ -1143,26 +1284,29 @@ const apkExt = createApkExtensionsManager(appCtx);
 appCtx.apkExt = apkExt;
 const creators = createCreatorsManager(appCtx);
 appCtx.creators = creators;
-const downloads = createDownloadManager({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-  loadReaderChapter: (...args) => reader.loadReaderChapter(...args),
-  revokeReaderUrls: (...args) => reader.revokeReaderUrls(...args),
-  renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
-  onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
-});
-const social = createSocialManager({
-  ...appCtx,
-  switchView: (...args) => switchView(...args),
-  scheduleSyncPush: (...args) => sync.scheduleSyncPush?.(...args),
-  startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
-});
+const downloads = createDownloadManager(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+    loadReaderChapter: (...args) => reader.loadReaderChapter(...args),
+    revokeReaderUrls: (...args) => reader.revokeReaderUrls(...args),
+    renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
+    onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
+  }),
+);
+const social = createSocialManager(
+  Object.assign(Object.create(appCtx), {
+    switchView: (...args) => switchView(...args),
+    scheduleSyncPush: (...args) => sync.scheduleSyncPush?.(...args),
+    startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
+  }),
+);
 const trackers = createTrackersManager(appCtx);
 const backups = createBackupManager(appCtx);
-const migration = createMigrationManager({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-});
+const migration = createMigrationManager(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+  }),
+);
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
@@ -1176,10 +1320,11 @@ appCtx.unfollowCategoryList = (...args) => social.unfollowCategoryList(...args);
 appCtx.trackers = trackers;
 appCtx.backups = backups;
 appCtx.migration = migration;
-const sourceAssistant = createSourceAssistant({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-});
+const sourceAssistant = createSourceAssistant(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+  }),
+);
 appCtx.sourceAssistant = sourceAssistant;
 
 const {
@@ -1213,7 +1358,7 @@ const {
   startLiveSyncPolling,
   isSyncWifiOnlyEnabled,
   setSyncWifiOnlyEnabled,
-  renderSyncWifiOnlyBadge,
+  renderSyncWifiOnlySwitch,
 } = sync;
 
 const {
@@ -1255,13 +1400,15 @@ function bindEvents() {
 
   // Topbar Sync Ring & Account Sheet (Apple Books-style)
   $("btn-topbar-sync")?.addEventListener("click", triggerQuickSync);
-  $("btn-topbar-account")?.addEventListener("click", () => openAccountSheet("main"));
-  $("btn-open-account-rail")?.addEventListener("click", () => openAccountSheet("main"));
-  $("btn-close-account")?.addEventListener("click", closeAccountSheet);
-  $("btn-account-back")?.addEventListener("click", () => setAccountSubPane("main"));
-  $("modal-account")?.addEventListener("click", (ev) => {
-    if (ev.target === $("modal-account")) closeAccountSheet();
-  });
+  $("btn-account-back")?.addEventListener("click", goBackInAccount);
+  // The desktop rail stays reachable beside the page.
+  document.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", closeAccountSheet));
+  const profileMenuActions = {
+    onManage: () => openAccountSheet("vault"),
+    onSettings: () => openAccountSheet("main"),
+  };
+  profileVaultView.bindProfileMenu($("btn-topbar-account"), $("topbar-profile-menu"), profileMenuActions);
+  profileVaultView.bindProfileMenu($("btn-open-account-rail"), $("rail-profile-menu"), profileMenuActions);
   document.querySelectorAll("[data-account-sub]").forEach((btn) => {
     btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
@@ -1291,19 +1438,25 @@ function bindEvents() {
         btn.setAttribute("aria-pressed", String(btn.dataset.appIconPick === activeId));
       });
     };
-    const currentIcon =
+    let activeIconId =
       typeof androidIconBridge.getAppIcon === "function"
         ? String(androidIconBridge.getAppIcon() || "default")
         : "default";
-    syncAppIconButtons(currentIcon);
+    syncAppIconButtons(activeIconId);
     document.querySelectorAll("[data-app-icon-pick]").forEach((btn) => {
       btn.addEventListener("click", () => {
         const nextId = btn.dataset.appIconPick || "default";
+        if (nextId === activeIconId) return;
         const ok = Boolean(androidIconBridge.setAppIcon(nextId));
         if (ok) {
+          activeIconId = nextId;
           syncAppIconButtons(nextId);
+          triggerHaptic("light");
           const label = btn.querySelector("span")?.textContent || nextId;
-          showToast(`App icon updated to ${label}`);
+          showToast(tr("appIconUpdated", { name: label }));
+        } else {
+          triggerHaptic("reject");
+          showToast(tr("appIconUpdateFailed"));
         }
       });
     });
@@ -1320,6 +1473,15 @@ function bindEvents() {
   $("btn-incognito-pill")?.addEventListener("click", () => {
     setIncognitoMode(false);
     showToast("Incognito Mode OFF");
+  });
+
+  renderUsageStatsRow();
+  $("btn-toggle-usage-stats")?.addEventListener("click", () => {
+    if (!saveUsageStatsEnabled(!loadUsageStatsEnabled())) {
+      showToast("Storage is full. This choice lasts until you close the app.");
+    }
+    usageStats.syncNativeTelemetry();
+    renderUsageStatsRow();
   });
 
   $("library-cols-range")?.addEventListener("input", (ev) => {
@@ -1374,6 +1536,7 @@ function bindEvents() {
   const onPickLanguage = (rawLang) => {
     const meta = getLanguageMeta(rawLang);
     applyLanguage(meta.code);
+    if ($("account-pane-general")?.hidden === false) setAccountSubPane("general");
     showToast(meta.toast);
   };
   $("select-language")?.addEventListener("change", (ev) => {
@@ -1661,13 +1824,13 @@ function bindEvents() {
   // Global keyboard shortcuts (1-4 tabs, / -> Search, Escape -> close sheets/reader)
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      const accountOnTop = !document.querySelector(".backdrop.open:not(#modal-account)");
+      if (accountOnTop && $("modal-account")?.classList.contains("open")) goBackInAccount();
       $("modal-library-filter")?.classList.remove("open");
       $("modal-work-detail")?.classList.remove("open");
-      $("modal-account")?.classList.remove("open");
       $("modal-downloads")?.classList.remove("open");
       $("modal-pin")?.classList.remove("open");
       $("modal-create-profile")?.classList.remove("open");
-      if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
       return;
     }
     if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
@@ -1787,7 +1950,6 @@ function bindEvents() {
       showToast(`Export failed: ${err.message}`);
     }
   };
-  $("btn-export-tachibk").addEventListener("click", exportActiveProfileTachibk);
   $("btn-migrate-export").addEventListener("click", exportActiveProfileTachibk);
 
   $("btn-add-manual-work").addEventListener("click", () => {
@@ -1994,8 +2156,23 @@ function bindEvents() {
         const snapshot = await res.json();
         enrichActiveLibraryFromCatalog(snapshot);
       }
-      const cloudRes = await social.contributeLibraryToCatalog({ force: true, silent: false });
       const statusEl = $("catalog-enrich-status");
+      if (!isCatalogAutoContributeEnabled()) {
+        if (statusEl) {
+          statusEl.textContent =
+            "Normalized on this device only, nothing was sent. To use the Komikumo catalog too, turn on Smart Library Normalization in Account.";
+          statusEl.hidden = false;
+        }
+        return;
+      }
+      if (!profileAllowsAutoContribution(getActiveProfile())) {
+        if (statusEl) {
+          statusEl.textContent = "Normalized on this device only. Hidden and PIN-locked profiles never send titles.";
+          statusEl.hidden = false;
+        }
+        return;
+      }
+      const cloudRes = await social.contributeLibraryToCatalog({ force: true, silent: false });
       if (statusEl && (cloudRes.processed > 0 || cloudRes.enrichedCount > 0)) {
         statusEl.textContent = `Smart Normalization synced ${cloudRes.processed} title(s) · enriched ${cloudRes.enrichedCount || 0} locally${cloudRes.chaptersSynced ? ` · ${cloudRes.chaptersSynced} ch.` : ""}.`;
         statusEl.hidden = false;
@@ -2067,14 +2244,13 @@ function bindEvents() {
 
   // Profile & Stealth PIN events
   $("btn-open-downloads")?.addEventListener("click", () => {
-    closeAccountSheet();
     openDownloadsModal();
   });
   $("btn-close-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.remove("open"));
   $("modal-downloads")?.addEventListener("click", (ev) => {
     if (ev.target === $("modal-downloads")) $("modal-downloads").classList.remove("open");
   });
-  $("btn-open-pin-pad")?.addEventListener("click", openPinModal);
+  $("btn-open-pin-pad")?.addEventListener("click", () => openPinModal());
   $("btn-pin-topbar")?.addEventListener("click", () => {
     closeAccountSheet();
     openPinModal();
@@ -2100,6 +2276,8 @@ function bindEvents() {
     renderPinDots();
   });
   $("pin-submit")?.addEventListener("click", submitPinUnlock);
+
+  const findProfileModal = createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
 
   $("btn-open-create-profile")?.addEventListener("click", () => {
     $("create-profile-error").hidden = true;
@@ -2163,17 +2341,10 @@ function bindEvents() {
   detailModal?.addEventListener("click", (ev) => {
     if (ev.target === detailModal) detailModal.classList.remove("open");
   });
-  $("btn-detail-more")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    const dd = $("detail-dropdown");
-    if (!dd) return;
-    dd.hidden = !dd.hidden;
-    $("btn-detail-more")?.setAttribute("aria-expanded", String(!dd.hidden));
-  });
+  createDropdownMenu($("btn-detail-more"), $("detail-dropdown"));
   $("btn-detail-toggle-tech")?.addEventListener("click", () => {
     const wrap = $("detail-tech-wrap");
     if (wrap) wrap.hidden = !wrap.hidden;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
   });
   $("btn-detail-mark-next")?.addEventListener("click", () => {
     if (state.detailWorkId) markNextChapterReadForWork(state.detailWorkId);
@@ -2247,12 +2418,10 @@ function bindEvents() {
   $("btn-detail-cors-devices")?.addEventListener("click", openDevicesFromDetail);
   $("btn-detail-migrate-source")?.addEventListener("click", () => {
     if (!state.detailWork) return;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
     migration.openMigrateSourceModal(state.detailWork);
   });
   $("btn-detail-split")?.addEventListener("click", () => {
     if (!state.detailWorkId) return;
-    if ($("detail-dropdown")) $("detail-dropdown").hidden = true;
     splitMergedWork(state.detailWorkId);
   });
   $("btn-detail-delete")?.addEventListener("click", () => {
@@ -2411,15 +2580,14 @@ function bindEvents() {
   });
 
   // Haptic feedback preference toggle
-  const renderHapticsBadge = () => {
-    const badge = $("account-haptics-badge");
-    if (badge) badge.textContent = isHapticsEnabled() ? "On" : "Off";
+  const renderHapticsSwitch = () => {
+    $("btn-toggle-haptics")?.setAttribute("aria-checked", String(isHapticsEnabled()));
   };
-  renderHapticsBadge();
+  renderHapticsSwitch();
   $("btn-toggle-haptics")?.addEventListener("click", () => {
     const next = !isHapticsEnabled();
     setHapticsEnabled(next);
-    renderHapticsBadge();
+    renderHapticsSwitch();
     if (next) triggerHaptic("confirm");
     showToast(next ? "Haptic feedback enabled" : "Haptic feedback muted");
   });
@@ -2617,7 +2785,6 @@ function bindEvents() {
   const statsModal = $("modal-reading-stats");
   let lastComputedStats = null;
   const openReadingStatsModal = () => {
-    closeAccountSheet();
     const profile = getActiveProfile();
     const works = getLibrary();
     const progress = loadProfileProgress(profile.profileId);
@@ -2868,7 +3035,6 @@ function bindEvents() {
   // Download Queue & floating status bar events
   const dlQueueModal = $("modal-download-queue");
   const openDownloadQueueModal = () => {
-    closeAccountSheet();
     downloads.updateDownloadUi();
     dlQueueModal?.classList.add("open");
   };
@@ -2912,7 +3078,6 @@ function bindEvents() {
     appUpdateBtn.hidden = false;
     appUpdateBtn.addEventListener("click", () => {
       if (pendingUpdateInfo?.hasUpdate && pendingUpdateInfo.downloadUrl) {
-        closeAccountSheet();
         openAppUpdateSheet(pendingUpdateInfo);
         return;
       }
@@ -2939,6 +3104,8 @@ function bindEvents() {
     renderStatusFooter();
     showToast("Sync settings saved for active profile");
   });
+  $("sync-e2e-secret")?.addEventListener("input", (ev) => sync.rememberE2eSecret(ev.target.value));
+  $("btn-sync-link-main")?.addEventListener("click", () => sync.linkActiveProfileToMain());
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
@@ -2996,42 +3163,67 @@ function bindEvents() {
 
   // First-Run Welcome Onboarding sheet
   const onboardModal = $("modal-onboarding");
-  const dismissOnboarding = () => {
+  let afterOnboarding = null;
+  const closeOnboarding = () => {
     saveOnboardingSeen(true);
     onboardModal?.classList.remove("open");
+    const next = afterOnboarding;
+    afterOnboarding = null;
+    next?.();
   };
+  // Every way out of the welcome step goes through the normalization question first,
+  // including sign-in, which leaves the page.
+  const leaveWelcome = (next = null) => {
+    afterOnboarding = next;
+    if (getCatalogContribChoice() === "ask") {
+      saveOnboardingSeen(true);
+      openOnboardingStep("normalize");
+      return;
+    }
+    closeOnboarding();
+  };
+  const answerNormalizeQuestion = (accepted) => {
+    setCatalogAutoContributeEnabled(accepted);
+    social.renderCatalogContribSwitch();
+    if (accepted) social.scheduleLibraryCatalogContribution(3000);
+    closeOnboarding();
+  };
+  // Closing the question without choosing counts as a no.
+  const dismissOnboarding = () => {
+    if (isNormalizeQuestionOpen()) answerNormalizeQuestion(false);
+    else leaveWelcome();
+  };
+  $("btn-normalize-yes")?.addEventListener("click", () => answerNormalizeQuestion(true));
+  $("btn-normalize-no")?.addEventListener("click", () => answerNormalizeQuestion(false));
   $("btn-onboard-glc-signin")?.addEventListener("click", () => {
-    dismissOnboarding();
-    startGlcOAuthSignIn();
+    leaveWelcome(() => startGlcOAuthSignIn());
   });
   $("btn-onboard-add-source")?.addEventListener("click", () => {
-    dismissOnboarding();
-    navigateToAddFirstSource();
+    leaveWelcome(() => navigateToAddFirstSource());
   });
   $("btn-onboard-try-creators")?.addEventListener("click", () => {
-    dismissOnboarding();
-    navigateToCreatorsShelf();
+    leaveWelcome(() => navigateToCreatorsShelf());
   });
   $("btn-onboard-glc-signup")?.addEventListener("click", () => {
     saveOnboardingSeen(true);
   });
   $("btn-onboard-byos")?.addEventListener("click", () => {
-    dismissOnboarding();
-    openAccountSheet("sync");
-    if ($("sync-advanced-details")) $("sync-advanced-details").open = true;
+    leaveWelcome(() => {
+      openAccountSheet("sync");
+      if ($("sync-advanced-details")) $("sync-advanced-details").open = true;
+    });
   });
   $("btn-onboard-tachibk")?.addEventListener("click", () => {
-    dismissOnboarding();
-    openAccountSheet("backup");
+    leaveWelcome(() => openAccountSheet("backup"));
   });
   $("btn-onboard-skip")?.addEventListener("click", () => {
-    dismissOnboarding();
-    if (shouldGuideToAddSource(getZeroSourceState())) {
-      navigateToAddFirstSource();
-    }
+    leaveWelcome(() => {
+      if (shouldGuideToAddSource(getZeroSourceState())) navigateToAddFirstSource();
+    });
   });
   onboardModal?.addEventListener("click", (ev) => {
-    if (ev.target === onboardModal) dismissOnboarding();
+    // A stray tap outside must not answer the question for them.
+    if (ev.target === onboardModal && !isNormalizeQuestionOpen()) dismissOnboarding();
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape" && onboardModal?.classList.contains("open")) {
@@ -3062,6 +3254,8 @@ function bindEvents() {
     "modal-work-detail",
     "modal-profile",
     "modal-pin",
+    "modal-create-profile",
+    "modal-find-profile",
     "modal-account",
     "modal-reader-display",
   ];
@@ -3117,11 +3311,13 @@ function bindEvents() {
       if (el?.classList.contains("open")) {
         triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
-        else if (id === "modal-account") closeAccountSheet();
+        else if (id === "modal-account") goBackInAccount();
+        else if (id === "modal-find-profile") findProfileModal.close();
         else el.classList.remove("open");
         return true;
       }
     }
+    if (profileVaultView.closeProfileMenus()) return true;
     const pluginDrawer = $("drawer-plugin-setup");
     if (pluginDrawer && !pluginDrawer.hidden) {
       pluginDrawer.hidden = true;
@@ -3144,12 +3340,30 @@ function bindEvents() {
   };
 }
 
+function isNormalizeQuestionOpen() {
+  return Boolean($("modal-onboarding")?.classList.contains("open")) && !$("onboard-step-normalize")?.hidden;
+}
+
+function openOnboardingStep(step) {
+  const modal = $("modal-onboarding");
+  if (!modal) return;
+  const asking = step === "normalize";
+  if ($("onboard-step-welcome")) $("onboard-step-welcome").hidden = asking;
+  if ($("onboard-step-normalize")) $("onboard-step-normalize").hidden = !asking;
+  modal.setAttribute("aria-labelledby", asking ? "onboarding-normalize-title" : "onboarding-title");
+  modal.classList.add("open");
+  if (asking) $("onboarding-normalize-title")?.focus({ preventScroll: true });
+}
+
 function maybeShowFirstRunOnboarding() {
-  if (loadOnboardingSeen()) return;
-  if (getLibrary().length > 0) return;
-  if (isSyncConfiguredForProfile(getActiveProfile().profileId)) return;
   if (new URLSearchParams(window.location.search).has("code")) return;
-  $("modal-onboarding")?.classList.add("open");
+  const isFreshStart =
+    !loadOnboardingSeen() &&
+    getLibrary().length === 0 &&
+    !isSyncConfiguredForProfile(getActiveProfile().profileId);
+  if (isFreshStart) openOnboardingStep("welcome");
+  // Already using the app, or left before answering: ask only the question.
+  else if (getCatalogContribChoice() === "ask") openOnboardingStep("normalize");
 }
 
 /* ---------- BOOTSTRAP ---------- */
@@ -3162,7 +3376,7 @@ async function boot() {
   const bootParams = new URLSearchParams(window.location.search);
   const hasOAuthCode = bootParams.has("code");
   if (hasOAuthCode) {
-    state.syncLoadingMessage = "Completing GLC Account sign-in…";
+    state.syncLoadingMessage = "Completing GL Account sign-in…";
   } else if (getLibrary().length === 0 && isSyncConfiguredForProfile(bootProfileId)) {
     state.syncLoadingMessage = "Syncing your library from GLC Drive…";
   }
@@ -3218,11 +3432,12 @@ async function boot() {
           // ignore outside native Android
         }
       },
+      () => sync.flushPendingAutoPush(),
     );
     $("wasm-dot")?.classList.add("ready");
     if ($("wasm-label")) $("wasm-label").textContent = "Engine ready";
     const sameBootProfile = getActiveProfile().profileId === bootProfileId;
-    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile });
+    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile, isBoot: true });
     renderStatusFooter();
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();

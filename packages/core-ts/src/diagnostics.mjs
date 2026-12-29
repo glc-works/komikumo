@@ -4,7 +4,7 @@
  */
 export function formatSyncDiagnostics(info = {}) {
   const lines = [
-    "MSync Diagnostics",
+    "Komikumo Diagnostics",
     `App version: ${info.appVersion || "web"} (${info.platform || "web"}${info.flavor ? `/${info.flavor}` : ""})`,
     `Core engine: ${info.coreVersion || "unknown"}`,
     `Profile: ${info.profileName || "Default"} (${info.profileId || "default"}${info.isStealth ? ", stealth" : ""})`,

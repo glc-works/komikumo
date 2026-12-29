@@ -40,7 +40,7 @@ private data class GitHubAssetDto(
  */
 object AppUpdateChecker {
     const val RELEASES_API_URL =
-        "https://api.github.com/repos/glc-works/komikumo/releases?per_page=15"
+        "https://api.github.com/repos/glc-works/komikumo/releases?per_page=30"
 
     private const val MAX_RELEASE_NOTES_CHARS = 2400
 
@@ -108,7 +108,7 @@ object AppUpdateChecker {
             latestTag = release.tagName,
             latestVersion = latestVersion,
             hasUpdate = hasUpdate,
-            downloadUrl = apkAsset?.browserDownloadUrl ?: release.htmlUrl,
+            downloadUrl = apkAsset?.browserDownloadUrl.orEmpty(),
             releaseUrl = release.htmlUrl,
             releaseNotes = cleanNotes,
             assetSizeBytes = apkAsset?.size ?: 0L,
@@ -127,7 +127,7 @@ object AppUpdateChecker {
                     method = "GET",
                     headers = mapOf(
                         "Accept" to "application/vnd.github+json",
-                        "User-Agent" to "MSync-Android/$currentVersion",
+                        "User-Agent" to "Komikumo-Android/$currentVersion",
                     ),
                 ),
             )

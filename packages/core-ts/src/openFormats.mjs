@@ -1229,7 +1229,7 @@ export function extractPdfComicPages(pdfBytes) {
 // ---------------------------------------------------------------------------
 
 const FORBIDDEN_JS_ESCAPE_RE =
-  /(?:\b(?:__proto__|constructor|eval|Function|importScripts|XMLHttpRequest|WebSocket|Proxy|Reflect)\b|\brequire\s*\(|\bimport\s*\()/;
+  /(?:\b(?:__proto__|constructor|prototype|getPrototypeOf|setPrototypeOf|eval|Function|importScripts|XMLHttpRequest|WebSocket|EventSource|Proxy|Reflect|postMessage|globalThis|self|window|document|localStorage|sessionStorage|indexedDB|caches|BroadcastChannel)\b|\brequire\s*\(|\bimport\s*\()/;
 
 export const DEFAULT_JS_SANDBOX_TIMEOUT_MS = 2_000;
 
@@ -1260,12 +1260,43 @@ export function validateJsSandboxBundle(bundle) {
   if (forbidden) {
     throw new Error(`Sandboxed JS script contains forbidden escape token: '${forbidden[0].trim()}'`);
   }
+  // Reject computed property escapes on primitive/function literals (e.g. ""["con"+"structor"])
+  if (/(?:["'`]\s*\[|\(\s*\)\s*\[|\bfromCharCode\b)/.test(script)) {
+    throw new Error("Sandboxed JS script contains disallowed dynamic property access");
+  }
   return true;
 }
 
 function buildSandboxWrapperSource(script, fnName, ctxJson) {
+  const shadowedParams = [
+    "fetch",
+    "XMLHttpRequest",
+    "WebSocket",
+    "EventSource",
+    "importScripts",
+    "indexedDB",
+    "caches",
+    "BroadcastChannel",
+    "navigator",
+    "storage",
+    "postMessage",
+    "onmessage",
+    "close",
+    "require",
+    "process",
+    "globalThis",
+    "window",
+    "self",
+    "document",
+    "localStorage",
+    "sessionStorage",
+    "Function",
+    "Deno",
+    "Bun",
+  ];
+  const undefinedArgs = shadowedParams.map(() => "undefined").join(", ");
   return `
-    (function(fetch, XMLHttpRequest, WebSocket, importScripts, require, process, globalThis, window, self, document, localStorage, sessionStorage, indexedDB, navigator, Deno, Bun) {
+    (function(${shadowedParams.join(", ")}) {
       "use strict";
       var exports = {};
       var module = { exports: exports };
@@ -1284,7 +1315,7 @@ function buildSandboxWrapperSource(script, fnName, ctxJson) {
       }
       var __out = __target(JSON.parse(${JSON.stringify(ctxJson)}));
       return JSON.stringify(__out === undefined ? null : __out);
-    })(undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined);
+    })(${undefinedArgs});
   `;
 }
 
@@ -1310,24 +1341,51 @@ function invokeSandboxedJsSync(script, fnName, ctx, timeoutMs = DEFAULT_JS_SANDB
     const raw = vm.runInContext(source, sandbox, { timeout: timeoutMs });
     return raw ? JSON.parse(raw) : null;
   }
-  const runner = new Function(`return ${source}`);
-  const raw = runner();
-  return raw ? JSON.parse(raw) : null;
+  throw new Error("Sandboxed JS requires an isolated Web Worker or Node VM runtime");
 }
 
 async function invokeSandboxedJsInWebWorker(script, fnName, ctxJson, timeoutMs) {
   const workerSource = `
     "use strict";
-    try { delete self.fetch; } catch (_) {}
-    try { delete self.XMLHttpRequest; } catch (_) {}
-    try { delete self.WebSocket; } catch (_) {}
-    try { delete self.importScripts; } catch (_) {}
-    self.onmessage = function(ev) {
+    var __postMessage = self.postMessage.bind(self);
+    (function() {
+      var blocked = [
+        "fetch",
+        "XMLHttpRequest",
+        "WebSocket",
+        "EventSource",
+        "importScripts",
+        "indexedDB",
+        "caches",
+        "BroadcastChannel",
+        "navigator",
+        "storage",
+        "postMessage"
+      ];
+      for (var i = 0; i < blocked.length; i++) {
+        var name = blocked[i];
+        try {
+          Object.defineProperty(self, name, {
+            value: undefined,
+            configurable: false,
+            writable: false
+          });
+        } catch (_) {
+          try { delete self[name]; } catch (__) {}
+        }
+      }
+      try {
+        Object.freeze(Object.prototype);
+        Object.freeze(Array.prototype);
+        Object.freeze(Function.prototype);
+      } catch (_) {}
+    })();
+    self.onmessage = function() {
       try {
         var res = ${buildSandboxWrapperSource(script, fnName, ctxJson)}
-        self.postMessage({ ok: true, raw: res });
+        __postMessage({ ok: true, raw: res });
       } catch (err) {
-        self.postMessage({ ok: false, error: err && err.message ? String(err.message) : String(err) });
+        __postMessage({ ok: false, error: err && err.message ? String(err.message) : String(err) });
       }
     };
   `;
@@ -1397,7 +1455,7 @@ async function invokeSandboxedJsAsync(script, fnName, ctx, timeoutMs = DEFAULT_J
   ) {
     return invokeSandboxedJsInWebWorker(script, fnName, ctxJson, timeoutMs);
   }
-  return invokeSandboxedJsSync(script, fnName, ctx, timeoutMs);
+  throw new Error("Sandboxed JS requires an isolated Web Worker or Node VM runtime");
 }
 
 function finalizeBuiltRequest(bundle, out) {

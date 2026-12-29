@@ -571,23 +571,32 @@ export function createReaderManager(ctx) {
     const nextItem = q[nextIdx];
     state.reader.preloadedNext = { index: nextIdx, pending: true, urls: null };
     if (nextItem.kind === "online") {
-      const httpFetch = getRuntimeHttpFetch();
-      const fetchPages =
-        nextItem.providerType === "msync_plugin" && nextItem.pluginBundle && state.bridge
-          ? new SourcePluginClient({ bridge: state.bridge, httpFetch }).pages({
-              bundle: nextItem.pluginBundle,
-              allowNsfw: activeProfileAllowsNsfw(),
-              chapterId: nextItem.chapter.id || nextItem.chapter.url,
-            })
-          : nextItem.providerType === "komga"
-            ? new KomgaProvider({ baseUrl: nextItem.baseUrl, authHeader: nextItem.authHeader, httpFetch }).listBookPages(
-                nextItem.chapter.bookId,
-              )
-            : new SuwayomiProvider({
-                baseUrl: nextItem.baseUrl,
-                authHeader: nextItem.authHeader,
-                httpFetch,
-              }).listChapterPages(nextItem.chapter.mangaId, nextItem.chapter.chapterIndex);
+      const baseHttpFetch = getRuntimeHttpFetch();
+      let fetchPages = null;
+      if (nextItem.providerType === "msync_plugin" && nextItem.pluginBundle && state.bridge) {
+        const pluginFetch = ctx.plugins?.getPluginFetchFor?.(nextItem.pluginBundle) || baseHttpFetch;
+        fetchPages = new SourcePluginClient({ bridge: state.bridge, httpFetch: pluginFetch }).pages({
+          bundle: nextItem.pluginBundle,
+          allowNsfw: activeProfileAllowsNsfw(),
+          chapterId: nextItem.chapter.id || nextItem.chapter.url,
+        });
+      } else if (nextItem.providerType === "komga" && nextItem.baseUrl) {
+        fetchPages = new KomgaProvider({
+          baseUrl: nextItem.baseUrl,
+          authHeader: nextItem.authHeader,
+          httpFetch: baseHttpFetch,
+        }).listBookPages(nextItem.chapter.bookId);
+      } else if (nextItem.providerType === "suwayomi" && nextItem.baseUrl) {
+        fetchPages = new SuwayomiProvider({
+          baseUrl: nextItem.baseUrl,
+          authHeader: nextItem.authHeader,
+          httpFetch: baseHttpFetch,
+        }).listChapterPages(nextItem.chapter.mangaId, nextItem.chapter.chapterIndex);
+      } else {
+        // android_apk & msync_creator resolve pages on demand; don't fall through to SuwayomiProvider.
+        state.reader.preloadedNext = null;
+        return;
+      }
       fetchPages
         .then((info) => {
           if (!nextItem.authHeader && nextItem.providerType !== "msync_plugin") {
