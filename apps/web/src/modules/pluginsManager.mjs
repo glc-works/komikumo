@@ -7,6 +7,8 @@ import {
   SourcePluginClient,
   wrapFetchWithPluginAuth,
   filterAndSortChapters,
+  normalizeSourceId,
+  computePortableSourceId,
 } from "../../../../packages/core-ts/src/index.mjs";
 import { unwrapEnvelope } from "../wasmBridge.mjs";
 import {
@@ -258,9 +260,8 @@ export function selectChapterUpdateCandidates({
         resolvedType = "msync_plugin";
         break;
       }
-      const sidNum = Number(b.sourceId);
-      const sidStr = Number.isFinite(sidNum) && sidNum > 0 ? String(Math.trunc(sidNum)) : "";
-      if ((b.provider === "android_apk" || (!b.provider && sidStr)) && sidStr && apkSourceIds.has(sidStr)) {
+      const sidStr = normalizeSourceId(b.sourceId);
+      if ((b.provider === "android_apk" || (!b.provider && sidStr !== "0")) && sidStr !== "0" && apkSourceIds.has(sidStr)) {
         chosenBinding = { ...b, provider: "android_apk", sourceId: sidStr };
         resolvedType = "android_apk";
         break;
@@ -1387,22 +1388,51 @@ export function createPluginsManager(ctx) {
           showToast(`Removed "${savedRepo.name || savedRepo.repoId}"`);
         });
 
+        const resolvePluginIconUrl = (manifest, explicitIconUrl = "", bundle = null) => {
+          const direct = String(explicitIconUrl || manifest?.iconUrl || bundle?.iconUrl || "").trim();
+          if (/^https:\/\//i.test(direct)) return direct;
+          const base = String(bundle?.baseUrl || bundle?.siteUrl || bundle?.feedUrl || "").trim();
+          if (/^https:\/\//i.test(base)) {
+            try {
+              const host = new URL(base).host;
+              if (host) return `https://${host}/favicon.ico`;
+            } catch {
+              // ignore invalid url
+            }
+          }
+          const firstHost = String((manifest?.allowedHosts || [])[0] || "").trim().toLowerCase();
+          if (firstHost && !firstHost.includes("*") && firstHost.includes(".")) {
+            return `https://${firstHost}/favicon.ico`;
+          }
+          return "";
+        };
+        const renderPluginIconHtml = (name, iconUrl) => {
+          const initial = String(name || "?").trim().charAt(0).toUpperCase() || "?";
+          if (!iconUrl) {
+            return `<span class="tag-badge" style="display:inline-flex;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`;
+          }
+          return `<img src="${escapeHtml(iconUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:7px;object-fit:cover;flex-shrink:0;background:var(--surface-2);" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"><span class="tag-badge" style="display:none;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`;
+        };
         const entriesEl = wrap.querySelector("[data-repo-entries]");
         for (const entry of visibleEntries) {
           const already = installedMap.get(entry.manifest.pluginId);
           const upToDate =
             already &&
             already.sha256Hex?.toLowerCase() === String(entry.sha256Hex || "").toLowerCase();
+          const entryIconUrl = resolvePluginIconUrl(entry.manifest, entry.iconUrl, entry.bundle);
           const row = document.createElement("div");
           row.className = "profile-item";
           row.innerHTML = `
-            <div style="min-width:0;">
-              <div style="font-weight:600; font-size:13.5px;">${escapeHtml(entry.manifest.name)} <span class="muted mono" style="font-weight:400; font-size:11.5px;">v${escapeHtml(entry.manifest.version)}</span></div>
-              <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
-                <span class="tag-badge">${escapeHtml(String(entry.manifest.lang || "all").toUpperCase())}</span>
-                <span class="tag-badge">${escapeHtml(formatPluginKindLabel(entry.kind))}</span>
-                ${entry.manifest.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">NSFW</span>` : ""}
-                <span class="tag-badge mono">SHA-256: ${escapeHtml(String(entry.sha256Hex || "").slice(0, 10))}…</span>
+            <div class="row" style="gap:10px; align-items:center; min-width:0; flex:1;">
+              ${renderPluginIconHtml(entry.manifest.name, entryIconUrl)}
+              <div style="min-width:0;">
+                <div style="font-weight:600; font-size:13.5px;">${escapeHtml(entry.manifest.name)} <span class="muted mono" style="font-weight:400; font-size:11.5px;">v${escapeHtml(entry.manifest.version)}</span></div>
+                <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
+                  <span class="tag-badge">${escapeHtml(String(entry.manifest.lang || "all").toUpperCase())}</span>
+                  <span class="tag-badge">${escapeHtml(formatPluginKindLabel(entry.kind))}</span>
+                  ${entry.manifest.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">NSFW</span>` : ""}
+                  <span class="tag-badge mono">SHA-256: ${escapeHtml(String(entry.sha256Hex || "").slice(0, 10))}…</span>
+                </div>
               </div>
             </div>
             <button class="btn btn-sm ${upToDate ? "" : "btn-primary"}" data-install-entry="1">${upToDate ? "Installed ✓" : already ? "Update" : "Install"}</button>
@@ -1536,16 +1566,41 @@ export function createPluginsManager(ctx) {
         selectEl.appendChild(opt);
 
         const hasAuth = Boolean(localAuthMap[m.pluginId]);
+        const iconUrl = (() => {
+          const direct = String(rec.iconUrl || m.iconUrl || rec.bundle?.iconUrl || "").trim();
+          if (/^https:\/\//i.test(direct)) return direct;
+          const base = String(rec.bundle?.baseUrl || rec.bundle?.siteUrl || rec.bundle?.feedUrl || "").trim();
+          if (/^https:\/\//i.test(base)) {
+            try {
+              const host = new URL(base).host;
+              if (host) return `https://${host}/favicon.ico`;
+            } catch {
+              // ignore
+            }
+          }
+          const firstHost = String((m.allowedHosts || [])[0] || "").trim().toLowerCase();
+          if (firstHost && !firstHost.includes("*") && firstHost.includes(".")) {
+            return `https://${firstHost}/favicon.ico`;
+          }
+          return "";
+        })();
+        const initial = String(m.name || "?").trim().charAt(0).toUpperCase() || "?";
+        const iconHtml = iconUrl
+          ? `<img src="${escapeHtml(iconUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" style="width:28px;height:28px;border-radius:7px;object-fit:cover;flex-shrink:0;background:var(--surface-2);" onerror="this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='inline-flex';"><span class="tag-badge" style="display:none;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`
+          : `<span class="tag-badge" style="display:inline-flex;width:28px;height:28px;border-radius:7px;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;">${escapeHtml(initial)}</span>`;
         const row = document.createElement("div");
         row.className = "profile-item";
         row.innerHTML = `
-          <div style="min-width:0;">
-            <div style="font-weight:600; font-size:13.5px;">${escapeHtml(m.name)}</div>
-            <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
-              <span class="tag-badge">${escapeHtml(String(m.lang || "all").toUpperCase())}</span>
-              <span class="tag-badge">v${escapeHtml(m.version)}</span>
-              ${hasAuth ? `<span class="tag-badge" style="color:var(--ok);">🔑 Signed In</span>` : ""}
-              ${m.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">18+</span>` : ""}
+          <div class="row" style="gap:10px; align-items:center; min-width:0; flex:1;">
+            ${iconHtml}
+            <div style="min-width:0;">
+              <div style="font-weight:600; font-size:13.5px;">${escapeHtml(m.name)}</div>
+              <div class="row" style="margin-top:4px; gap:6px; flex-wrap:wrap;">
+                <span class="tag-badge">${escapeHtml(String(m.lang || "all").toUpperCase())}</span>
+                <span class="tag-badge">v${escapeHtml(m.version)}</span>
+                ${hasAuth ? `<span class="tag-badge" style="color:var(--ok);">🔑 Signed In</span>` : ""}
+                ${m.isNsfw ? `<span class="tag-badge" style="color:var(--accent);">18+</span>` : ""}
+              </div>
             </div>
           </div>
           <div class="row" style="gap:6px; flex-shrink:0;">
@@ -1739,6 +1794,7 @@ export function createPluginsManager(ctx) {
         sha256Hex: verified.sha256Hex,
         kind: verified.kind,
         bundle: verified.bundle,
+        iconUrl: entry.iconUrl || verified.manifest.iconUrl || verified.bundle?.iconUrl || null,
         authConfig: verified.authConfig || null,
         repoIndexUrl: repoIndexUrl || null,
         pluginUrl: entry.pluginUrl || null,
@@ -1944,7 +2000,7 @@ export function createPluginsManager(ctx) {
       provider: "msync_plugin",
       pluginId: m.pluginId,
       pluginName: m.name,
-      sourceId: 0,
+      sourceId: computePortableSourceId(m.pluginId, m.lang),
       mangaId: item.id || item.url,
       url: item.url || item.id,
     };
