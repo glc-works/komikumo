@@ -344,6 +344,7 @@ export function createSyncManager(ctx) {
     renderHome,
     renderStatusFooter,
     mergeWorksIntoPrimary,
+    openAccountSheet,
     upsertWorkWithCanonicalMatch,
   } = ctx;
 
@@ -506,18 +507,15 @@ export function createSyncManager(ctx) {
     } catch {
       // ignore storage restrictions
     }
-    renderSyncWifiOnlyBadge();
+    renderSyncWifiOnlySwitch();
     const active = getActiveProfile?.();
     if (active) {
       updateGlcOAuthStatusUi(loadProfileSyncConfig(active.profileId));
     }
   }
 
-  function renderSyncWifiOnlyBadge() {
-    const badge = $("account-sync-wifi-badge");
-    if (badge) {
-      badge.textContent = isSyncWifiOnlyEnabled() ? "On" : "Off";
-    }
+  function renderSyncWifiOnlySwitch() {
+    $("btn-toggle-sync-wifi-only")?.setAttribute("aria-checked", String(isSyncWifiOnlyEnabled()));
   }
 
   function isSaveDataEnabled() {
@@ -572,7 +570,7 @@ export function createSyncManager(ctx) {
           }
         });
       } else {
-        $("btn-topbar-account")?.click();
+        openAccountSheet("sync");
       }
     });
   }
@@ -2630,7 +2628,7 @@ export function createSyncManager(ctx) {
     getAutoSyncState,
     isSyncWifiOnlyEnabled,
     setSyncWifiOnlyEnabled,
-    renderSyncWifiOnlyBadge,
+    renderSyncWifiOnlySwitch,
     buildDiagnosticsText,
     renderDiagnosticsPanel,
     getPeerInstalledExtensions,

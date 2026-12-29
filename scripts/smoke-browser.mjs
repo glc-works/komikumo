@@ -274,7 +274,7 @@ async function main() {
         document.getElementById("btn-normalize-no")?.click();
         normalizeQuestion.after = localStorage.getItem(choiceKey);
         normalizeQuestion.closed = !onboardModal.classList.contains("open");
-        normalizeQuestion.badge = document.getElementById("account-catalog-contrib-badge")?.textContent;
+        normalizeQuestion.checked = document.getElementById("btn-toggle-catalog-contrib")?.getAttribute("aria-checked");
       }
       // Fresh empty profiles guide straight to Browse ("Add Your First Source") after onboarding.
       const browseGuided = Boolean(document.getElementById("view-browse")?.classList.contains("active"));
@@ -296,6 +296,18 @@ async function main() {
       document.getElementById("btn-topbar-account")?.click();
       document.querySelector("#topbar-profile-menu [data-profile-menu-settings]")?.click();
       const accountOpen = Boolean(document.getElementById("modal-account")?.classList.contains("open"));
+      const accountPage = document.querySelector("#modal-account .modal");
+      const accountFillsScreen = accountPage.offsetWidth === innerWidth && accountPage.offsetHeight === innerHeight;
+      // Every Settings sub-page opens from its row, and Android back returns to the main list first.
+      const isShown = (id) => document.getElementById(id)?.hidden === false;
+      const brokenAccountPages = [...document.querySelectorAll("#account-pane-main [data-account-sub]")]
+        .map((row) => row.dataset.accountSub)
+        .filter((sub) => {
+          document.querySelector(\`[data-account-sub="\${sub}"]\`).click();
+          const opened = isShown(\`account-pane-\${sub}\`) && !isShown("account-pane-main");
+          window.__MSYNC_ANDROID_BACK__();
+          return !opened || !isShown("account-pane-main");
+        });
 
       const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
       return {
@@ -304,6 +316,8 @@ async function main() {
         homeVisible,
         navChecks,
         accountOpen,
+        accountFillsScreen,
+        brokenAccountPages,
         scrollWidth: document.documentElement.scrollWidth,
         innerWidth: window.innerWidth,
         overflow,
@@ -318,7 +332,7 @@ async function main() {
       nq.pending !== null ||
       nq.after !== "no" ||
       !nq.closed ||
-      nq.badge !== "Off"
+      nq.checked !== "false"
     ) {
       throw new Error(`First-run normalization question failed: ${JSON.stringify(report)}`);
     }
@@ -333,8 +347,26 @@ async function main() {
     if (!report.accountOpen) {
       throw new Error("Settings did not open from the profile menu under #btn-topbar-account");
     }
+    if (!report.accountFillsScreen) {
+      throw new Error("Account & Settings must open as a full page on phones");
+    }
+    if (report.brokenAccountPages.length) {
+      throw new Error(`Account sub-pages failed to open or go back: ${report.brokenAccountPages.join(", ")}`);
+    }
     if (report.overflow) {
       throw new Error(`Horizontal overflow on mobile 390px: scrollWidth=${report.scrollWidth} > innerWidth=${report.innerWidth}`);
+    }
+
+    // Android back closes the dialog on top of Settings, not Settings underneath it.
+    const findProfileBack = await cdp.eval(`(() => {
+      const isOpen = (id) => document.getElementById(id).classList.contains("open");
+      document.getElementById("btn-open-find-profile").click();
+      const opened = isOpen("modal-find-profile") && isOpen("modal-account");
+      window.__MSYNC_ANDROID_BACK__();
+      return opened && !isOpen("modal-find-profile") && isOpen("modal-account");
+    })()`);
+    if (!findProfileBack) {
+      throw new Error("Android back did not close the find-profile dialog above Settings");
     }
 
     // Profile menu: an open profile switches at once, a PIN profile stays shut until its own PIN

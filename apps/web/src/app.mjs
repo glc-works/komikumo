@@ -278,18 +278,14 @@ const usageStats = createUsageStats({
 
 function renderUsageStatsRow() {
   if ($("btn-toggle-usage-stats")) $("btn-toggle-usage-stats").hidden = !usageStats.isAvailable;
-  if ($("account-usage-stats-badge")) {
-    $("account-usage-stats-badge").textContent = loadUsageStatsEnabled() ? "On" : "Off";
-  }
+  $("btn-toggle-usage-stats")?.setAttribute("aria-checked", String(loadUsageStatsEnabled()));
 }
 
 function setIncognitoMode(enabled) {
   state.incognitoMode = Boolean(enabled);
   usageStats.syncNativeTelemetry();
   if ($("btn-incognito-pill")) $("btn-incognito-pill").hidden = !state.incognitoMode;
-  if ($("account-incognito-badge")) {
-    $("account-incognito-badge").textContent = state.incognitoMode ? "On" : "Off";
-  }
+  $("btn-toggle-incognito")?.setAttribute("aria-checked", String(state.incognitoMode));
   try {
     if (state.incognitoMode) {
       window.__MSYNC_ANDROID_BRIDGE__?.setPrivacyMode?.(true);
@@ -333,6 +329,10 @@ function setAccountSubPane(subPane = "main") {
     sync: { el: $("account-pane-sync"), title: t("accountCloudSync", lang) },
     vault: { el: $("account-pane-vault"), title: t("accountProfiles", lang) },
     backup: { el: $("account-pane-backup"), title: t("accountBackup", lang) },
+    privacy: { el: $("account-pane-privacy"), title: t("accountPrivacy", lang) },
+    appearance: { el: $("account-pane-appearance"), title: t("accountAppearance", lang) },
+    general: { el: $("account-pane-general"), title: t("accountGeneral", lang) },
+    about: { el: $("account-pane-about"), title: t("accountHelpAbout", lang) },
   };
   const target = panes[subPane] ? subPane : "main";
   for (const [key, cfg] of Object.entries(panes)) {
@@ -340,9 +340,14 @@ function setAccountSubPane(subPane = "main") {
   }
   const titleEl = $("account-sheet-title");
   if (titleEl) titleEl.textContent = panes[target].title;
-  const backBtn = $("btn-account-back");
-  if (backBtn) backBtn.hidden = target === "main";
-  if (target === "sync") {
+  const backLabel = $("account-back-label");
+  if (backLabel) {
+    backLabel.textContent = target === "main" ? getLocalizedViewTitle(state.activeView) : t("accountTitle", lang);
+  }
+  if (target === "main") {
+    const activeTheme = document.querySelector('[data-theme-pick][aria-pressed="true"] .account-row-text');
+    if ($("account-theme-meta")) $("account-theme-meta").textContent = activeTheme?.textContent || "";
+  } else if (target === "sync") {
     void appCtx.sync?.renderDiagnosticsPanel?.();
   } else if (target === "backup") {
     void appCtx.backups?.renderAutoBackupPanel?.();
@@ -362,6 +367,11 @@ function openAccountSheet(subPane = "main") {
 
 function closeAccountSheet() {
   $("modal-account")?.classList.remove("open");
+}
+
+function goBackInAccount() {
+  if ($("account-pane-main")?.hidden) setAccountSubPane("main");
+  else closeAccountSheet();
 }
 
 function openDownloadsModal() {
@@ -685,7 +695,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false, isBoot = fals
   if ($("global-search-input")) $("global-search-input").value = "";
   resetReaderOnProfileSwitch();
   hydrateReaderPrefs();
-  renderSyncWifiOnlyBadge();
+  renderSyncWifiOnlySwitch();
   usageStats.syncNativeTelemetry();
   usageStats.countView(state.activeView);
 
@@ -1245,6 +1255,7 @@ const appCtx = {
   syncFilterSheetControls: () => syncFilterSheetControls(),
   onActiveProfileChanged,
   switchView,
+  openAccountSheet,
   toCanonicalWorkPayload,
   mergeWorksIntoPrimary,
   upsertWorkWithCanonicalMatch,
@@ -1347,7 +1358,7 @@ const {
   startLiveSyncPolling,
   isSyncWifiOnlyEnabled,
   setSyncWifiOnlyEnabled,
-  renderSyncWifiOnlyBadge,
+  renderSyncWifiOnlySwitch,
 } = sync;
 
 const {
@@ -1389,17 +1400,15 @@ function bindEvents() {
 
   // Topbar Sync Ring & Account Sheet (Apple Books-style)
   $("btn-topbar-sync")?.addEventListener("click", triggerQuickSync);
+  $("btn-account-back")?.addEventListener("click", goBackInAccount);
+  // The desktop rail stays reachable beside the page.
+  document.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", closeAccountSheet));
   const profileMenuActions = {
     onManage: () => openAccountSheet("vault"),
     onSettings: () => openAccountSheet("main"),
   };
   profileVaultView.bindProfileMenu($("btn-topbar-account"), $("topbar-profile-menu"), profileMenuActions);
   profileVaultView.bindProfileMenu($("btn-open-account-rail"), $("rail-profile-menu"), profileMenuActions);
-  $("btn-close-account")?.addEventListener("click", closeAccountSheet);
-  $("btn-account-back")?.addEventListener("click", () => setAccountSubPane("main"));
-  $("modal-account")?.addEventListener("click", (ev) => {
-    if (ev.target === $("modal-account")) closeAccountSheet();
-  });
   document.querySelectorAll("[data-account-sub]").forEach((btn) => {
     btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
@@ -1527,6 +1536,7 @@ function bindEvents() {
   const onPickLanguage = (rawLang) => {
     const meta = getLanguageMeta(rawLang);
     applyLanguage(meta.code);
+    if ($("account-pane-general")?.hidden === false) setAccountSubPane("general");
     showToast(meta.toast);
   };
   $("select-language")?.addEventListener("change", (ev) => {
@@ -1814,9 +1824,10 @@ function bindEvents() {
   // Global keyboard shortcuts (1-4 tabs, / -> Search, Escape -> close sheets/reader)
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
+      const accountOnTop = !document.querySelector(".backdrop.open:not(#modal-account)");
+      if (accountOnTop && $("modal-account")?.classList.contains("open")) goBackInAccount();
       $("modal-library-filter")?.classList.remove("open");
       $("modal-work-detail")?.classList.remove("open");
-      $("modal-account")?.classList.remove("open");
       $("modal-downloads")?.classList.remove("open");
       $("modal-pin")?.classList.remove("open");
       $("modal-create-profile")?.classList.remove("open");
@@ -1939,7 +1950,6 @@ function bindEvents() {
       showToast(`Export failed: ${err.message}`);
     }
   };
-  $("btn-export-tachibk").addEventListener("click", exportActiveProfileTachibk);
   $("btn-migrate-export").addEventListener("click", exportActiveProfileTachibk);
 
   $("btn-add-manual-work").addEventListener("click", () => {
@@ -2234,7 +2244,6 @@ function bindEvents() {
 
   // Profile & Stealth PIN events
   $("btn-open-downloads")?.addEventListener("click", () => {
-    closeAccountSheet();
     openDownloadsModal();
   });
   $("btn-close-downloads")?.addEventListener("click", () => $("modal-downloads")?.classList.remove("open"));
@@ -2268,7 +2277,7 @@ function bindEvents() {
   });
   $("pin-submit")?.addEventListener("click", submitPinUnlock);
 
-  createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
+  const findProfileModal = createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
 
   $("btn-open-create-profile")?.addEventListener("click", () => {
     $("create-profile-error").hidden = true;
@@ -2571,15 +2580,14 @@ function bindEvents() {
   });
 
   // Haptic feedback preference toggle
-  const renderHapticsBadge = () => {
-    const badge = $("account-haptics-badge");
-    if (badge) badge.textContent = isHapticsEnabled() ? "On" : "Off";
+  const renderHapticsSwitch = () => {
+    $("btn-toggle-haptics")?.setAttribute("aria-checked", String(isHapticsEnabled()));
   };
-  renderHapticsBadge();
+  renderHapticsSwitch();
   $("btn-toggle-haptics")?.addEventListener("click", () => {
     const next = !isHapticsEnabled();
     setHapticsEnabled(next);
-    renderHapticsBadge();
+    renderHapticsSwitch();
     if (next) triggerHaptic("confirm");
     showToast(next ? "Haptic feedback enabled" : "Haptic feedback muted");
   });
@@ -2777,7 +2785,6 @@ function bindEvents() {
   const statsModal = $("modal-reading-stats");
   let lastComputedStats = null;
   const openReadingStatsModal = () => {
-    closeAccountSheet();
     const profile = getActiveProfile();
     const works = getLibrary();
     const progress = loadProfileProgress(profile.profileId);
@@ -3028,7 +3035,6 @@ function bindEvents() {
   // Download Queue & floating status bar events
   const dlQueueModal = $("modal-download-queue");
   const openDownloadQueueModal = () => {
-    closeAccountSheet();
     downloads.updateDownloadUi();
     dlQueueModal?.classList.add("open");
   };
@@ -3072,7 +3078,6 @@ function bindEvents() {
     appUpdateBtn.hidden = false;
     appUpdateBtn.addEventListener("click", () => {
       if (pendingUpdateInfo?.hasUpdate && pendingUpdateInfo.downloadUrl) {
-        closeAccountSheet();
         openAppUpdateSheet(pendingUpdateInfo);
         return;
       }
@@ -3179,7 +3184,7 @@ function bindEvents() {
   };
   const answerNormalizeQuestion = (accepted) => {
     setCatalogAutoContributeEnabled(accepted);
-    social.renderCatalogContribBadge();
+    social.renderCatalogContribSwitch();
     if (accepted) social.scheduleLibraryCatalogContribution(3000);
     closeOnboarding();
   };
@@ -3249,6 +3254,8 @@ function bindEvents() {
     "modal-work-detail",
     "modal-profile",
     "modal-pin",
+    "modal-create-profile",
+    "modal-find-profile",
     "modal-account",
     "modal-reader-display",
   ];
@@ -3304,7 +3311,8 @@ function bindEvents() {
       if (el?.classList.contains("open")) {
         triggerHaptic("tick");
         if (id === "modal-onboarding") dismissOnboarding();
-        else if (id === "modal-account") closeAccountSheet();
+        else if (id === "modal-account") goBackInAccount();
+        else if (id === "modal-find-profile") findProfileModal.close();
         else el.classList.remove("open");
         return true;
       }
