@@ -64,11 +64,19 @@ export class ProfileSessionController {
   /**
    * Unlocks any visible or stealth hidden profile matching the supplied PIN.
    * Never reveals how many hidden profiles exist on failure.
+   *
+   * The core opens the first profile whose PIN matches, so `preferredProfileId` is checked first:
+   * otherwise picking one of two profiles that share a PIN could open the other one.
    */
-  unlockByPin(pin) {
+  unlockByPin(pin, { preferredProfileId = null } = {}) {
+    const isPreferred = (p) => p.profileId === preferredProfileId;
+    const { profiles } = this.registry;
     const raw = this.bridge.unlockProfileByPin(
       JSON.stringify({
-        registry: this.registry,
+        registry: {
+          ...this.registry,
+          profiles: [...profiles.filter(isPreferred), ...profiles.filter((p) => !isPreferred(p))],
+        },
         pin,
       }),
     );
@@ -77,7 +85,7 @@ export class ProfileSessionController {
       throw new Error(parsed.error || "PIN unlock failed");
     }
     if (parsed.data.unlocked) this.onBeforeProfileChange();
-    this.registry = parsed.data.registry;
+    this.registry = { ...this.registry, activeProfileId: parsed.data.registry.activeProfileId };
     if (parsed.data.unlocked) {
       this.onPrivacyModeChange(Boolean(this.activeProfile.flagSecure));
       return this.activeProfile;
