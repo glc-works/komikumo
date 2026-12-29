@@ -84,7 +84,7 @@ export function createFindProfileModal({ state, $, showToast, onActiveProfileCha
     }
     try {
       sync.addFoundProfile(info, { pin, passphrase });
-      state.session.unlockByPin(pin, { preferredProfileId: info.profileId });
+      state.session.unlockByPin(pin);
       saveRegistry(state.session.registry);
     } catch (err) {
       showError(err.message);
