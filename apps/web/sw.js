@@ -1,4 +1,4 @@
-const CACHE_NAME = "msync-pwa-v60";
+const CACHE_NAME = "msync-pwa-v61";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -35,6 +35,7 @@ const APP_SHELL = [
   "./src/modules/homeSearchView.mjs",
   "./src/modules/workDetailView.mjs",
   "./src/modules/profileVaultView.mjs",
+  "./src/modules/findProfileModal.mjs",
   "./src/modules/readerManager.mjs",
   "./src/modules/syncManager.mjs",
   "./src/modules/pluginsManager.mjs",
@@ -50,6 +51,16 @@ const APP_SHELL = [
   "./src/modules/coverTheme.mjs",
   "./src/modules/searchGroups.mjs",
   "./src/modules/usageStats.mjs",
+  "./packages/core-ts/src/index.mjs",
+  "./packages/core-ts/src/diagnostics.mjs",
+  "./packages/core-ts/src/glcOAuth.mjs",
+  "./packages/core-ts/src/migration.mjs",
+  "./packages/core-ts/src/openFormats.mjs",
+  "./packages/core-ts/src/profileSession.mjs",
+  "./packages/core-ts/src/providers.mjs",
+  "./packages/core-ts/src/sourcePluginClient.mjs",
+  "./packages/core-ts/src/syncClient.mjs",
+  "./packages/core-ts/src/trackers.mjs",
   "./wasm/msync_wasm.js",
   "./wasm/msync_wasm_bg.wasm",
 ];
@@ -58,7 +69,7 @@ self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => Promise.allSettled(APP_SHELL.map((url) => cache.add(url))))
       .catch(() => {})
       .then(() => self.skipWaiting()),
   );

@@ -75,6 +75,7 @@ import {
 import { createLibraryView } from "./modules/libraryView.mjs";
 import { createHomeSearchView } from "./modules/homeSearchView.mjs";
 import { createWorkDetailView } from "./modules/workDetailView.mjs";
+import { createFindProfileModal } from "./modules/findProfileModal.mjs";
 import { createProfileVaultView } from "./modules/profileVaultView.mjs";
 import { createReaderManager } from "./modules/readerManager.mjs";
 import { createSyncManager } from "./modules/syncManager.mjs";
@@ -682,7 +683,7 @@ async function triggerQuickSync() {
   }
 }
 
-function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
+function onActiveProfileChanged({ skipInitialActiveRender = false, isBoot = false } = {}) {
   const profileId = getActiveProfile().profileId;
   state.searchQuery = "";
   state.selectedCategory = "";
@@ -732,6 +733,7 @@ function onActiveProfileChanged({ skipInitialActiveRender = false } = {}) {
       else if (state.activeView === "library") renderLibrary();
       else if (state.activeView === "search") renderSearchView();
     }
+    if (!isBoot && getActiveProfile().profileId === profileId) sync.syncOpenedProfile();
   });
 }
 
@@ -1281,26 +1283,29 @@ const apkExt = createApkExtensionsManager(appCtx);
 appCtx.apkExt = apkExt;
 const creators = createCreatorsManager(appCtx);
 appCtx.creators = creators;
-const downloads = createDownloadManager({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-  loadReaderChapter: (...args) => reader.loadReaderChapter(...args),
-  revokeReaderUrls: (...args) => reader.revokeReaderUrls(...args),
-  renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
-  onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
-});
-const social = createSocialManager({
-  ...appCtx,
-  switchView: (...args) => switchView(...args),
-  scheduleSyncPush: (...args) => sync.scheduleSyncPush?.(...args),
-  startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
-});
+const downloads = createDownloadManager(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+    loadReaderChapter: (...args) => reader.loadReaderChapter(...args),
+    revokeReaderUrls: (...args) => reader.revokeReaderUrls(...args),
+    renderOfflineCbzList: (...args) => reader.renderOfflineCbzShelf(...args),
+    onQueueUpdated: () => state.refreshDetailChapterDownloads?.(),
+  }),
+);
+const social = createSocialManager(
+  Object.assign(Object.create(appCtx), {
+    switchView: (...args) => switchView(...args),
+    scheduleSyncPush: (...args) => sync.scheduleSyncPush?.(...args),
+    startGlcOAuthSignIn: (...args) => sync.startGlcOAuthSignIn(...args),
+  }),
+);
 const trackers = createTrackersManager(appCtx);
 const backups = createBackupManager(appCtx);
-const migration = createMigrationManager({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-});
+const migration = createMigrationManager(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+  }),
+);
 appCtx.reader = reader;
 appCtx.sync = sync;
 appCtx.plugins = plugins;
@@ -1314,10 +1319,11 @@ appCtx.unfollowCategoryList = (...args) => social.unfollowCategoryList(...args);
 appCtx.trackers = trackers;
 appCtx.backups = backups;
 appCtx.migration = migration;
-const sourceAssistant = createSourceAssistant({
-  ...appCtx,
-  activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
-});
+const sourceAssistant = createSourceAssistant(
+  Object.assign(Object.create(appCtx), {
+    activeProfileAllowsNsfw: () => plugins.activeProfileAllowsNsfw(),
+  }),
+);
 appCtx.sourceAssistant = sourceAssistant;
 
 const {
@@ -1393,11 +1399,15 @@ function bindEvents() {
 
   // Topbar Sync Ring & Account Sheet (Apple Books-style)
   $("btn-topbar-sync")?.addEventListener("click", triggerQuickSync);
-  $("btn-topbar-account")?.addEventListener("click", () => openAccountSheet("main"));
-  $("btn-open-account-rail")?.addEventListener("click", () => openAccountSheet("main"));
   $("btn-account-back")?.addEventListener("click", goBackInAccount);
   // The desktop rail stays reachable beside the page.
   document.querySelectorAll("[data-view]").forEach((btn) => btn.addEventListener("click", closeAccountSheet));
+  const profileMenuActions = {
+    onManage: () => openAccountSheet("vault"),
+    onSettings: () => openAccountSheet("main"),
+  };
+  profileVaultView.bindProfileMenu($("btn-topbar-account"), $("topbar-profile-menu"), profileMenuActions);
+  profileVaultView.bindProfileMenu($("btn-open-account-rail"), $("rail-profile-menu"), profileMenuActions);
   document.querySelectorAll("[data-account-sub]").forEach((btn) => {
     btn.addEventListener("click", () => setAccountSubPane(btn.dataset.accountSub));
   });
@@ -2239,7 +2249,7 @@ function bindEvents() {
   $("modal-downloads")?.addEventListener("click", (ev) => {
     if (ev.target === $("modal-downloads")) $("modal-downloads").classList.remove("open");
   });
-  $("btn-open-pin-pad")?.addEventListener("click", openPinModal);
+  $("btn-open-pin-pad")?.addEventListener("click", () => openPinModal());
   $("btn-pin-topbar")?.addEventListener("click", () => {
     closeAccountSheet();
     openPinModal();
@@ -2265,6 +2275,8 @@ function bindEvents() {
     renderPinDots();
   });
   $("pin-submit")?.addEventListener("click", submitPinUnlock);
+
+  createFindProfileModal({ state, $, showToast, onActiveProfileChanged, sync });
 
   $("btn-open-create-profile")?.addEventListener("click", () => {
     $("create-profile-error").hidden = true;
@@ -3091,6 +3103,8 @@ function bindEvents() {
     renderStatusFooter();
     showToast("Sync settings saved for active profile");
   });
+  $("sync-e2e-secret")?.addEventListener("input", (ev) => sync.rememberE2eSecret(ev.target.value));
+  $("btn-sync-link-main")?.addEventListener("click", () => sync.linkActiveProfileToMain());
   $("btn-sync-dryrun")?.addEventListener("click", runSyncDryRun);
   $("btn-sync-pull")?.addEventListener("click", () => pullSyncPeers());
   $("btn-sync-push")?.addEventListener("click", () => pushSyncSnapshot());
@@ -3300,6 +3314,7 @@ function bindEvents() {
         return true;
       }
     }
+    if (profileVaultView.closeProfileMenus()) return true;
     const pluginDrawer = $("drawer-plugin-setup");
     if (pluginDrawer && !pluginDrawer.hidden) {
       pluginDrawer.hidden = true;
@@ -3414,11 +3429,12 @@ async function boot() {
           // ignore outside native Android
         }
       },
+      () => sync.flushPendingAutoPush(),
     );
     $("wasm-dot")?.classList.add("ready");
     if ($("wasm-label")) $("wasm-label").textContent = "Engine ready";
     const sameBootProfile = getActiveProfile().profileId === bootProfileId;
-    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile });
+    onActiveProfileChanged({ skipInitialActiveRender: sameBootProfile, isBoot: true });
     renderStatusFooter();
     updateNormalizerLab();
     const handledOAuth = await handleGlcOAuthCallbackOnBoot();
