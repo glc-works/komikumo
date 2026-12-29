@@ -481,16 +481,9 @@
           "categoryFlags": 0
         }
       ],
-      "expectedBy": {
-        "core": [
-          "b"
-        ],
-        "kotlin": [
-          "a",
-          "b"
-        ]
-      },
-      "why": "Core uses one key for upsert and delete, so the tombstone goes. Kotlin keeps the older tombstone next to the new category."
+      "expected": [
+        "b"
+      ]
     },
     {
       "id": "extension-store",

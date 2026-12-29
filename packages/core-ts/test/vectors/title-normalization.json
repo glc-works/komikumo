@@ -66,32 +66,17 @@
     {
       "id": "colon-inside-word",
       "input": "Re:Zero",
-      "expectedBy": {
-        "core": "rezero",
-        "kotlin": "re zero",
-        "cloud": "re zero"
-      },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "expected": "re zero"
     },
     {
       "id": "hyphen-inside-word",
       "input": "One-Piece",
-      "expectedBy": {
-        "core": "onepiece",
-        "kotlin": "one piece",
-        "cloud": "one piece"
-      },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "expected": "one piece"
     },
     {
       "id": "honorific-hyphen",
       "input": "Kaguya-sama: Love Is War",
-      "expectedBy": {
-        "core": "kaguyasama love is war",
-        "kotlin": "kaguya sama love is war",
-        "cloud": "kaguya sama love is war"
-      },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "expected": "kaguya sama love is war"
     },
     {
       "id": "apostrophe",
@@ -101,27 +86,17 @@
         "kotlin": "jojo s bizarre adventure",
         "cloud": "jojo s bizarre adventure"
       },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "why": "Core deletes apostrophes (', ’ and `) and turns other punctuation into a space. Kotlin and cloud turn apostrophes into a space too."
     },
     {
       "id": "slash",
       "input": "Fate/stay night",
-      "expectedBy": {
-        "core": "fatestay night",
-        "kotlin": "fate stay night",
-        "cloud": "fate stay night"
-      },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "expected": "fate stay night"
     },
     {
       "id": "multiplication-sign",
       "input": "SPY×FAMILY",
-      "expectedBy": {
-        "core": "spyfamily",
-        "kotlin": "spy family",
-        "cloud": "spy family"
-      },
-      "why": "Punctuation: core deletes it, so words fuse. Kotlin and cloud turn it into a space."
+      "expected": "spy family"
     },
     {
       "id": "label-official",

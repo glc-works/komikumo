@@ -34,23 +34,20 @@
     {
       "id": "fingerprint",
       "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"fingerprint\":{\"normalizedTitle\":\"demo\"}},\"favorite\":true}",
-      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"status\":0},\"favorite\":true}",
-      "kotlinReadsCoreOutputAs": "different",
-      "why": "mangaMeta.fingerprint is not in the core model, so it is lost."
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\",\"status\":0,\"fingerprint\":{\"normalizedTitle\":\"demo\"}},\"favorite\":true}",
+      "kotlinReadsCoreOutputAs": "same"
     },
     {
       "id": "track",
       "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"TRACK_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"trackerId\":1,\"track\":{\"trackerId\":1,\"remoteId\":42,\"title\":\"Demo\"}}",
-      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"TRACK_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
-      "kotlinReadsCoreOutputAs": "different",
-      "why": "track and trackerId are not in the core model, so only the empty operation is left."
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"TRACK_UPSERT\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"track\":{\"trackerId\":1,\"remoteId\":42,\"title\":\"Demo\",\"lastChapterRead\":0.0,\"totalChapters\":0,\"status\":0,\"score\":0.0,\"remoteUrl\":\"\",\"private\":false},\"trackerId\":1}",
+      "kotlinReadsCoreOutputAs": "same"
     },
     {
       "id": "portable-repo",
       "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"PORTABLE_REPO_UPSERT\",\"portableRepoUrl\":\"https://repo.example.com/index.json\",\"portableRepoName\":\"Demo\"}",
-      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"PORTABLE_REPO_UPSERT\"}",
-      "kotlinReadsCoreOutputAs": "different",
-      "why": "portableRepo fields are not in the core model, so they are lost."
+      "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"PORTABLE_REPO_UPSERT\",\"portableRepoUrl\":\"https://repo.example.com/index.json\",\"portableRepoName\":\"Demo\"}",
+      "kotlinReadsCoreOutputAs": "same"
     },
     {
       "id": "work-merge",
@@ -64,7 +61,7 @@
       "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"ADDED_LATER\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
       "coreOutput": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"UNKNOWN\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"}}",
       "kotlinReadsCoreOutputAs": "fails",
-      "why": "Core turns an unknown type into UNKNOWN. Kotlin has no such value and the enum fails to decode, so it cannot read the file."
+      "why": "Core turns an unknown type into UNKNOWN. Kotlin has no such value, so the operation fails to decode and DeltaCodec skips it."
     }
   ]
 }

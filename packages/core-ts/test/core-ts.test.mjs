@@ -909,7 +909,8 @@ test("MsyncSyncClient syncs TRACK_UPSERT/TRACK_DELETE, non-secret webProviderCon
         timestamp: 2300,
         type: "TRACK_DELETE",
         manga: { source: 777, url: "/manga/dandadan" },
-        track: { trackerId: 1 },
+        trackerId: 1,
+        remoteId: 135496,
       },
     ],
   });

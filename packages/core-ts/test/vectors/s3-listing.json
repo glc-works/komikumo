@@ -45,15 +45,9 @@
         "MihonSync/devices/",
         "MihonSync/devices/tom&ana/"
       ],
-      "expectedBy": {
-        "web": [
-          "tom&ana"
-        ],
-        "kotlin": [
-          "tom&amp;ana"
-        ]
-      },
-      "why": "Kotlin does not unescape XML entities, so it looks for a folder that does not exist."
+      "expected": [
+        "tom&ana"
+      ]
     },
     {
       "id": "keys-without-delimiter",
