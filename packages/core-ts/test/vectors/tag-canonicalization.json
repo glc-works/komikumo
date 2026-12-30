@@ -1,0 +1,165 @@
+{
+  "format": 1,
+  "domain": "tag-canonicalization",
+  "about": "Raw source or library tag to canonical id and display name. null means the tag is ignored.",
+  "source": {
+    "core": "TagNormalizer::canonicalize (msync-canon)",
+    "kotlin": "TagNormalizer.canonicalize (komikumo-android, :app) for id and name, CanonicalMetadataMapper.canonicalizeTags (:sync) for the id"
+  },
+  "cases": [
+    {
+      "id": "english",
+      "input": "Action",
+      "expected": {
+        "id": "action",
+        "displayName": "Action"
+      }
+    },
+    {
+      "id": "indonesian",
+      "input": "aksi",
+      "expected": {
+        "id": "action",
+        "displayName": "Action"
+      }
+    },
+    {
+      "id": "count-suffix",
+      "input": "Sci-Fi (1.2K)",
+      "expected": {
+        "id": "sci-fi",
+        "displayName": "Sci-Fi"
+      }
+    },
+    {
+      "id": "count-suffix-square",
+      "input": "Slice of Life [340]",
+      "expected": {
+        "id": "slice-of-life",
+        "displayName": "Slice of Life"
+      }
+    },
+    {
+      "id": "straight-apostrophe",
+      "input": "Boys' Love",
+      "expected": {
+        "id": "boys-love",
+        "displayName": "Boys' Love"
+      }
+    },
+    {
+      "id": "curly-apostrophe",
+      "input": "Girl’s Love",
+      "expected": {
+        "id": "girls-love",
+        "displayName": "Girls' Love"
+      }
+    },
+    {
+      "id": "synonym-school",
+      "input": "School",
+      "expected": {
+        "id": "school-life",
+        "displayName": "School Life"
+      }
+    },
+    {
+      "id": "synonym-long-form",
+      "input": "Science Fiction",
+      "expected": {
+        "id": "sci-fi",
+        "displayName": "Sci-Fi"
+      }
+    },
+    {
+      "id": "ampersand",
+      "input": "Cooking & Food",
+      "expected": {
+        "id": "cooking-and-food",
+        "displayName": "Cooking & Food"
+      }
+    },
+    {
+      "id": "two-words",
+      "input": "one shot",
+      "expected": {
+        "id": "oneshot",
+        "displayName": "Oneshot"
+      }
+    },
+    {
+      "id": "full-width",
+      "input": "ＦＡＮＴＡＳＹ",
+      "expected": {
+        "id": "fantasy",
+        "displayName": "Fantasy"
+      }
+    },
+    {
+      "id": "surrounding-space",
+      "input": "  Romance  ",
+      "expected": {
+        "id": "romance",
+        "displayName": "Romance"
+      }
+    },
+    {
+      "id": "unknown-keeps-label",
+      "input": "Full Color",
+      "expected": {
+        "id": "full-color",
+        "displayName": "Full Color"
+      }
+    },
+    {
+      "id": "unknown-lowercase-gets-title-case",
+      "input": "award winning",
+      "expected": {
+        "id": "award-winning",
+        "displayName": "Award Winning"
+      }
+    },
+    {
+      "id": "unknown-symbol",
+      "input": "LGBTQ+",
+      "expected": {
+        "id": "lgbtq",
+        "displayName": "LGBTQ+"
+      }
+    },
+    {
+      "id": "unknown-digit",
+      "input": "4-Koma",
+      "expected": {
+        "id": "4-koma",
+        "displayName": "4-Koma"
+      }
+    },
+    {
+      "id": "bracketed-word-is-not-a-count",
+      "input": "Action (Popular)",
+      "expected": {
+        "id": "action-popular",
+        "displayName": "Action (Popular)"
+      }
+    },
+    {
+      "id": "accent-splits-the-id",
+      "input": "Pokémon",
+      "expected": {
+        "id": "pok-mon",
+        "displayName": "Pokémon"
+      }
+    },
+    {
+      "id": "non-latin-has-no-id",
+      "input": "異世界",
+      "expected": null
+    },
+    {
+      "id": "empty",
+      "input": "",
+      "expected": null
+    }
+  ]
+}

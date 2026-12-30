@@ -1,0 +1,543 @@
+{
+  "format": 1,
+  "domain": "chapter-number",
+  "about": "Chapter name plus the number the source reported (or null) to volume, number and isExtra.",
+  "source": {
+    "core": "ChapterNumberNormalizer::parse (msync-canon)",
+    "kotlin": "ChapterNumberNormalizer.parse (komikumo-android, :app)"
+  },
+  "cases": [
+    {
+      "id": "chapter",
+      "input": {
+        "name": "Chapter 12",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 12,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "decimal-point",
+      "input": {
+        "name": "Ch. 42.5 - Dungeon Break",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 42.5,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "decimal-comma-indonesian",
+      "input": {
+        "name": "Vol. 3 Bab 12,5 - Pertarungan",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": 3,
+        "number": 12.5,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "volume-and-chapter",
+      "input": {
+        "name": "Vol. 3 Ch. 12",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": 3,
+        "number": 12,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "jilid-and-bab",
+      "input": {
+        "name": "Jilid 2 Bab 7",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": 2,
+        "number": 7,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "episode",
+      "input": {
+        "name": "Episode 100",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 100,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "hash",
+      "input": {
+        "name": "#15",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 15,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "bare",
+      "input": {
+        "name": "15",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 15,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "volume-then-bare",
+      "input": {
+        "name": "Vol. 4 21 - The End",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": 4,
+        "number": 21,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "volume-after-chapter",
+      "input": {
+        "name": "Ch.5 (Vol.2)",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": 2,
+        "number": 5,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "full-width",
+      "input": {
+        "name": "Ｃｈ．１２",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 12,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "range-takes-first",
+      "input": {
+        "name": "Chapter 10-11",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 10,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "chapter-zero",
+      "input": {
+        "name": "Chapter 0",
+        "sourceNumber": 0.0
+      },
+      "expected": {
+        "volume": null,
+        "number": 0,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "number-in-subtitle",
+      "input": {
+        "name": "Ch 7: 3 Wishes",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": 7,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "source-number-fallback",
+      "input": {
+        "name": "The Beginning",
+        "sourceNumber": 3.0
+      },
+      "expected": {
+        "volume": null,
+        "number": 3,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "source-number-unknown",
+      "input": {
+        "name": "The Beginning",
+        "sourceNumber": -1.0
+      },
+      "expected": {
+        "volume": null,
+        "number": null,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "no-number",
+      "input": {
+        "name": "The Beginning",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": null,
+        "isExtra": false
+      }
+    },
+    {
+      "id": "extra-unnumbered",
+      "input": {
+        "name": "Extra: Beach Episode",
+        "sourceNumber": 0.0
+      },
+      "expected": {
+        "volume": null,
+        "number": null,
+        "isExtra": true
+      }
+    },
+    {
+      "id": "omake-unnumbered",
+      "input": {
+        "name": "Omake",
+        "sourceNumber": -1.0
+      },
+      "expected": {
+        "volume": null,
+        "number": null,
+        "isExtra": true
+      }
+    },
+    {
+      "id": "epilogue",
+      "input": {
+        "name": "Epilogue",
+        "sourceNumber": null
+      },
+      "expected": {
+        "volume": null,
+        "number": null,
+        "isExtra": true
+      }
+    },
+    {
+      "id": "chapter-extra",
+      "input": {
+        "name": "Ch. 42.5 Extra",
+        "sourceNumber": 42.5
+      },
+      "expected": {
+        "volume": null,
+        "number": 42.5,
+        "isExtra": true
+      }
+    },
+    {
+      "id": "omake-numbered",
+      "input": {
+        "name": "Omake 1",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": true
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 1,
+          "isExtra": true
+        }
+      },
+      "why": "Kotlin reads a bare number after an extra keyword, core leaves numbered extras without a number."
+    },
+    {
+      "id": "interlude-numbered",
+      "input": {
+        "name": "Interlude 2",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": true
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 2,
+          "isExtra": true
+        }
+      },
+      "why": "Kotlin reads a bare number after an extra keyword, core leaves numbered extras without a number."
+    },
+    {
+      "id": "extra-with-source-number",
+      "input": {
+        "name": "Side Story",
+        "sourceNumber": 7.0
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": true
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 7,
+          "isExtra": true
+        }
+      },
+      "why": "Kotlin falls back to the number the source gave for an extra, core ignores it."
+    },
+    {
+      "id": "prologue",
+      "input": {
+        "name": "Prologue",
+        "sourceNumber": 0.0
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": true
+        },
+        "kotlin": {
+          "volume": null,
+          "number": null,
+          "isExtra": false
+        }
+      },
+      "why": "Core flags prologues and oneshots as extras. Kotlin gives them their own kind and isExtra stays false."
+    },
+    {
+      "id": "oneshot",
+      "input": {
+        "name": "Oneshot",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": true
+        },
+        "kotlin": {
+          "volume": null,
+          "number": null,
+          "isExtra": false
+        }
+      },
+      "why": "Core flags prologues and oneshots as extras. Kotlin gives them their own kind and isExtra stays false."
+    },
+    {
+      "id": "season-short",
+      "input": {
+        "name": "S2 Ch. 5",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": 5,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": 2,
+          "number": 5,
+          "isExtra": false
+        }
+      },
+      "why": "Kotlin reads a season as the volume, core ignores it."
+    },
+    {
+      "id": "season-long",
+      "input": {
+        "name": "Season 2 Episode 5",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": 5,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": 2,
+          "number": 5,
+          "isExtra": false
+        }
+      },
+      "why": "Kotlin reads a season as the volume, core ignores it."
+    },
+    {
+      "id": "v-before-chapter",
+      "input": {
+        "name": "v2 Ch. 3",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": 2,
+          "number": 3,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 3,
+          "isExtra": false
+        }
+      },
+      "why": "Core reads \"v2\" as volume 2. Kotlin treats it as a release version and drops it."
+    },
+    {
+      "id": "v-after-chapter",
+      "input": {
+        "name": "Ch. 5 v2",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": 2,
+          "number": 5,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 5,
+          "isExtra": false
+        }
+      },
+      "why": "Core reads \"v2\" as volume 2. Kotlin treats it as a release version and drops it."
+    },
+    {
+      "id": "tome",
+      "input": {
+        "name": "Tome 2 Chapter 8",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": 2,
+          "number": 8,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 8,
+          "isExtra": false
+        }
+      },
+      "why": "Only core knows \"tome\" as a volume word."
+    },
+    {
+      "id": "letter-suffix",
+      "input": {
+        "name": "Ch. 12a",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": 12,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 12.1,
+          "isExtra": false
+        }
+      },
+      "why": "Kotlin turns a letter or Part suffix into a decimal so split chapters stay apart. Core gives every split part the same number."
+    },
+    {
+      "id": "part-suffix",
+      "input": {
+        "name": "Ch. 12 Part 2",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": 12,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 12.2,
+          "isExtra": false
+        }
+      },
+      "why": "Kotlin turns a letter or Part suffix into a decimal so split chapters stay apart. Core gives every split part the same number."
+    },
+    {
+      "id": "japanese-counter",
+      "input": {
+        "name": "第12話",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 12,
+          "isExtra": false
+        }
+      },
+      "why": "Core needs a word boundary after a bare number, so digits next to 話 or 화 are not found."
+    },
+    {
+      "id": "korean-counter",
+      "input": {
+        "name": "12화",
+        "sourceNumber": null
+      },
+      "expectedBy": {
+        "core": {
+          "volume": null,
+          "number": null,
+          "isExtra": false
+        },
+        "kotlin": {
+          "volume": null,
+          "number": 12,
+          "isExtra": false
+        }
+      },
+      "why": "Core needs a word boundary after a bare number, so digits next to 話 or 화 are not found."
+    }
+  ]
+}

@@ -926,12 +926,12 @@ test("Real Rust WASM + SourcePluginClient: Tier-3 wasmi sandboxed WASM GraphQL P
   assert.deepEqual(page.items[0].canonicalTags, ["fantasy", "adventure"]);
 });
 
-test("Real Rust WASM v0.5.1 cross-repo golden contract: coreInfo, JSONL + legacy array Sync v1, latestUrlTemplate & errorCode", async () => {
+test("Real Rust WASM v0.6.1 cross-repo golden contract: coreInfo, JSONL + legacy array Sync v1, latestUrlTemplate & errorCode", async () => {
   const zlib = await import("node:zlib");
 
-  // 1. Introspection: v0.5.1, schemaVersion 1, browser WASM omits aidoku_aix
+  // 1. Introspection: v0.6.1, schemaVersion 1, browser WASM omits aidoku_aix
   const info = unwrapEnvelope(bridge.coreInfo());
-  assert.equal(info.version, "0.5.1");
+  assert.equal(info.version, "0.6.1");
   assert.equal(info.schemaVersion, 1);
   assert.equal(info.pluginAbiVersion, 1);
   assert.ok(info.capabilities.includes("sync_v1_jsonl"));

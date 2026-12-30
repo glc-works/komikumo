@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "domain": "manga-key",
+  "about": "One JSONL line to the source|url key the manga is stored under after reading it.",
+  "source": {
+    "core": "SyncMangaRef::key (msync-protocol)",
+    "web": "MsyncSyncClient.pullAndMergeWebdavPeers (komikumo, packages/core-ts)",
+    "kotlin": "SyncMangaRef.key (komikumo-android, :sync)"
+  },
+  "cases": [
+    {
+      "id": "small-source-id",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":1,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\"},\"favorite\":true,\"favoriteAtMs\":1000}",
+      "expected": "1|/manga/demo"
+    },
+    {
+      "id": "64-bit-source-id",
+      "input": "{\"opId\":\"op-1\",\"deviceId\":\"device-a\",\"seq\":1,\"timestamp\":1000,\"type\":\"MANGA_FAVORITE\",\"manga\":{\"source\":2499283573021220255,\"url\":\"/manga/demo\"},\"mangaMeta\":{\"title\":\"Demo\"},\"favorite\":true,\"favoriteAtMs\":1000}",
+      "expected": "2499283573021220255|/manga/demo"
+    }
+  ]
+}
